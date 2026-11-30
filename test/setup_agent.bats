@@ -17,7 +17,8 @@ setup() {
   make_agent_repo
   # The real linker, not a stub: a stub tests the call, not the result.
   cp "$REPO_ROOT/bin/setup_agent.sh" "$REPO_ROOT/bin/link_claude_dir.sh" \
-    "$REPO_ROOT/bin/link_git_identity.sh" "$REPO_ROOT/bin/prune_claude_links.sh" "$TMP/repo/bin/"
+    "$REPO_ROOT/bin/link_git_identity.sh" "$REPO_ROOT/bin/prune_claude_links.sh" \
+    "$REPO_ROOT/bin/install_claude_otel.sh" "$TMP/repo/bin/"
   mkdir -p "$TMP/home"
   SETUP="$TMP/repo/bin/setup_agent.sh"
   toolchain_stub 0
@@ -28,7 +29,7 @@ teardown() {
   rm -rf "$TMP"
 }
 
-run_setup() { run env -u CODEX_HOME HOME="$TMP/home" PATH="$TMP/sysbin" "$SETUP" "$@"; }
+run_setup() { run env -u CODEX_HOME -u TELEMETRY_URL HOME="$TMP/home" PATH="$TMP/sysbin" "$SETUP" "$@"; }
 
 @test "an agent container gets the toolchain and both agents' configuration" {
   run_setup
