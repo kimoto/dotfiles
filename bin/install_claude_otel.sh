@@ -1,8 +1,14 @@
 #!/bin/bash
 # Point a cloud container's Claude Code logs at the owner's telemetry receiver,
-# but only in an environment whose variables name one (TELEMETRY_URL). The
-# session env drops OTEL_* variables, so they go in managed settings; the token
-# stays in the environment and is read at send time, never written to a file.
+# but only where the setup script names one (TELEMETRY_URL). The session env
+# drops OTEL_* variables, so they go in managed settings; the token stays in the
+# environment and is read at send time, never written to a file.
+#
+# A setup script cannot read the environment's saved variables, so the URL must
+# be given on the setup line itself, and the token is never there to check.
+# Each run leaves its outcome in otel-setup.status next to the settings, since a
+# session cannot read the setup log: an absent file means setup never reached
+# this script, a "skip" line that the URL was not passed.
 #
 # CLAUDE_MANAGED_DIR is for tests; Claude Code reads /etc/claude-code.
 
@@ -11,14 +17,19 @@ set -uo pipefail
 DIR="${CLAUDE_MANAGED_DIR:-/etc/claude-code}"
 URL="${TELEMETRY_URL:-}"
 
+report() {
+  echo "[cloud-setup] $1"
+  mkdir -p "$DIR" 2>/dev/null && TZ=UTC printf '%(%Y-%m-%dT%H:%M:%SZ)T %s\n' -1 "$1" >"$DIR/otel-setup.status"
+}
+
 if [ -z "$URL" ]; then
-  echo "[cloud-setup] skip telemetry: no TELEMETRY_URL in this environment"
+  report "skip telemetry: no TELEMETRY_URL given to the setup script (it cannot read the environment's variables)"
   exit 0
 fi
 URL="${URL%/}"
 # The URL lands inside JSON and is sent the token, so only a plain https origin.
 if ! [[ "$URL" =~ ^https://[A-Za-z0-9.-]+(:[0-9]+)?$ ]]; then
-  echo "[cloud-setup] MISS telemetry: TELEMETRY_URL is not a bare https origin" >&2
+  report "MISS telemetry: TELEMETRY_URL is not a bare https origin" >&2
   exit 1
 fi
 
@@ -39,8 +50,4 @@ cat >"$DIR/managed-settings.json" <<EOF
 "otelHeadersHelper":"$DIR/otel-headers.sh"}
 EOF
 
-if [ -z "${TELEMETRY_INGEST_TOKEN:-}" ]; then
-  echo "[cloud-setup] MISS telemetry: TELEMETRY_URL is set but TELEMETRY_INGEST_TOKEN is not" >&2
-  exit 1
-fi
-echo "[cloud-setup] ok   telemetry"
+report "ok   telemetry (the token is read from the session's environment when sending)"

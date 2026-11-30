@@ -33,7 +33,7 @@ teardown() {
   rm -rf "$TMP"
 }
 
-run_setup() { run env -u CODEX_HOME HOME="$TMP/home" PATH="$SANDBOX_PATH" "$SETUP"; }
+run_setup() { run env -u CODEX_HOME CLAUDE_MANAGED_DIR="$TMP/etc" HOME="$TMP/home" PATH="$SANDBOX_PATH" "$SETUP"; }
 
 @test "a container gets the toolchain, hooks, and user configuration" {
   run_setup
@@ -69,7 +69,7 @@ run_setup() { run env -u CODEX_HOME HOME="$TMP/home" PATH="$SANDBOX_PATH" "$SETU
 
 @test "it finds its repo from itself, not from the working directory" {
   # The case that left this checkout with no hooks.
-  run env -u CODEX_HOME -C "$TMP/decoy" HOME="$TMP/home" PATH="$SANDBOX_PATH" "$SETUP"
+  run env -u CODEX_HOME -C "$TMP/decoy" CLAUDE_MANAGED_DIR="$TMP/etc" HOME="$TMP/home" PATH="$SANDBOX_PATH" "$SETUP"
   [ "$status" -eq 0 ]
   [ "$(readlink "$TMP/home/.claude/rules/dotfiles")" = "$TMP/repo/claudecode/rules" ]
   [ ! -e "$TMP/decoy/claudecode" ]
