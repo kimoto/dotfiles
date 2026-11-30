@@ -20,7 +20,8 @@ run_otel() {
   run_otel
   [ "$status" -eq 0 ]
   [[ "$output" == *"skip telemetry"* ]]
-  [ ! -e "$TMP/etc" ]
+  [ ! -e "$TMP/etc/managed-settings.json" ]
+  grep -q "skip telemetry" "$TMP/etc/otel-setup.status"
 }
 
 @test "TELEMETRY_URL turns logs on toward that receiver" {
@@ -52,8 +53,14 @@ PY
   [ ! -e "$TMP/etc/managed-settings.json" ]
 }
 
-@test "a URL without its token is reported, not called ok" {
+@test "a URL given to setup without the token still turns logs on, since setup never sees the token" {
   run_otel TELEMETRY_URL=https://telemetry.example.test
-  [ "$status" -ne 0 ]
-  [[ "$output" == *"MISS telemetry"* ]]
+  [ "$status" -eq 0 ]
+  [ -e "$TMP/etc/managed-settings.json" ]
+  grep -q "ok   telemetry" "$TMP/etc/otel-setup.status"
+}
+
+@test "a refused URL leaves its reason where a session can read it" {
+  run_otel TELEMETRY_URL='http://telemetry.example.test'
+  grep -q "MISS telemetry" "$TMP/etc/otel-setup.status"
 }

@@ -29,7 +29,9 @@ teardown() {
   rm -rf "$TMP"
 }
 
-run_setup() { run env -u CODEX_HOME -u TELEMETRY_URL HOME="$TMP/home" PATH="$TMP/sysbin" "$SETUP" "$@"; }
+run_setup() {
+  run env -u CODEX_HOME -u TELEMETRY_URL CLAUDE_MANAGED_DIR="$TMP/etc" HOME="$TMP/home" PATH="$TMP/sysbin" "$SETUP" "$@"
+}
 
 @test "an agent container gets the toolchain and both agents' configuration" {
   run_setup
@@ -69,7 +71,7 @@ run_setup() { run env -u CODEX_HOME -u TELEMETRY_URL HOME="$TMP/home" PATH="$TMP
 }
 
 @test "it finds its repo from itself, not from the working directory" {
-  run env -u CODEX_HOME -C "$TMP/decoy" HOME="$TMP/home" PATH="$TMP/sysbin" "$SETUP"
+  run env -u CODEX_HOME -C "$TMP/decoy" CLAUDE_MANAGED_DIR="$TMP/etc" HOME="$TMP/home" PATH="$TMP/sysbin" "$SETUP"
   [ "$status" -eq 0 ]
   [ "$(readlink "$TMP/home/.claude/rules/dotfiles")" = "$TMP/repo/claudecode/rules" ]
 }
