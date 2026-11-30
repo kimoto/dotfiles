@@ -132,6 +132,26 @@ jobs:
         # local hook. Needs the fetch-depth: 0 checkout above for origin/main.
         run: ./bin/check_commit_msgs_range.sh
 
+  # Its own job because only a macOS runner has the bash 3.2 that every
+  # #!/bin/bash script and hook runs under on the Mac; Linux has bash 5, which
+  # parses things 3.2 rejects, and shellcheck does not model the difference.
+  # A hook that does not parse exits 2, which blocks every agent tool call.
+  bash32_parse:
+    if: github.event_name != 'schedule'
+    runs-on: macos-26
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Parse every bash script with macOS /bin/bash
+        # /bin first: the runner image puts Homebrew's bash 5 ahead of it.
+        run: |
+          export PATH="/bin:/usr/bin:$PATH" LINT_SHELL_PARSE_ONLY=1
+          bash --version | head -n 1
+          /bin/bash ./bin/lint_shell.sh
+          /bin/bash ./bin/lint_bash.sh
+
   windows_codex_setup:
     needs: scope
     if: ${{ !cancelled() && github.event_name != 'schedule' && needs.scope.outputs.e2e != 'false' }}
