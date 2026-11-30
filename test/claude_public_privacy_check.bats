@@ -187,6 +187,13 @@ bash_hook() {
   [ "$status" -eq 0 ]
 }
 
+@test "no here-document inside \$(...): macOS bash 3.2 parses its body as code" {
+  # An apostrophe in that body opened a quote that never closed. The parse
+  # error exits 2, and a PreToolUse hook exiting 2 blocks every Bash call.
+  run grep -nE '\$\([^)]*<<-?["'"'"']?[A-Za-z_]' "$CHECK"
+  [ "$status" -eq 1 ]
+}
+
 @test "install and cloud settings register the hook for shell and GitHub MCP calls" {
   mkdir -p "$HOME/.claude"
   printf '{}\n' >"$HOME/.claude/settings.json"
