@@ -16,32 +16,40 @@ HANDOFF=$(guarded claude_handoff.sh)
 # Its stock 200K minimum would summarize work the handoff notice has not yet
 # flagged, so it starts at that notice's first threshold (WARN_TOKENS in
 # claude_context_check.sh; a test keeps the two equal).
-IDLE_MIN=400000
+IDLE_MIN=250000
+# Minimums earlier installs wrote: still ours, so install moves them to
+# IDLE_MIN and --uninstall removes them, instead of keeping them as hand-set.
+IDLE_MIN_EARLIER=400000
 
 settings_open "$@"
 
 # jq variables, not shell ones.
 # shellcheck disable=SC2016
 STRIP="$(strip_def strip_context 'contains("claude_context_check.sh") or contains("claude_handoff.sh")')"'
-  # Only the value install writes: a hand-set minimum is not ours.
+  # Only a value install writes or wrote: a hand-set minimum is not ours.
+  def idle_min_is_ours:
+    .env.CLAUDE_CODE_IDLE_COMPACT_MIN_TOKENS as $v
+    | $v == $idle_min or ($idle_earlier | split(" ") | index($v) != null);
   def strip_idle_compaction:
-    if .env.CLAUDE_CODE_IDLE_COMPACT_MIN_TOKENS == $idle_min
+    if idle_min_is_ours
     then del(.env.CLAUDE_CODE_IDLE_COMPACT_MIN_TOKENS)
       | if .env == {} then del(.env) else . end
     else . end;
 '
 
 if [ "$MODE" = "--uninstall" ]; then
-  jq --arg idle_min "$IDLE_MIN" "$STRIP strip_context | strip_idle_compaction" "$SETTINGS" >"$tmp"
+  jq --arg idle_min "$IDLE_MIN" --arg idle_earlier "$IDLE_MIN_EARLIER" \
+    "$STRIP strip_context | strip_idle_compaction" "$SETTINGS" >"$tmp"
 else
-  jq --arg cmd "$GUARDED" --arg handoff "$HANDOFF" --arg idle_min "$IDLE_MIN" "$STRIP"'
+  jq --arg cmd "$GUARDED" --arg handoff "$HANDOFF" --arg idle_min "$IDLE_MIN" \
+    --arg idle_earlier "$IDLE_MIN_EARLIER" "$STRIP"'
     def ensure($event; $c):
       .hooks[$event] = ((.hooks[$event] // [])
         + [{hooks: [{type: "command", command: $c}]}]);
     strip_context
     # An earlier install wrote false; idle compaction stays on now.
     | if .idleCompaction == false then del(.idleCompaction) else . end
-    | if .env.CLAUDE_CODE_IDLE_COMPACT_MIN_TOKENS then .
+    | if .env.CLAUDE_CODE_IDLE_COMPACT_MIN_TOKENS and (idle_min_is_ours | not) then .
       else .env.CLAUDE_CODE_IDLE_COMPACT_MIN_TOKENS = $idle_min end
     # UserPromptSubmit, not Stop: its output reaches both the person
     # (systemMessage) and the model (additionalContext) before the turn starts.
