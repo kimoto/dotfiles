@@ -20,6 +20,7 @@ with_cloud=0
 mkdir -p "$CLAUDE_DIR/rules" "$CLAUDE_DIR/skills" "$CLAUDE_DIR/agents"
 
 cloud_dest="$CLAUDE_DIR/rules/dotfiles-cloud"
+workstation_dest="$CLAUDE_DIR/rules/dotfiles-workstation"
 settings_src="$BASE_DIR/claudecode/settings-cloud.json"
 settings_dest="$CLAUDE_DIR/settings.json"
 
@@ -32,6 +33,11 @@ is_cloud_settings() {
 ln -nsf "$BASE_DIR/claudecode/rules" "$CLAUDE_DIR/rules/dotfiles"
 if [ "$with_cloud" -eq 1 ]; then
   ln -nsf "$BASE_DIR/claudecode/rules-cloud" "$cloud_dest"
+  # The mirror of mklink.sh taking dotfiles-cloud out: a $HOME mklink once ran
+  # in would otherwise go on loading rules that contradict rules-cloud.
+  if [ -L "$workstation_dest" ]; then
+    rm -f "$workstation_dest"
+  fi
 elif [ -L "$cloud_dest" ]; then
   # Not linking it is not enough: a run without --cloud says this $HOME is one
   # where every line of rules-cloud is false, and an earlier --cloud run in the
@@ -117,6 +123,10 @@ echo "[claude-dir]"
 report_rules "rules" "$CLAUDE_DIR/rules/dotfiles"
 if [ "$with_cloud" -eq 1 ]; then
   report_rules "cloud rules" "$cloud_dest"
+  if [ -L "$workstation_dest" ]; then
+    echo "  MISS workstation rules still in place with --cloud"
+    missing=1
+  fi
 elif [ -e "$cloud_dest" ] || [ -L "$cloud_dest" ]; then
   echo "  MISS cloud rules still in place without --cloud"
   missing=1

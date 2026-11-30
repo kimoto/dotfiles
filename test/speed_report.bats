@@ -12,10 +12,11 @@ setup() {
   isolate_git_env
   TMP="$(fixture_tmpdir)"
   REPO="$TMP/repo"
-  mkdir -p "$REPO/bin" "$REPO/config" "$REPO/claudecode/rules" "$REPO/.claude"
+  mkdir -p "$REPO/bin" "$REPO/config" "$REPO/claudecode/rules" "$REPO/claudecode/rules-workstation" "$REPO/.claude"
   cp "$REPO_ROOT/bin/speed_report.sh" "$REPO/bin/"
   printf 'abc\n' >"$REPO/claudecode/rules/a.md"
   printf 'defgh\n' >"$REPO/claudecode/rules/b.md"
+  printf 'ij\n' >"$REPO/claudecode/rules-workstation/c.md"
   printf '0123456789\n' >"$REPO/AGENTS.md"
   echo '{}' >"$REPO/.claude/settings.json"
   git -C "$REPO" init -q
@@ -127,10 +128,10 @@ EOF
   [ "$output" = fail ]
 }
 
-@test "rules: bytes of claudecode/rules and AGENTS.md" {
+@test "rules: bytes of claudecode/rules, rules-workstation and AGENTS.md" {
   report rules
   [ "$status" -eq 0 ]
-  [ "$output" = 21 ]
+  [ "$output" = 24 ]
 }
 
 @test "the row keeps the issue's column order" {
@@ -138,7 +139,7 @@ EOF
   [ "$status" -eq 0 ]
   sha=$(git -C "$REPO" rev-parse --short HEAD)
   date=$(TZ=Asia/Tokyo date +%Y-%m-%d)
-  [ "$output" = "| $date | $sha | n/a | n/a | n/a | n/a | n/a | n/a | 21 |" ]
+  [ "$output" = "| $date | $sha | n/a | n/a | n/a | n/a | n/a | n/a | 24 |" ]
 }
 
 @test "rejects an unknown item" {

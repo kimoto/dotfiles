@@ -76,6 +76,11 @@ claudecode/rules-cloud/*
 !claudecode/rules-cloud/scope.md
 !claudecode/rules-cloud/sources.md
 
+# claudecode/rules-workstation/: whitelist too, for the same reason as rules/.
+# Linked in only by bin/mklink.sh.
+claudecode/rules-workstation/*
+!claudecode/rules-workstation/environment.md
+
 # claudecode/skills/: whitelist too. Other tools install their own skills into
 # ~/.claude/skills/, and a skill is a directory, so an accidental copy would
 # arrive as a whole tree.

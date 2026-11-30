@@ -61,6 +61,24 @@ teardown() {
   [ -z "$(find -L "$HOME_SANDBOX/.claude/rules" -name environment.md)" ]
 }
 
+@test "--cloud takes out the workstation rules a past mklink.sh linked" {
+  mkdir -p "$HOME_SANDBOX/.claude/rules"
+  ln -s "$REPO_ROOT/claudecode/rules-workstation" "$HOME_SANDBOX/.claude/rules/dotfiles-workstation"
+
+  HOME="$HOME_SANDBOX" run "$LINK" --cloud
+  [ "$status" -eq 0 ]
+  [ ! -L "$HOME_SANDBOX/.claude/rules/dotfiles-workstation" ]
+}
+
+@test "--cloud takes out a workstation rules link whatever it points at" {
+  mkdir -p "$HOME_SANDBOX/.claude/rules"
+  ln -s "$REPO_ROOT/claudecode/rules-workstation/" "$HOME_SANDBOX/.claude/rules/dotfiles-workstation"
+
+  HOME="$HOME_SANDBOX" run "$LINK" --cloud
+  [ "$status" -eq 0 ]
+  [ ! -L "$HOME_SANDBOX/.claude/rules/dotfiles-workstation" ]
+}
+
 @test "links nothing outside ~/.claude" {
   HOME="$HOME_SANDBOX" run "$LINK" --cloud
   [ "$status" -eq 0 ]
