@@ -37,34 +37,34 @@ check() {
 }
 
 @test "below the first threshold says nothing" {
-  turn 350000
+  turn 240000
   check
   [ "$status" -eq 0 ]
   [ -z "$output" ]
 }
 
-@test "crossing 400K tells both the person and the model, naming handoff" {
-  turn 410000
+@test "crossing 250K tells both the person and the model, naming handoff" {
+  turn 260000
   check
   [ "$status" -eq 0 ]
-  printf '%s' "$output" | jq -e '.systemMessage | contains("410k")' >/dev/null
+  printf '%s' "$output" | jq -e '.systemMessage | contains("260k")' >/dev/null
   printf '%s' "$output" | jq -e '.hookSpecificOutput.hookEventName == "UserPromptSubmit"' >/dev/null
   printf '%s' "$output" | jq -e '.hookSpecificOutput.additionalContext | contains("handoff")' >/dev/null
 }
 
 @test "each threshold speaks once per climb" {
-  turn 410000
+  turn 260000
   check
   [ -n "$output" ]
-  turn 430000
+  turn 280000
   check
   [ -z "$output" ]
 }
 
-@test "crossing 600K speaks again, with the firmer notice" {
-  turn 410000
+@test "crossing 400K speaks again, with the firmer notice" {
+  turn 260000
   check
-  turn 610000
+  turn 410000
   check
   printf '%s' "$output" | jq -e '.hookSpecificOutput.additionalContext
     | contains("新しい大きな作業は始めない")' >/dev/null
@@ -72,12 +72,12 @@ check() {
 
 # After compact or /clear the size drops; the next climb must warn again.
 @test "a drop below the threshold re-arms it" {
-  turn 410000
+  turn 260000
   check
   turn 50000
   check
   [ -z "$output" ]
-  turn 410000
+  turn 260000
   check
   [ -n "$output" ]
 }
@@ -90,7 +90,7 @@ check() {
 }
 
 @test "a half-written last line does not hide the turn before it" {
-  turn 410000
+  turn 260000
   printf '{"type":"assistant","mess' >>"$TRANSCRIPT"
   check
   [ -n "$output" ]
@@ -100,7 +100,7 @@ check() {
 @test "the compact window does not move the thresholds" {
   mkdir -p "$HOME/.claude"
   printf '{"autoCompactWindow": 1000000}\n' >"$SETTINGS"
-  turn 410000
+  turn 260000
   CLAUDE_CODE_AUTO_COMPACT_WINDOW=900000 CLAUDE_AUTOCOMPACT_PCT_OVERRIDE=80 \
     run sh -c "printf '%s' '$PAYLOAD' | '$HANDLER'"
   [ -n "$output" ]
@@ -113,7 +113,7 @@ check() {
 }
 
 @test "each session keeps its own state" {
-  turn 410000
+  turn 260000
   check
   run sh -c "printf '%s' '{\"session_id\":\"s-2\",\"transcript_path\":\"$TRANSCRIPT\"}' | '$HANDLER'"
   [ -n "$output" ]
@@ -158,9 +158,26 @@ check() {
 
 @test "installer leaves a hand-set idle compaction minimum alone" {
   mkdir -p "$HOME/.claude"
-  printf '{"env": {"CLAUDE_CODE_IDLE_COMPACT_MIN_TOKENS": "250000"}}\n' >"$SETTINGS"
+  printf '{"env": {"CLAUDE_CODE_IDLE_COMPACT_MIN_TOKENS": "300000"}}\n' >"$SETTINGS"
   run "$INSTALLER"
-  [ "$(jq -r '.env.CLAUDE_CODE_IDLE_COMPACT_MIN_TOKENS' "$SETTINGS")" = 250000 ]
+  [ "$(jq -r '.env.CLAUDE_CODE_IDLE_COMPACT_MIN_TOKENS' "$SETTINGS")" = 300000 ]
+}
+
+@test "installer moves a minimum an earlier install wrote to the current threshold" {
+  mkdir -p "$HOME/.claude"
+  printf '{"env": {"CLAUDE_CODE_IDLE_COMPACT_MIN_TOKENS": "400000"}}\n' >"$SETTINGS"
+  run "$INSTALLER"
+  [ "$status" -eq 0 ]
+  first="$(sed -n 's/^WARN_TOKENS="${CLAUDE_CONTEXT_WARN_TOKENS:-\([0-9]*\) .*/\1/p' "$HANDLER")"
+  [ "$(jq -r '.env.CLAUDE_CODE_IDLE_COMPACT_MIN_TOKENS' "$SETTINGS")" = "$first" ]
+}
+
+@test "--uninstall takes back a minimum an earlier install wrote" {
+  mkdir -p "$HOME/.claude"
+  printf '{"env": {"CLAUDE_CODE_IDLE_COMPACT_MIN_TOKENS": "400000"}}\n' >"$SETTINGS"
+  run "$INSTALLER" --uninstall
+  [ "$status" -eq 0 ]
+  [ "$(jq 'has("env")' "$SETTINGS")" = false ]
 }
 
 @test "--uninstall takes back the idle compaction minimum only when it is ours" {
@@ -169,9 +186,9 @@ check() {
   [ "$status" -eq 0 ]
   [ "$(jq 'has("env")' "$SETTINGS")" = false ]
 
-  printf '{"env": {"CLAUDE_CODE_IDLE_COMPACT_MIN_TOKENS": "250000", "FOO": "1"}}\n' >"$SETTINGS"
+  printf '{"env": {"CLAUDE_CODE_IDLE_COMPACT_MIN_TOKENS": "300000", "FOO": "1"}}\n' >"$SETTINGS"
   run "$INSTALLER" --uninstall
-  [ "$(jq -r '.env.CLAUDE_CODE_IDLE_COMPACT_MIN_TOKENS' "$SETTINGS")" = 250000 ]
+  [ "$(jq -r '.env.CLAUDE_CODE_IDLE_COMPACT_MIN_TOKENS' "$SETTINGS")" = 300000 ]
   [ "$(jq -r '.env.FOO' "$SETTINGS")" = 1 ]
 }
 

@@ -20,12 +20,12 @@
 # ⚠️ Never fails a turn — every path exits 0.
 set -u
 
-# 400K: early enough that the handoff is a choice, not a rescue. 600K: stop
-# starting new work while a handoff still fits before compact (~800K on a 1M
-# model in a cloud session), and before the length where published long-context
-# results show clear losses (~800K). Not measured on our own sessions; lower
-# values landed mid-task and went unread.
-WARN_TOKENS="${CLAUDE_CONTEXT_WARN_TOKENS:-400000 600000}"
+# 250K: a project thread starts near 120K (system prompt and tools) and its
+# busiest sessions average 170-200K per call, so 400K was seldom reached and
+# the notice never came. 400K: stop starting new work while a handoff still
+# fits well before compact (~800K on a 1M model in a cloud session) and the
+# length where published long-context results show clear losses (~800K).
+WARN_TOKENS="${CLAUDE_CONTEXT_WARN_TOKENS:-250000 400000}"
 STATE_DIR="${CLAUDE_CONTEXT_CHECK_STATE:-${XDG_STATE_HOME:-$HOME/.local/state}/claude-context}"
 
 command -v jq >/dev/null 2>&1 || exit 0
