@@ -29,7 +29,9 @@ teardown() {
   rm -rf "$TMP"
 }
 
-run_setup() { run env -u CODEX_HOME -u TELEMETRY_URL CLAUDE_MANAGED_DIR="$TMP/etc" HOME="$TMP/home" PATH="$TMP/sysbin" "$SETUP" "$@"; }
+run_setup() {
+  run env -u CODEX_HOME -u TELEMETRY_URL CLAUDE_MANAGED_DIR="$TMP/etc" HOME="$TMP/home" PATH="$TMP/sysbin" "$SETUP" "$@"
+}
 
 @test "an agent container gets the toolchain and both agents' configuration" {
   run_setup
