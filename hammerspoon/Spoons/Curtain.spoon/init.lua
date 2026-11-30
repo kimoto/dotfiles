@@ -37,6 +37,9 @@ obj.dailyDefault = nil
 obj.fromLabels = {}
 -- function(now), each tick before the curtain decides: a machine's own automatic ends go here.
 obj.onStep = nil
+-- function(what, detail), after each log line: an extension that sends events elsewhere goes here.
+-- Its errors are caught, so a sender that fails cannot stop the curtain.
+obj.onLog = nil
 -- Automatic ends a later poll may replace with an earlier one; removing one by hand skips it
 -- (stateDir/<from>-skip) so the same end is not set again. An extension with its own polled
 -- source adds it here, e.g. polled.calendar = true (daily is always polled). Such a
@@ -95,12 +98,14 @@ end
 function obj:log(what, detail)
    self:ensureState()
    local f = io.open(self:logFile(), "a")
-   if not f then return end
-   local z = math.abs(self.tz)
-   f:write(os.date("!%Y-%m-%dT%H:%M:%S", os.time() + self.tz)
-      .. string.format("%s%02d:%02d", self.tz < 0 and "-" or "+", math.floor(z / 3600), math.floor(z % 3600 / 60))
-      .. "\t" .. what .. "\t" .. tostring(detail or ""):gsub("[\t\n]", " ") .. "\n")
-   f:close()
+   if f then
+      local z = math.abs(self.tz)
+      f:write(os.date("!%Y-%m-%dT%H:%M:%S", os.time() + self.tz)
+         .. string.format("%s%02d:%02d", self.tz < 0 and "-" or "+", math.floor(z / 3600), math.floor(z % 3600 / 60))
+         .. "\t" .. what .. "\t" .. tostring(detail or ""):gsub("[\t\n]", " ") .. "\n")
+      f:close()
+   end
+   if self.onLog then pcall(self.onLog, what, detail) end
 end
 
 function obj:logFile() return path(self, "log.tsv") end
