@@ -1,7 +1,8 @@
 #!/bin/bash
 # Any container an agent, not a person, works in: the Setup script field of a
 # Claude Code or Codex cloud environment, whichever repos it opens. It installs
-# the check binaries and links each agent's user configuration; a repo's own git
+# the check binaries, links each agent's user configuration and, where the
+# environment names a receiver, turns on telemetry; a repo's own git
 # hooks stay that repo's job. Call it as `... || true`: a non-zero exit fails
 # the session.
 #
@@ -46,5 +47,7 @@ link_codex_file "Codex instructions" "$BASE_DIR/codex/AGENTS.md" "$CODEX_DIR/AGE
 "$BASE_DIR/bin/link_claude_dir.sh" --cloud || failed=1
 
 "$BASE_DIR/bin/link_git_identity.sh" || failed=1
+
+"$BASE_DIR/bin/install_claude_otel.sh" || failed=1
 
 exit "$failed"
