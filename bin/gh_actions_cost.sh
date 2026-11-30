@@ -108,6 +108,38 @@ forecast() {
     case "$out" in *"status: WARN"*) return 1 ;; esac
 }
 
+# The runs search returns at most 1,000 runs per query and drops the rest
+# without an error, so it is asked one day at a time. Nov 2026: a month-wide
+# query saw 3,661 of personal_website's 6,183 minutes, missing the burst days.
+fetch_run_ids() { # $1 owner/repo, $2 since → run ids, one per line
+    local day=$2 end page out
+    end=$(today)
+    while [ ! "$day" \> "$end" ]; do
+        page=1
+        while :; do
+            out=$(gh api "/repos/$1/actions/runs?created=$day&per_page=100&page=$page" \
+                --jq '.workflow_runs[].id')
+            [ -n "$out" ] || break
+            echo "$out"
+            page=$((page + 1))
+        done
+        day=$(date -u -d "$day + 1 day" +%Y-%m-%d)
+    done
+}
+
+# Each run costs one jobs call against the account-wide 5,000/hour REST
+# limit that every routine on the account shares. Nov 2026: one month of one
+# repo took 2,000+ calls and emptied it. Refuse up front instead of halfway.
+check_api_budget() { # $1 owner/repo, $2 since
+    local runs remaining
+    runs=${GH_ACTIONS_COST_RUN_COUNT:-$(gh api "/repos/$1/actions/runs?created=>=$2&per_page=1" --jq .total_count)}
+    remaining=${GH_ACTIONS_COST_RATE_REMAINING:-$(gh api rate_limit --jq .resources.core.remaining)}
+    # Half the remaining calls: the rest stays for whatever else runs this hour.
+    if [ $((runs * 2)) -gt "$remaining" ]; then
+        die "$runs runs need ~$runs API calls; only $remaining left this hour. Pick a later SINCE or wait."
+    fi
+}
+
 # One API call per run, 8 at a time: a busy repo's month takes ~20 s. The
 # wait is the fetch itself; billing usage has no per-job breakdown to use instead.
 fetch_jobs() { # $1 owner/repo, $2 since → [{workflow, job, started_at, completed_at}]
@@ -115,8 +147,7 @@ fetch_jobs() { # $1 owner/repo, $2 since → [{workflow, job, started_at, comple
         cat "$GH_ACTIONS_COST_JOBS_JSON"
         return
     fi
-    gh api --paginate "/repos/$1/actions/runs?created=>=$2&per_page=100" \
-        --jq '.workflow_runs[].id' \
+    fetch_run_ids "$1" "$2" \
         | xargs -P 8 -I{} gh api "/repos/$1/actions/runs/{}/jobs?per_page=100" \
             --jq '.jobs[] | select(.started_at and .completed_at)
                   | {workflow: .workflow_name, job: .name, started_at, completed_at}' \
@@ -126,6 +157,9 @@ fetch_jobs() { # $1 owner/repo, $2 since → [{workflow, job, started_at, comple
 breakdown() {
     [ $# -ge 1 ] || usage
     local since=${2:-$(today | cut -c1-8)01}
+    if [ -z "${GH_ACTIONS_COST_JOBS_JSON:-}" ]; then
+        check_api_budget "$1" "$since"
+    fi
     fetch_jobs "$1" "$since" | jq -r '
         map(((.completed_at | fromdate) - (.started_at | fromdate)) as $s
             | {key: "\(.workflow) / \(.job)", s: $s,

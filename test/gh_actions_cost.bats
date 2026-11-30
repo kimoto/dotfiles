@@ -109,3 +109,43 @@ EOF
     [ "$status" -eq 2 ]
     [[ "$output" == *"forecast"* ]]
 }
+
+# A stand-in for gh: GH_STUB_RUNS_<YYYYMMDD>_<page> holds that page's run ids,
+# a jobs call answers one 61 s job, rate_limit and total_count are fixed.
+stub_gh() {
+    mkdir -p "$TMP/bin"
+    cat >"$TMP/bin/gh" <<'STUB'
+#!/bin/bash
+url=$2
+case "$url" in
+rate_limit) echo "${GH_STUB_REMAINING:-5000}" ;;
+*per_page=1) echo "${GH_STUB_TOTAL:-0}" ;;
+*/jobs*) echo '{"workflow":"CI","job":"site","started_at":"2030-04-01T00:00:00Z","completed_at":"2030-04-01T00:01:01Z"}' ;;
+*created=*)
+    day=$(sed -E 's/.*created=([0-9-]+).*/\1/' <<<"$url" | tr -d -)
+    page=$(sed -E 's/.*page=([0-9]+).*/\1/' <<<"$url")
+    var="GH_STUB_RUNS_${day}_${page}"
+    for id in ${!var:-}; do echo "$id"; done ;;
+esac
+STUB
+    chmod +x "$TMP/bin/gh"
+    PATH="$TMP/bin:$PATH"
+    unset GH_ACTIONS_COST_JOBS_JSON
+}
+
+@test "breakdown: runs are fetched day by day, every page, so a busy day is not cut off" {
+    stub_gh
+    # The month-wide search caps at 1,000 runs; per-day pages must all be read.
+    export GH_STUB_RUNS_20300401_1="1 2" GH_STUB_RUNS_20300401_2="3" GH_STUB_RUNS_20300403_1="4"
+    GH_ACTIONS_COST_TODAY=2030-04-03 run "$SCRIPT" breakdown someone/secret-app 2030-04-01
+    [ "$status" -eq 0 ]
+    [[ "$output" == *$'8\t4\t49%\t4\tCI / site'* ]]
+}
+
+@test "breakdown: refuses up front when the runs would eat most of the API budget" {
+    stub_gh
+    export GH_STUB_TOTAL=2100 GH_STUB_REMAINING=4000
+    GH_ACTIONS_COST_TODAY=2030-04-03 run "$SCRIPT" breakdown someone/secret-app 2030-04-01
+    [ "$status" -eq 2 ]
+    [[ "$output" == *"2100 runs"* ]]
+}
