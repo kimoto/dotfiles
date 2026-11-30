@@ -238,9 +238,10 @@ measure_bats() {
     done | median
 }
 
-# Bytes every session loads: the rules and this repo's agent notes.
+# Bytes a workstation session in this repo loads: the rules and the agent notes.
 measure_rules() {
-    cat "$BASE_DIR"/claudecode/rules/*.md "$BASE_DIR/AGENTS.md" | wc -c | tr -d ' '
+    cat "$BASE_DIR"/claudecode/rules/*.md "$BASE_DIR"/claudecode/rules-workstation/*.md \
+        "$BASE_DIR/AGENTS.md" | wc -c | tr -d ' '
 }
 
 measure() {

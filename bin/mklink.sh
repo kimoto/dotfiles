@@ -58,6 +58,10 @@ fi
 # sessions, plugin caches).
 mkdir -p ./.claude/rules
 ln -nsf "$BASE_DIR/claudecode/rules" ./.claude/rules/dotfiles
+# rules-workstation describes what mklink itself sets up (.zshrc aliases,
+# noclobber), so it is linked only here; a container never ran mklink and would
+# pay for it in every session while every line of it is false there.
+ln -nsf "$BASE_DIR/claudecode/rules-workstation" ./.claude/rules/dotfiles-workstation
 
 # claudecode/rules-cloud describes what a container lacks, so every line of it
 # is false on the machine this script is setting up. bin/link_claude_dir.sh

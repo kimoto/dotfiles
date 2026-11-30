@@ -104,6 +104,14 @@ teardown() {
   [ "$(readlink -f "$HOME_SANDBOX/.claude/rules/dotfiles")" = "$REPO_ROOT/claudecode/rules" ]
 }
 
+@test "mklink.sh links the workstation-only rules beside the shared ones" {
+  HOME="$HOME_SANDBOX" run sh "$MKLINK"
+  [ "$status" -eq 0 ]
+  [ -L "$HOME_SANDBOX/.claude/rules/dotfiles-workstation" ]
+  [ "$(readlink -f "$HOME_SANDBOX/.claude/rules/dotfiles-workstation")" \
+      = "$REPO_ROOT/claudecode/rules-workstation" ]
+}
+
 @test "mklink.sh leaves rules linked in by another repo alone" {
   HOME="$HOME_SANDBOX" sh "$MKLINK"
   ln -s /nonexistent-other-rules "$HOME_SANDBOX/.claude/rules/other"
@@ -232,6 +240,7 @@ teardown() {
   HOME="$HOME_SANDBOX" run sh "$RMWORLD"
   [ "$status" -eq 0 ]
   [ ! -e "$HOME_SANDBOX/.claude/rules/dotfiles" ]
+  [ ! -e "$HOME_SANDBOX/.claude/rules/dotfiles-workstation" ]
   [ -L "$HOME_SANDBOX/.claude/rules/other" ]
 }
 

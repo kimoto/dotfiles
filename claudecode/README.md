@@ -10,8 +10,7 @@ ignore rule would apply in every repo on the machine.
 - `rules/` — linked as `~/.claude/rules/dotfiles`. Every `.md` under
   `~/.claude/rules/` loads into every session on the machine, so a rule costs
   every session. A rule belongs here when it holds on every machine regardless
-  of what is being built: a quirk this setup creates (shadowed commands, zsh
-  options that change redirects), or a standing judgement short enough that
+  of what is being built: a standing judgement short enough that
   always loading it costs nothing. No frontmatter needed; add `paths:` only to
   scope a rule to matching files. ⚠️ Rules are acted on by the session that
   reads them; guidance for the person supervising it costs every session and
@@ -35,6 +34,10 @@ ignore rule would apply in every repo on the machine.
   with Read/Grep/Glob only, so text planted in it can sway the answer that
   comes back but cannot write or run anything. ⚠️ Adding a write, network or
   shell tool to such an agent undoes the point.
+- `rules-workstation/` — linked as `~/.claude/rules/dotfiles-workstation` only
+  by `mklink.sh`: the quirks mklink itself creates (shadowed commands, zsh
+  options that change redirects). A container never runs mklink, so it never
+  pays for rules that are false there.
 - `rules-cloud/` — linked as `~/.claude/rules/dotfiles-cloud` only by
   `link_claude_dir.sh --cloud`. It says what a container lacks, so every line
   is false on a workstation; `mklink.sh` removes the link.
