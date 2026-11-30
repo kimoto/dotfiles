@@ -1,6 +1,6 @@
 # Environment
 
-Quirks these dotfiles create on every machine. Machine-specific rules belong in another repo's `~/.claude/rules/` entry; project rules in that project's `CLAUDE.md`.
+Quirks `bin/mklink.sh` creates on every machine it ran on. Machine-specific rules belong in another repo's `~/.claude/rules/` entry; project rules in that project's `CLAUDE.md`.
 
 ## Shadowed commands
 

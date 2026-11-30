@@ -59,7 +59,6 @@ claudecode/rules/*
 !claudecode/rules/closing.md
 !claudecode/rules/comments.md
 !claudecode/rules/debugging.md
-!claudecode/rules/environment.md
 !claudecode/rules/experiments.md
 !claudecode/rules/git.md
 !claudecode/rules/hooks.md

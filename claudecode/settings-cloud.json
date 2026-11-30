@@ -12,6 +12,7 @@
     "ask": [
       "Edit(//**/claudecode/rules/**)",
       "Edit(//**/claudecode/rules-cloud/**)",
+      "Edit(//**/claudecode/rules-workstation/**)",
       "Edit(//**/claudecode/settings-cloud.json)",
       "Edit(~/.claude/rules/**)"
     ]

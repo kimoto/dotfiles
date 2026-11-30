@@ -55,6 +55,12 @@ teardown() {
   [ -f "$HOME_SANDBOX/.claude/rules/dotfiles-cloud/scope.md" ]
 }
 
+@test "--cloud leaves out the rules only mklink makes true" {
+  HOME="$HOME_SANDBOX" run "$LINK" --cloud
+  [ "$status" -eq 0 ]
+  [ -z "$(find -L "$HOME_SANDBOX/.claude/rules" -name environment.md)" ]
+}
+
 @test "links nothing outside ~/.claude" {
   HOME="$HOME_SANDBOX" run "$LINK" --cloud
   [ "$status" -eq 0 ]
