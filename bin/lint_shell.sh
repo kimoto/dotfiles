@@ -29,6 +29,10 @@ if LC_ALL=C grep -HnE '\$[A-Za-z_][A-Za-z0-9_]*[^ -~]' "${files[@]}"; then
     exit 1
 fi
 
+# LINT_SHELL_PARSE_ONLY=1: the macOS CI job, there to parse with bash 3.2;
+# the Linux job already ran shellcheck, whose verdict does not depend on bash.
+[ "${LINT_SHELL_PARSE_ONLY:-}" = 1 ] && exit 0
+
 # -x follows the lint_lib.sh source line, so a lint script staged on its own
 # still sees the variables the lib sets.
 shellcheck -x "${files[@]}"
