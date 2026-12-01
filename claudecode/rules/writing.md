@@ -9,3 +9,5 @@
 ★**In a reply, write an issue or PR as a link — `[#345](https://github.com/OWNER/REPO/issues/345)`, never a bare `#345`.** In the terminal a bare number has to be looked up; a link is one click. GitHub links `#345` by itself, so commits and PR bodies keep the short form.
 
 ★**When the choices can be listed, ask with a choice card, not in free text** — `AskUserQuestion` in the CLI, `request_decision` (`ask_decision` in its chat) in a claude.ai Project, whichever the tool list has. A click costs the reader less than typing an answer. This covers every listable question, not only one that changes the goal. ⚠️ Prose is the fallback only when no such tool is listed.
+
+★**In a reply that needs the person's hands, hand over what it takes to finish in one pass** — a direct link to the exact page or setting, numbered steps, and values or commands to paste as is. Every lookup and click is theirs to pay. ⚠️ Never a secret: name where it is read from (`security.md`). Batch the approvals: first finish the reversible work that needs no one, then ask the rest at once. A question that changes what gets done is asked before the work.
