@@ -114,10 +114,8 @@ next_day() {
         date -u -j -v+1d -f %Y-%m-%d "$1" +%Y-%m-%d
 }
 
-# The runs search returns at most 1,000 runs per query and drops the rest
-# without an error, so it is asked one day at a time. Nov 2026: a month-wide
-# query saw 3,661 of one busy repo's 6,183 minutes, missing the burst days.
-# A single day over 1,000 runs is still cut, so that day stops the count.
+# The runs search silently stops at 1,000 per query, so ask one day at a
+# time, and stop on a day that still has more.
 fetch_run_ids() { # $1 owner/repo, $2 since → run ids, one per line
     local day=$2 end page out total got
     end=$(today)
@@ -139,9 +137,8 @@ fetch_run_ids() { # $1 owner/repo, $2 since → run ids, one per line
     done
 }
 
-# Each run costs one jobs call against the account-wide 5,000/hour REST
-# limit that every routine on the account shares. Nov 2026: one month of one
-# repo took 2,000+ calls and emptied it. Refuse up front instead of halfway.
+# Each run costs one call against the 5,000/hour limit the whole account
+# shares. Refuse up front instead of emptying it halfway.
 check_api_budget() { # $1 owner/repo, $2 since
     local runs remaining days=0 day=$2 end calls
     end=$(today)
