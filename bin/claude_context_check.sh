@@ -20,12 +20,12 @@
 # ⚠️ Never fails a turn — every path exits 0.
 set -u
 
-# 250K: a project thread starts near 120K (system prompt and tools) and its
-# busiest sessions average 170-200K per call, so 400K was seldom reached and
-# the notice never came. 400K: stop starting new work while a handoff still
-# fits well before compact (~800K on a 1M model in a cloud session) and the
-# length where published long-context results show clear losses (~800K).
-WARN_TOKENS="${CLAUDE_CONTEXT_WARN_TOKENS:-250000 400000}"
+# 200K: a project thread starts near 105-120K (system prompt and tools), and
+# calls past 200K were a quarter of the cost while the notice at 250K came too
+# late to cut it. 300K: stop starting new work, well before compact (~800K on a
+# 1M model in a cloud session) and the length where published long-context
+# results show clear losses (~800K).
+WARN_TOKENS="${CLAUDE_CONTEXT_WARN_TOKENS:-200000 300000}"
 STATE_DIR="${CLAUDE_CONTEXT_CHECK_STATE:-${XDG_STATE_HOME:-$HOME/.local/state}/claude-context}"
 
 command -v jq >/dev/null 2>&1 || exit 0

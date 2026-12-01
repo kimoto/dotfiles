@@ -3,7 +3,7 @@
   "language": "Japanese",
   "outputStyle": "Concise",
   "env": {
-    "CLAUDE_CODE_IDLE_COMPACT_MIN_TOKENS": "250000"
+    "CLAUDE_CODE_IDLE_COMPACT_MIN_TOKENS": "200000"
   },
   "attribution": {
     "pr": ""
