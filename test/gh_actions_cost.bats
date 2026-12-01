@@ -110,7 +110,8 @@ EOF
     [[ "$output" == *"forecast"* ]]
 }
 
-# A stand-in for gh: GH_STUB_RUNS_<YYYYMMDD>_<page> holds that page's run ids,
+# A stand-in for gh: GH_STUB_RUNS_<YYYYMMDD>_<page> holds that page's run ids
+# (GH_STUB_DAYTOTAL_<YYYYMMDD> overrides the day's total_count),
 # a jobs call answers one 61 s job, rate_limit and total_count are fixed.
 stub_gh() {
     mkdir -p "$TMP/bin"
@@ -120,10 +121,17 @@ url=$2
 case "$url" in
 rate_limit) echo "${GH_STUB_REMAINING:-5000}" ;;
 *per_page=1) echo "${GH_STUB_TOTAL:-0}" ;;
-*/jobs*) echo '{"workflow":"CI","job":"site","started_at":"2030-04-01T00:00:00Z","completed_at":"2030-04-01T00:01:01Z"}' ;;
+*/jobs*)
+    echo '{"workflow":"CI","job":"site",'
+    echo '"started_at":"2030-04-01T00:00:00Z","completed_at":"2030-04-01T00:01:01Z"}' ;;
 *created=*)
     day=$(sed -E 's/.*created=([0-9-]+).*/\1/' <<<"$url" | tr -d -)
     page=$(sed -E 's/.*page=([0-9]+).*/\1/' <<<"$url")
+    total_var="GH_STUB_DAYTOTAL_${day}"
+    all=""
+    for v in $(compgen -v "GH_STUB_RUNS_${day}_"); do all="$all ${!v}"; done
+    set -- $all
+    echo "${!total_var:-$#}"
     var="GH_STUB_RUNS_${day}_${page}"
     for id in ${!var:-}; do echo "$id"; done ;;
 esac
@@ -148,4 +156,19 @@ STUB
     GH_ACTIONS_COST_TODAY=2030-04-03 run "$SCRIPT" breakdown someone/secret-app 2030-04-01
     [ "$status" -eq 2 ]
     [[ "$output" == *"2100 runs"* ]]
+}
+
+@test "breakdown: a day with more runs than a query returns stops instead of under-counting" {
+    stub_gh
+    export GH_STUB_RUNS_20300401_1="1 2" GH_STUB_DAYTOTAL_20300401=1400
+    GH_ACTIONS_COST_TODAY=2030-04-01 run "$SCRIPT" breakdown someone/secret-app 2030-04-01
+    [ "$status" -ne 0 ]
+    [[ "$output" == *"2030-04-01 has 1400 runs"* ]]
+}
+
+@test "breakdown: a SINCE that is not YYYY-MM-DD is refused, not read as an empty month" {
+    stub_gh
+    GH_ACTIONS_COST_TODAY=2030-04-03 run "$SCRIPT" breakdown someone/secret-app 2030-4-1
+    [ "$status" -eq 2 ]
+    [[ "$output" == *"SINCE must be YYYY-MM-DD"* ]]
 }
