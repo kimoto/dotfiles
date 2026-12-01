@@ -108,15 +108,62 @@ forecast() {
     case "$out" in *"status: WARN"*) return 1 ;; esac
 }
 
-# One API call per run, 8 at a time: a busy repo's month takes ~20 s. The
+# next_day YYYY-MM-DD: GNU date first, then BSD (macOS), as usage_counts.sh does.
+next_day() {
+    date -u -d "$1 + 1 day" +%Y-%m-%d 2>/dev/null ||
+        date -u -j -v+1d -f %Y-%m-%d "$1" +%Y-%m-%d
+}
+
+# The runs search silently stops at 1,000 per query, so ask one day at a
+# time, and stop on a day that still has more.
+fetch_run_ids() { # $1 owner/repo, $2 since → run ids, one per line
+    local day=$2 end page out total got
+    end=$(today)
+    while [ ! "$day" \> "$end" ]; do
+        page=1 got=0 total=0
+        while :; do
+            out=$(gh api "/repos/$1/actions/runs?created=$day&per_page=100&page=$page" \
+                --jq '.total_count, .workflow_runs[].id') || die "could not list runs for $day"
+            total=$(head -n 1 <<<"$out")
+            out=$(tail -n +2 <<<"$out")
+            [ -n "$out" ] || break
+            echo "$out"
+            got=$((got + $(wc -l <<<"$out")))
+            [ "$got" -lt "$total" ] || break
+            page=$((page + 1))
+        done
+        [ "$got" -ge "$total" ] || die "$day has $total runs, over the 1,000 a query returns; cannot count it"
+        day=$(next_day "$day")
+    done
+}
+
+# Each run costs one call against the 5,000/hour limit the whole account
+# shares. Refuse up front instead of emptying it halfway.
+check_api_budget() { # $1 owner/repo, $2 since
+    local runs remaining days=0 day=$2 end calls
+    end=$(today)
+    while [ ! "$day" \> "$end" ]; do days=$((days + 1)); day=$(next_day "$day"); done
+    runs=${GH_ACTIONS_COST_RUN_COUNT:-$(gh api "/repos/$1/actions/runs?created=>=$2&per_page=1" \
+        --jq .total_count)} || die "could not count runs"
+    remaining=${GH_ACTIONS_COST_RATE_REMAINING:-$(gh api rate_limit --jq .resources.core.remaining)} ||
+        die "could not read the API rate limit"
+    case "$runs$remaining" in "" | *[!0-9]*) die "unreadable run count or rate limit" ;; esac
+    # One jobs call per run, one list call per day and per extra page of 100.
+    calls=$((runs + days + runs / 100))
+    # Half the remaining calls: the rest stays for whatever else runs this hour.
+    if [ $((calls * 2)) -gt "$remaining" ]; then
+        die "$runs runs need ~$calls API calls; only $remaining left this hour. Pick a later SINCE or wait."
+    fi
+}
+
+# One API call per run, 8 at a time, after one list call per day. The
 # wait is the fetch itself; billing usage has no per-job breakdown to use instead.
 fetch_jobs() { # $1 owner/repo, $2 since → [{workflow, job, started_at, completed_at}]
     if [ -n "${GH_ACTIONS_COST_JOBS_JSON:-}" ]; then
         cat "$GH_ACTIONS_COST_JOBS_JSON"
         return
     fi
-    gh api --paginate "/repos/$1/actions/runs?created=>=$2&per_page=100" \
-        --jq '.workflow_runs[].id' \
+    fetch_run_ids "$1" "$2" \
         | xargs -P 8 -I{} gh api "/repos/$1/actions/runs/{}/jobs?per_page=100" \
             --jq '.jobs[] | select(.started_at and .completed_at)
                   | {workflow: .workflow_name, job: .name, started_at, completed_at}' \
@@ -126,6 +173,10 @@ fetch_jobs() { # $1 owner/repo, $2 since → [{workflow, job, started_at, comple
 breakdown() {
     [ $# -ge 1 ] || usage
     local since=${2:-$(today | cut -c1-8)01}
+    [[ "$since" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]] || die "SINCE must be YYYY-MM-DD, got $since"
+    if [ -z "${GH_ACTIONS_COST_JOBS_JSON:-}" ]; then
+        check_api_budget "$1" "$since"
+    fi
     fetch_jobs "$1" "$since" | jq -r '
         map(((.completed_at | fromdate) - (.started_at | fromdate)) as $s
             | {key: "\(.workflow) / \(.job)", s: $s,
