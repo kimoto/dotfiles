@@ -7,6 +7,9 @@
 
 setup() {
   REPO_ROOT="$(cd "$BATS_TEST_DIRNAME/.." && pwd)"
+  # shellcheck source=/dev/null
+  . "$REPO_ROOT/bin/git_fixture_helpers.sh"
+  isolate_git_env
   REPORT="$REPO_ROOT/bin/claude_hook_report.sh"
   TMP="$(mktemp -d)"
   # A curl that records its argv and stdin instead of sending.
