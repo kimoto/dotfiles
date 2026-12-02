@@ -74,6 +74,31 @@ section() {
   cat
 }
 
+# gh_reads_only <command>: every gh call in it only reads, so it publishes
+# nothing and the reviewer's minute is spent for nothing. Listed are the reads;
+# a subcommand not listed counts as a write, so a new one is still judged. A gh
+# this cannot see the start of (after xargs, an env prefix, a do) counts as a
+# write too.
+gh_reads_only() {
+  local call calls words
+  calls=$(grep -oE '(^|[;&|(])[[:space:]]*gh[[:space:]][^;&|)]*' <<<"$1" | sed -E 's/^[;&|(]?[[:space:]]*//')
+  words=$(grep -oE '(^|[^A-Za-z0-9_./-])gh[[:space:]]' <<<"$1" | wc -l)
+  [ "$(printf '%s\n' "$calls" | grep -c .)" -eq "$words" ] || return 1
+  while IFS= read -r call; do
+    if [[ $call =~ ^gh[[:space:]]+api([[:space:]]|$) ]]; then
+      # GET unless a method says otherwise; fields make gh default to POST.
+      if [[ $call =~ (-X|--method)[[:space:]=]*([A-Za-z]+) ]]; then
+        [[ ${BASH_REMATCH[2]} =~ ^(GET|get|HEAD|head)$ ]] || return 1
+      elif [[ $call =~ [[:space:]](-[fF]|--field|--raw-field|--input) ]]; then
+        return 1
+      fi
+    else
+      [[ $call =~ ^gh[[:space:]]+(pr|issue|release)[[:space:]]+([a-z]+) ]] || return 1
+      case ${BASH_REMATCH[2]} in view | list | status | diff | checks | checkout | download) ;; *) return 1 ;; esac
+    fi
+  done <<<"$calls"
+}
+
 # collect: print the text this call would publish; exit 0 when it publishes
 # nothing to a public repo.
 collect() {
@@ -115,7 +140,7 @@ collect() {
     kind=commit
   elif grep -qE "${starts}git${gitopts}[[:space:]]+push([[:space:]]|\$)" <<<"$bare"; then
     kind=push
-  elif grep -qE "${starts}gh[[:space:]]+(pr|issue|release|api)[[:space:]]" <<<"$bare"; then
+  elif grep -qE "${starts}gh[[:space:]]+(pr|issue|release|api)[[:space:]]" <<<"$bare" && ! gh_reads_only "$bare"; then
     kind=gh
   fi
   [ -n "$kind" ] || exit 0

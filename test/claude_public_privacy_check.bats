@@ -206,3 +206,23 @@ bash_hook() {
   run "$REPO_ROOT/bin/install_claude_secret_scan_hook.sh" --uninstall
   jq -e '.hooks.PreToolUse == null' "$HOME/.claude/settings.json" >/dev/null
 }
+
+@test "gh: a read never asks the reviewer, a write still does" {
+  mkrepo o/pub
+  visibility o pub public
+  for c in "gh pr view 3 --comments" "gh issue list --search secretword" \
+    "gh api repos/o/pub/pulls/3/comments" "gh api -X GET search/issues -f q=secretword" \
+    "gh pr checks 3 && gh pr diff 3"; do
+    bash_hook "$c"
+    [ "$status" -eq 0 ]
+    [ ! -e "$ASKED" ]
+  done
+  for c in "gh pr comment 3 --body secretword" "gh api repos/o/pub/issues -f title=secretword" \
+    "gh api -X PATCH repos/o/pub/issues/3" "gh pr view 3 && gh issue create --title secretword" \
+    "gh api repos/o/pub/issues -ftitle=secretword" "gh pr list -q .[].number | xargs -n1 gh pr comment -b secretword" \
+    "gh pr list; GH_REPO=o/pub gh issue create -t secretword"; do
+    rm -f "$ASKED"
+    bash_hook "$c"
+    [ -e "$ASKED" ]
+  done
+}

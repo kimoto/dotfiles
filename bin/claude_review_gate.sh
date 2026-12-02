@@ -7,17 +7,22 @@
 #
 #   PreToolUse (git push): a push carrying commits no review has seen is
 #     denied once — on a feature branch and on a direct push to main alike.
-#     After a mark, the commits since it are the ones not yet seen; what to
-#     review and how widely is the agent's call, guided by the skill.
+#     After a mark, the commits since it are the ones not yet seen, unless
+#     they build on a push already stopped (below); what to review and how
+#     widely is the agent's call, guided by the skill.
 #   PreToolUse (gh pr create, or a GitHub MCP create_pull_request): the first
 #     create on a branch is denied once so the PR's title and body, which no
 #     push carries, are checked against the rules.
 #   mark <repo-dir> <session-id>: record that the branch's HEAD is reviewed.
 #
-# Each stop happens once per HEAD (for a PR, once per repo and branch tip): pushing or
-# creating again goes through, so a change that needs no review costs one
-# retry. The agent can still mark without reviewing; what the gate rules out is
-# skipping review by not remembering it.
+# Each stop happens once per line of work on a branch: a later push or create
+# whose HEAD builds on the one last stopped or let through (commits on top, or
+# that tip amended) goes through, so CI fixes after a review cost no retry. A
+# branch reset or rebased away from it is a new line and is stopped again, and
+# so is anything once that line has reached the default branch: the next work
+# on main, or a branch name reused, is new work. The agent can still mark
+# without reviewing; what the gate rules out is skipping review by not
+# remembering it.
 set -uo pipefail
 
 state_dir="${XDG_STATE_HOME:-$HOME/.local/state}/claude-review"
@@ -36,6 +41,22 @@ mark_file() { printf '%s/%s' "$state_dir" "$(repo_key "$1" "$2")"; }
 # the repo's bin/, not ~/bin. Only built where an instruction needs it, since
 # every Bash call runs this script.
 gate_cmd() { printf '%q' "$(cd "$(dirname "$0")" && pwd -P)/$(basename "$0")"; }
+
+# builds_on <dir> <old> <new>: new is old with commits on top, or old amended.
+# An amend keeps the parent and the author date; a reset and a fresh commit
+# share only the parent, so the date tells them apart. Never true once old is
+# on the remote's default branch: that line is finished.
+builds_on() {
+  [ -n "$2" ] && [ -n "$3" ] || return 1
+  local def a b
+  def=$(git -C "$1" symbolic-ref -q refs/remotes/origin/HEAD 2>/dev/null) ||
+    def=$(git -C "$1" rev-parse -q --symbolic-full-name --verify refs/remotes/origin/main 2>/dev/null)
+  [ -n "$def" ] && git -C "$1" merge-base --is-ancestor "$2" "$def" 2>/dev/null && return 1
+  git -C "$1" merge-base --is-ancestor "$2" "$3" 2>/dev/null && return 0
+  a=$(git -C "$1" log -1 --format='%P %ad' --date=raw "$2" 2>/dev/null) || return 1
+  b=$(git -C "$1" log -1 --format='%P %ad' --date=raw "$3" 2>/dev/null) || return 1
+  [ -n "$a" ] && [ "$a" = "$b" ]
+}
 
 if [ "${1:-}" = mark ]; then
   dir=${2:?usage: claude_review_gate.sh mark <repo-dir> <session-id>}
@@ -144,7 +165,11 @@ judge_branch() {
   local dir=$1 branch=$2 now pushed sha="" range shown count
   now=$(git -C "$dir" rev-parse -q --verify "refs/heads/$branch") || return 0
   pushed="$pushed_dir/$(repo_key "$dir" "$branch")"
-  [ "$(cat "$pushed" 2>/dev/null)" = "$now" ] && return 0
+  # Moved along, so an amend and then a commit on top still read as one line.
+  if builds_on "$dir" "$(cat "$pushed" 2>/dev/null)" "$now"; then
+    printf '%s\n' "$now" >"$pushed"
+    return 0
+  fi
 
   [ -f "$(mark_file "$dir" "$branch")" ] && read -r sha _ _ <"$(mark_file "$dir" "$branch")"
   [ "$sha" = "$now" ] && return 0
@@ -221,7 +246,8 @@ fi
 
 # Which branch the PR is for: the MCP tool says it; gh takes --head/-H, or
 # else the branch the session's checkout is on. The ask is kept per repo and
-# branch tip, so a branch name used again later is asked again.
+# branch with the tip it saw, so a branch name used again later for other work
+# is asked again.
 dir=$(git -C "$cwd" rev-parse --show-toplevel 2>/dev/null || printf '<the repo dir>')
 if [[ "$tool" == *__create_pull_request ]]; then
   where=$gh_repo tip=""
@@ -232,7 +258,14 @@ else
   where=$dir tip=$(git -C "$cwd" rev-parse -q --verify "refs/heads/$head" 2>/dev/null)
 fi
 [ -n "$head" ] || exit 0
-asked="$pr_dir/$(repo_key "$where$tip" "$head")"
-[ -f "$asked" ] && exit 0
-mkdir -p "$pr_dir" && : >"$asked"
+asked="$pr_dir/$(repo_key "$where" "$head")"
+if [ -f "$asked" ]; then
+  seen=$(cat "$asked")
+  [ -z "$tip" ] || [ -z "$seen" ] && exit 0
+  if builds_on "$dir" "$seen" "$tip"; then
+    printf '%s\n' "$tip" >"$asked"
+    exit 0
+  fi
+fi
+mkdir -p "$pr_dir" && printf '%s\n' "$tip" >"$asked"
 deny "Before opening the PR for $head in $dir, check the title and body you are about to use as $(skill_ref) says under PR の題と本文, then create the PR again."

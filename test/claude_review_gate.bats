@@ -1,8 +1,8 @@
 #!/usr/bin/env bats
 
 # Tests for bin/claude_review_gate.sh: a push carrying unreviewed commits is
-# stopped once for a code review, commits after a mark are stopped again at the
-# next push, and the first PR create on a branch is stopped once for its text.
+# stopped once for a code review, later pushes that build on it go through, and
+# the first PR create on a branch is stopped once for its text.
 
 setup() {
   REPO_ROOT="$(cd "$BATS_TEST_DIRNAME/.." && pwd -P)"
@@ -51,6 +51,9 @@ pre_mcp() {
 # tr: a native jq.exe under Git Bash ends its lines with CR LF.
 decision() { jq -r '.hookSpecificOutput.permissionDecision' <<<"$output" | tr -d '\r'; }
 reason() { jq -r '.hookSpecificOutput.permissionDecisionReason' <<<"$output" | tr -d '\r'; }
+
+# The next push on the branch is judged afresh, as if never stopped.
+forget_stops() { rm -rf "$XDG_STATE_HOME/claude-review-pushed"; }
 
 with_remote() {
   git init -q --bare "$TMP/remote.git"
@@ -182,12 +185,56 @@ feat/x"
   [ "$(decision)" = deny ]
 }
 
-@test "the same HEAD is stopped once; a new commit is stopped again" {
+@test "a branch is stopped once; fixups on top and an amended tip go through" {
   pre_bash "git push"
   [ "$(decision)" = deny ]
   pre_bash "git push"
   [ -z "$output" ]
-  git -C "$REPO" commit -q --allow-empty -m more
+  git -C "$REPO" commit -q --allow-empty -m "fixup! work"
+  pre_bash "git push"
+  [ -z "$output" ]
+  git -C "$REPO" commit -q --amend --allow-empty -m "fixup! work, reworded"
+  pre_bash "git push"
+  [ -z "$output" ]
+}
+
+@test "an amend and then a commit on top still read as the stopped line" {
+  pre_bash "git push"
+  [ "$(decision)" = deny ]
+  git -C "$REPO" commit -q --amend --allow-empty -m "work, reworded"
+  pre_bash "git push"
+  [ -z "$output" ]
+  git -C "$REPO" commit -q --allow-empty -m "fixup! work"
+  pre_bash "git push"
+  [ -z "$output" ]
+}
+
+@test "one new commit after a reset is not taken for an amend" {
+  pre_bash "git push"
+  [ "$(decision)" = deny ]
+  git -C "$REPO" reset -q --hard main
+  GIT_AUTHOR_DATE="2001-01-01T00:00:00Z" git -C "$REPO" commit -q --allow-empty -m "other work"
+  pre_bash "git push"
+  [ "$(decision)" = deny ]
+}
+
+@test "once the stopped line is on the default branch, new work there is stopped again" {
+  git -C "$REPO" switch -q main
+  git -C "$REPO" commit -q --allow-empty -m direct
+  pre_bash "git push origin main"
+  [ "$(decision)" = deny ]
+  with_remote main
+  git -C "$REPO" commit -q --allow-empty -m "next direct"
+  pre_bash "git push origin main"
+  [ "$(decision)" = deny ]
+}
+
+@test "a branch reset away from the stopped line is stopped again" {
+  pre_bash "git push"
+  [ "$(decision)" = deny ]
+  git -C "$REPO" reset -q --hard main
+  git -C "$REPO" commit -q --allow-empty -m "other work"
+  git -C "$REPO" commit -q --allow-empty -m "more other work"
   pre_bash "git push"
   [ "$(decision)" = deny ]
 }
@@ -251,12 +298,16 @@ feat/x"
   grep -q '最終的な差分を通しで' "$SKILL"
 }
 
-@test "new commits are stopped however many marks came before" {
-  for n in 1 2 3; do
+@test "after one stop, commits past later marks go through" {
+  "$GATE" mark "$REPO" s1
+  git -C "$REPO" commit -q --allow-empty -m c1
+  pre_bash "git push"
+  [ "$(decision)" = deny ]
+  for n in 2 3; do
     "$GATE" mark "$REPO" s1
     git -C "$REPO" commit -q --allow-empty -m "c$n"
     pre_bash "git push"
-    [ "$(decision)" = deny ]
+    [ -z "$output" ]
   done
 }
 
@@ -302,6 +353,19 @@ feat/x"
   sed -n '/^## PR の題と本文/,$p' "$SKILL" | grep -q '`review-rules` agent'
   pre_bash "gh pr create --fill"
   [ -z "$output" ]
+}
+
+@test "a PR create is asked once per branch, not again after commits on top" {
+  pre_bash "gh pr create --fill"
+  [ "$(decision)" = deny ]
+  git -C "$REPO" commit -q --allow-empty -m "fixup! work"
+  pre_bash "gh pr create --fill"
+  [ -z "$output" ]
+  git -C "$REPO" reset -q --hard main
+  git -C "$REPO" commit -q --allow-empty -m "other work"
+  git -C "$REPO" commit -q --allow-empty -m "more other work"
+  pre_bash "gh pr create --fill"
+  [ "$(decision)" = deny ]
 }
 
 @test "a create through the MCP tool is asked on its head branch" {
@@ -402,7 +466,7 @@ feat/x"
 @test "cd before the push and an env prefix are followed" {
   pre_bash "cd '$REPO' && git push" "$TMP"
   [ "$(decision)" = deny ]
-  git -C "$REPO" commit -q --allow-empty -m more
+  forget_stops
   pre_bash "GIT_TRACE=0 git push"
   [ "$(decision)" = deny ]
 }
@@ -410,10 +474,10 @@ feat/x"
 @test "only a cd before the push counts, and ~ is expanded" {
   pre_bash "git push origin feat/x && cd /tmp"
   [ "$(decision)" = deny ]
-  git -C "$REPO" commit -q --allow-empty -m more
+  forget_stops
   pre_bash "cd ~/../repo && git push" "$TMP"
   [ "$(decision)" = deny ]
-  git -C "$REPO" commit -q --allow-empty -m again
+  forget_stops
   pre_bash "(cd /tmp && ls); git push"
   [ "$(decision)" = deny ]
 }
@@ -421,7 +485,7 @@ feat/x"
 @test "a relative cd or git -C is taken from where the session stands" {
   pre_bash "cd repo && git push" "$TMP"
   [ "$(decision)" = deny ]
-  git -C "$REPO" commit -q --allow-empty -m more
+  forget_stops
   pre_bash "git -C repo push" "$TMP"
   [ "$(decision)" = deny ]
 }
