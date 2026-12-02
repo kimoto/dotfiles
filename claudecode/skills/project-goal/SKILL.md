@@ -1,6 +1,6 @@
 ---
 name: project-goal
-description: claude.ai Project の目標を決め、決まったらその場から到達まで進め続ける。目標が無ければ決めるところから。★Project で「目標」「ゴール決めて」「このプロジェクトどこ目指してる?」「進めて」と言われた時と、この skill が置いた週1の見回りから呼ばれた時に使う。⚠️ Project 以外では使わない（目標を置く Project のメモリが無い）。
+description: claude.ai Project の目標を決め、到達まで進める。★Project で「目標」「ゴール決めて」「どこ目指してる?」「進めて」・週1の見回りで使う。⚠️ Project 以外では使わない。
 ---
 
 # Project の目標（決めて、止まらず進める）

@@ -1,6 +1,6 @@
 ---
 name: cloud-refresh
-description: クラウドセッションの ~/.claude を dotfiles の最新 main に合わせ直す（fast-forward してリンクを張り直す）。★「設定を最新にして」「dotfiles pull して」「新しい skill が出てこない」と言われた時に使う。⚠️ クラウドセッション専用。手元の Mac では mklink.sh。
+description: クラウドセッションの ~/.claude を dotfiles の main に合わせ直す。★「設定を最新にして」「dotfiles pull して」「新しい skill が出てこない」で使う。⚠️ 手元の Mac では mklink.sh。
 ---
 
 # クラウドセッションの設定を最新にする

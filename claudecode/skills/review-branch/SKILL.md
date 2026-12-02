@@ -1,6 +1,6 @@
 ---
 name: review-branch
-description: いま居る repo の commit（か、これから開く PR の題・本文）を、書き手の考えを渡さずにレビュアーの agent へ並べて回し、返った指摘を直すところまでやる。★「レビューして」「push 前に見て」「この branch 見て」と言われた時と、push を止められてレビューを求められた時に使う。⚠️ レビュアーは報告だけ、直すのは呼んだ側。
+description: いま居る repo の commit をレビュアーの agent へ回し、指摘を直す。★「レビューして」「push 前に見て」「この branch 見て」、push を止められた時に使う。⚠️ レビュアーは報告だけ、直すのは呼んだ側。
 ---
 
 # branch のレビュー
