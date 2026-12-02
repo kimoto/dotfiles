@@ -284,6 +284,8 @@ stopped_after() {
   stopped_after 'rm "$REPO/logs/cost.tsv"; ln -s /etc/passwd "$REPO/logs/cost.tsv"'
   stopped_after 'printf "2026-12-02\t5.85\n" >>"$REPO/logs/cost.tsv"; chmod +x "$REPO/logs/cost.tsv"'
   stopped_after 'printf "no tab here\n" >>"$REPO/logs/cost.tsv"'
+  stopped_after 'printf "2026-12-02\t5.85\n\n\n" >>"$REPO/logs/cost.tsv"'
+  stopped_after 'printf "\tx\n" >>"$REPO/logs/cost.tsv"'
   stopped_after 'printf "2026-12-02\t5.85" >>"$REPO/logs/cost.tsv"'
 }
 
@@ -296,7 +298,7 @@ stopped_after() {
   [ "$(decision)" = deny ]
 }
 
-@test "small appends that add up past the cap over the push are stopped" {
+@test "small appends that add up past the cap over the branch are stopped" {
   with_log_on_main
   for i in 1 2 3; do
     { head -c 2000 /dev/zero | tr '\0' x; printf '\t%s\n' "$i"; } >>"$REPO/logs/cost.tsv"
