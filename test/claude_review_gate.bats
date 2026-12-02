@@ -271,6 +271,8 @@ with_log_on_main() {
   [ "$(decision)" = deny ]
 }
 
+# Git Bash: ln -s needs an existing target and may copy it, and chmod is not
+# seen by git, so the mode is also set in the index.
 stopped_after() {
   git -C "$REPO" reset -q --hard origin/main
   eval "$1"
@@ -281,8 +283,9 @@ stopped_after() {
 
 @test "a log swapped for a symlink, made executable, or appended with no tab or newline, is stopped" {
   with_log_on_main
-  stopped_after 'rm "$REPO/logs/cost.tsv"; ln -s /etc/passwd "$REPO/logs/cost.tsv"'
-  stopped_after 'printf "2026-12-02\t5.85\n" >>"$REPO/logs/cost.tsv"; chmod +x "$REPO/logs/cost.tsv"'
+  stopped_after 'printf "x\\ty\\n" >"$TMP/x"; rm "$REPO/logs/cost.tsv"; ln -s "$TMP/x" "$REPO/logs/cost.tsv"'
+  stopped_after 'printf "2026-12-02\t5.85\n" >>"$REPO/logs/cost.tsv"; chmod +x "$REPO/logs/cost.tsv"
+    git -C "$REPO" add -A; git -C "$REPO" update-index --chmod=+x logs/cost.tsv'
   stopped_after 'printf "no tab here\n" >>"$REPO/logs/cost.tsv"'
   stopped_after 'printf "2026-12-02\t5.85\n\n\n" >>"$REPO/logs/cost.tsv"'
   stopped_after 'printf "\tx\n" >>"$REPO/logs/cost.tsv"'
