@@ -200,6 +200,94 @@ feat/x"
   [[ "$(reason)" == *"on main"* ]]
 }
 
+log_commit() {
+  git -C "$REPO" add -A && git -C "$REPO" commit -q -m "$1"
+}
+
+with_log_on_main() {
+  git -C "$REPO" switch -q main
+  mkdir -p "$REPO/logs"
+  printf 'date\tusd\n2026-12-01\t6.83\n' >"$REPO/logs/cost.tsv"
+  log_commit seed
+  with_remote main
+}
+
+@test "commits that only append rows to a TSV under logs/ push silently" {
+  with_log_on_main
+  printf '2026-12-02\t5.85\n' >>"$REPO/logs/cost.tsv"
+  log_commit row
+  printf '2026-12-03\t6.10\n' >>"$REPO/logs/cost.tsv"
+  log_commit "next row"
+  pre_bash "git push origin main"
+  [ -z "$output" ]
+}
+
+@test "a new log file, or an append past the size cap, is stopped" {
+  with_log_on_main
+  printf 'a\tb\n' >"$REPO/logs/new.tsv"
+  log_commit "new log"
+  pre_bash "git push origin main"
+  [ "$(decision)" = deny ]
+
+  git -C "$REPO" reset -q --hard origin/main
+  head -c 5000 /dev/zero | tr '\0' x >>"$REPO/logs/cost.tsv"
+  printf '\n' >>"$REPO/logs/cost.tsv"
+  log_commit dump
+  pre_bash "git push origin main"
+  [ "$(decision)" = deny ]
+}
+
+@test "a log commit that edits a row, or touches anything else, is stopped" {
+  with_log_on_main
+  printf 'date\tusd\n2026-12-01\t1.00\n2026-12-02\t5.85\n' >"$REPO/logs/cost.tsv"
+  log_commit rewrite
+  pre_bash "git push origin main"
+  [ "$(decision)" = deny ]
+
+  git -C "$REPO" reset -q --hard origin/main
+  printf '2026-12-02\t5.85\n' >>"$REPO/logs/cost.tsv"
+  printf 'x\n' >"$REPO/run.sh"
+  log_commit "row and script"
+  pre_bash "git push origin main"
+  [ "$(decision)" = deny ]
+
+  for f in logs/sub/deep.tsv logs/notes.md; do
+    git -C "$REPO" reset -q --hard origin/main
+    mkdir -p "$REPO/$(dirname "$f")"
+    printf 'a\n' >"$REPO/$f"
+    log_commit "$f"
+    pre_bash "git push origin main"
+    [ "$(decision)" = deny ]
+  done
+}
+
+@test "a row appended after a script change in the same push is stopped" {
+  with_log_on_main
+  printf 'x\n' >"$REPO/run.sh"
+  log_commit script
+  printf '2026-12-02\t5.85\n' >>"$REPO/logs/cost.tsv"
+  log_commit row
+  pre_bash "git push origin main"
+  [ "$(decision)" = deny ]
+}
+
+@test "a log file swapped for a symlink, or a log with no final newline, is stopped" {
+  with_log_on_main
+  ln -s /etc/passwd "$REPO/logs/link.tsv"
+  log_commit link
+  pre_bash "git push origin main"
+  [ "$(decision)" = deny ]
+
+  git -C "$REPO" reset -q --hard origin/main
+  printf 'date\tusd\n2026-12-01\t6.8' >"$REPO/logs/cost.tsv"
+  log_commit cut
+  git -C "$REPO" push -q origin main
+  printf '3\n' >>"$REPO/logs/cost.tsv"
+  log_commit "finish the row"
+  pre_bash "git push origin main"
+  [ "$(decision)" = deny ]
+}
+
 @test "a reviewed HEAD, or nothing unpublished, pushes silently" {
   "$GATE" mark "$REPO" s1
   pre_bash "git push"

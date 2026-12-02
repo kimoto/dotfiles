@@ -7,6 +7,7 @@
 #
 #   PreToolUse (git push): a push carrying commits no review has seen is
 #     denied once — on a feature branch and on a direct push to main alike.
+#     Commits that only append a few rows to an existing logs/*.tsv pass.
 #     After a mark, the commits since it are the ones not yet seen; what to
 #     review and how widely is the agent's call, guided by the skill.
 #   PreToolUse (gh pr create, or a GitHub MCP create_pull_request): the first
@@ -138,6 +139,34 @@ walk() {
   esac
 }
 
+# True when every commit in range only appends a few rows to TSV files that
+# already exist directly under logs/: a scheduled job's own record, which holds
+# nothing to review and comes from a job that cannot run reviewers. A new file,
+# any other path, a removed or rewritten row, more than log_append_max bytes, a
+# merge, a symlink or an empty commit keeps the stop.
+log_append_max=4096 # a day's rows are well under 1 KB; a dump is not a row
+appends_log_rows_only() {
+  local dir=$1 range=$2 commits c mode_from mode_to from to status path size any
+  commits=$(git -C "$dir" rev-list "$range" --not --remotes) && [ -n "$commits" ] || return 1
+  for c in $commits; do
+    git -C "$dir" rev-parse -q --verify "$c^2" >/dev/null && return 1
+    any=0
+    # A path git had to quote starts with " and fails the pattern.
+    while IFS=$'\t' read -r meta path; do
+      read -r mode_from mode_to from to status <<<"${meta#:}"
+      [[ $path =~ ^logs/[^/]+\.tsv$ ]] || return 1
+      [ "$status" = M ] && [ "$mode_from" = 100644 ] && [ "$mode_to" = 100644 ] || return 1
+      size=$(git -C "$dir" cat-file -s "$from") || return 1
+      [ $(($(git -C "$dir" cat-file -s "$to") - size)) -le "$log_append_max" ] || return 1
+      # The old file, ending in a newline, must be where the new one starts.
+      [ -z "$(git -C "$dir" cat-file blob "$from" | tail -c 1)" ] || return 1
+      cmp -s -n "$size" <(git -C "$dir" cat-file blob "$to") <(git -C "$dir" cat-file blob "$from") || return 1
+      any=1
+    done < <(git -C "$dir" diff-tree --no-commit-id --no-renames -r --raw "$c")
+    [ "$any" -eq 1 ] || return 1
+  done
+}
+
 # Deny the push when this branch carries commits no review has seen. Returns
 # when it may go.
 judge_branch() {
@@ -155,6 +184,7 @@ judge_branch() {
   fi
   count=$(git -C "$dir" rev-list --count "$range" --not --remotes 2>/dev/null) || return 0
   [ "$count" -gt 0 ] || return 0
+  appends_log_rows_only "$dir" "$range" && return 0
   mkdir -p "$pushed_dir" && printf '%s\n' "$now" >"$pushed"
   # %q: the agent pastes these commands; a fork can name a branch with shell
   # syntax, and a checkout path can hold a quote.
