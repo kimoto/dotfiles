@@ -96,10 +96,13 @@ since anyone holding the intake token can move those numbers.
 
 ## Trends
 
-The `trend-intake` ledger lives outside the repo, at
-`/mnt/project-files/trends/ledger.md` in the Claude Project, because it holds
-upstream risks this public repo must not publish. Run without the Project, it
-goes without one.
+The `trend-intake` ledger is this file, so the weekly sweep can read it without
+access to anything private: verdicts go under `Decided against: features`,
+and the upstream versions already read go on the `Upstream read` line below.
+An entry says only what a stranger may read. An upstream risk stays out of
+the ledger and goes only to the run's report.
+
+Upstream read: none yet.
 
 What is in use: `Brewfile.*`, `mise.toml`, the tools under `config/`, the zsh
 and tmux plugin lists, and `claudecode/` and `codex/`. A pick is something that
