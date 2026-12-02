@@ -139,14 +139,15 @@ walk() {
   esac
 }
 
-# True when every commit in range only appends a few rows to TSV files that
-# already exist directly under logs/: a scheduled job's own record, which holds
-# nothing to review and comes from a job that cannot run reviewers. A new file,
-# any other path, a removed or rewritten row, more than log_append_max bytes, a
-# merge, a symlink or an empty commit keeps the stop.
+# True when every commit in range only appends rows to TSV files that already
+# exist directly under logs/: a scheduled job's own record, which holds nothing
+# to review and comes from a job that cannot run reviewers. A new file, any other
+# path, a removed or rewritten row, text that is not tab-separated lines, more
+# than log_append_max bytes over the whole push, a merge, a mode change or an
+# empty commit keeps the stop.
 log_append_max=4096 # a day's rows are well under 1 KB; a dump is not a row
 appends_log_rows_only() {
-  local dir=$1 range=$2 commits c mode_from mode_to from to status path size any
+  local dir=$1 range=$2 commits c mode_from mode_to from to status path old_size added rows total=0 any
   commits=$(git -C "$dir" rev-list "$range" --not --remotes) && [ -n "$commits" ] || return 1
   for c in $commits; do
     git -C "$dir" rev-parse -q --verify "$c^2" >/dev/null && return 1
@@ -156,11 +157,19 @@ appends_log_rows_only() {
       read -r mode_from mode_to from to status <<<"${meta#:}"
       [[ $path =~ ^logs/[^/]+\.tsv$ ]] || return 1
       [ "$status" = M ] && [ "$mode_from" = 100644 ] && [ "$mode_to" = 100644 ] || return 1
-      size=$(git -C "$dir" cat-file -s "$from") || return 1
-      [ $(($(git -C "$dir" cat-file -s "$to") - size)) -le "$log_append_max" ] || return 1
-      # The old file, ending in a newline, must be where the new one starts.
+      old_size=$(git -C "$dir" cat-file -s "$from") || return 1
+      added=$(($(git -C "$dir" cat-file -s "$to") - old_size))
+      total=$((total + added))
+      [ "$added" -gt 0 ] && [ "$total" -le "$log_append_max" ] || return 1
+      # Old rows untouched: the old file ends a line and starts the new one.
       [ -z "$(git -C "$dir" cat-file blob "$from" | tail -c 1)" ] || return 1
-      cmp -s -n "$size" <(git -C "$dir" cat-file blob "$to") <(git -C "$dir" cat-file blob "$from") || return 1
+      cmp -s -n "$old_size" <(git -C "$dir" cat-file blob "$to") <(git -C "$dir" cat-file blob "$from") || return 1
+      # What was added is whole lines, each with a tab.
+      [ -z "$(git -C "$dir" cat-file blob "$to" | tail -c 1)" ] || return 1
+      # A here-string, not a pipe: grep -q leaving early must not turn a hit
+      # into a pipefail status that reads as no hit.
+      rows=$(git -C "$dir" cat-file blob "$to" | tail -c "$added") || return 1
+      grep -qv $'\t' <<<"$rows" && return 1
       any=1
     done < <(git -C "$dir" diff-tree --no-commit-id --no-renames -r --raw "$c")
     [ "$any" -eq 1 ] || return 1

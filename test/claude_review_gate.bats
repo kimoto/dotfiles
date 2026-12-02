@@ -271,18 +271,47 @@ with_log_on_main() {
   [ "$(decision)" = deny ]
 }
 
-@test "a log file swapped for a symlink, or a log with no final newline, is stopped" {
-  with_log_on_main
-  ln -s /etc/passwd "$REPO/logs/link.tsv"
-  log_commit link
+stopped_after() {
+  git -C "$REPO" reset -q --hard origin/main
+  eval "$1"
+  log_commit "$1"
   pre_bash "git push origin main"
   [ "$(decision)" = deny ]
+}
 
-  git -C "$REPO" reset -q --hard origin/main
+@test "a log swapped for a symlink, made executable, or appended with no tab or newline, is stopped" {
+  with_log_on_main
+  stopped_after 'rm "$REPO/logs/cost.tsv"; ln -s /etc/passwd "$REPO/logs/cost.tsv"'
+  stopped_after 'printf "2026-12-02\t5.85\n" >>"$REPO/logs/cost.tsv"; chmod +x "$REPO/logs/cost.tsv"'
+  stopped_after 'printf "no tab here\n" >>"$REPO/logs/cost.tsv"'
+  stopped_after 'printf "2026-12-02\t5.85" >>"$REPO/logs/cost.tsv"'
+}
+
+@test "an empty commit on top of a log row is stopped" {
+  with_log_on_main
+  printf '2026-12-02\t5.85\n' >>"$REPO/logs/cost.tsv"
+  log_commit row
+  git -C "$REPO" commit -q --allow-empty -m empty
+  pre_bash "git push origin main"
+  [ "$(decision)" = deny ]
+}
+
+@test "small appends that add up past the cap over the push are stopped" {
+  with_log_on_main
+  for i in 1 2 3; do
+    { head -c 2000 /dev/zero | tr '\0' x; printf '\t%s\n' "$i"; } >>"$REPO/logs/cost.tsv"
+    log_commit "row $i"
+  done
+  pre_bash "git push origin main"
+  [ "$(decision)" = deny ]
+}
+
+@test "a log with no final newline is stopped when its row is finished" {
+  with_log_on_main
   printf 'date\tusd\n2026-12-01\t6.8' >"$REPO/logs/cost.tsv"
   log_commit cut
   git -C "$REPO" push -q origin main
-  printf '3\n' >>"$REPO/logs/cost.tsv"
+  printf '3\tlate\n' >>"$REPO/logs/cost.tsv"
   log_commit "finish the row"
   pre_bash "git push origin main"
   [ "$(decision)" = deny ]
