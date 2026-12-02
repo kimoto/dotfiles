@@ -8,7 +8,7 @@ go = "1.27.3"
 node = "26.13.1"
 # The repo's pipx: tools ask for this minor version, and mise resolves them
 # outside the repo, where only this file names a python.
-python = "3.14"
+python = "3.15.2"
 rust = "1.99.1"
 
 [settings]
