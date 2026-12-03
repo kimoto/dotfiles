@@ -273,3 +273,22 @@ gh issue create --body-file notes.md"
   [ -e "$ASKED" ]
   grep -q secretword "$ASKED"
 }
+
+@test "gh: the repo of a write is read only where gh reads it" {
+  mkrepo o/pub
+  visibility o pub public
+  visibility o priv private
+  # Text that names a private repo does not move a comment off the public one.
+  bash_hook "gh pr comment 3 -b repos/o/priv/pulls/1"
+  [ -e "$ASKED" ]
+  rm -rf "$REPO" && mkrepo o/priv
+  # From a private checkout: a full API URL, a host before -R, and a call
+  # whose start cannot be seen still name the public repo.
+  for c in "gh api https://api.github.com/repos/o/pub/issues -f title=secretword" \
+    "gh issue create -R github.com/o/pub -t secretword" \
+    "gh issue list -R o/pub --json number | xargs -n1 gh issue close -R o/pub -c secretword"; do
+    rm -f "$ASKED"
+    bash_hook "$c"
+    [ -e "$ASKED" ]
+  done
+}

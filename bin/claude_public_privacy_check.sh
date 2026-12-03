@@ -99,20 +99,33 @@ gh_reads_only() {
   done <<<"$calls"
 }
 
+# repo_words <text>: "owner repo" for each repo gh would read from it: an API
+# path (repos/OWNER/REPO, or a full URL to one) and -R/--repo (HOST/ is dropped).
+repo_words() {
+  grep -oE '[[:space:]](https://[^/[:space:]]+)?/?repos/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+' <<<"$1" |
+    sed -E 's#^[[:space:]](https://[^/]+)?/?repos/##; s#/# #'
+  grep -oE '(-R|--repo)[[:space:]=]+[^[:space:]]+' <<<"$1" |
+    sed -E 's#^(-R|--repo)[[:space:]=]+##; s#^[^/]*\.[^/]*/([^/]+/[^/]+)$#\1#; s#/# #'
+}
+
 # gh_write_targets <command> <default>: "owner repo" for each gh call in it
 # that writes: the repo its API path names, else its -R, else the default (the
-# checkout's). A gh this cannot see the start of gets the default too.
+# checkout's). When a gh cannot be lined up with its call (after xargs, an env
+# prefix), every repo named anywhere counts, and the default too.
 gh_write_targets() {
-  local call calls t
+  local call calls t seen
   calls=$(grep -oE '(^|[;&|(])[[:space:]]*gh[[:space:]][^;&|)]*' <<<"$1" | sed -E 's/^[;&|(]?[[:space:]]*//')
-  [ "$(printf '%s\n' "$calls" | grep -c .)" -eq "$(grep -oE '(^|[^A-Za-z0-9_./-])gh[[:space:]]' <<<"$1" | wc -l)" ] ||
+  seen=$(grep -oE '(^|[^A-Za-z0-9_./-])gh[[:space:]]' <<<"$1" | wc -l)
+  if [ "$(printf '%s\n' "$calls" | grep -c .)" -ne "$seen" ]; then
     printf '%s\n' "$2"
+    repo_words " $1"
+  fi
   while IFS= read -r call; do
     if [ -z "$call" ] || gh_reads_only "$call"; then continue; fi
-    t=$(grep -oE '[[:space:]]/?repos/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+' <<<"$call" | head -n 1 |
-      sed -E 's#^[[:space:]]/?repos/##; s#/# #')
-    [ -n "$t" ] || t=$(grep -oE '(-R|--repo)[[:space:]=]+[^[:space:]/]+/[^[:space:]]+' <<<"$call" | head -n 1 |
-      sed -E 's#^(-R|--repo)[[:space:]=]+##; s#/# #')
+    # Only gh api reads a repo from its words; a title or body may name one.
+    t=""
+    [[ $call =~ ^gh[[:space:]]+api[[:space:]] ]] && t=$(repo_words "$call" | head -n 1)
+    [ -n "$t" ] || t=$(repo_words "$(grep -oE '(-R|--repo)[[:space:]=]+[^[:space:]]+' <<<"$call")" | head -n 1)
     printf '%s\n' "${t:-$2}"
   done <<<"$calls"
 }

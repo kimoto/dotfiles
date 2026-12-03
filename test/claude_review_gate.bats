@@ -575,3 +575,18 @@ git push -u origin feat/x"
   pre_bash "git push && gh pr view"
   [ "$(decision)" = deny ]
 }
+
+@test "text that only looks like a here-document hides nothing after it" {
+  for c in "cat <<END-X >f
+git push origin main
+END-X
+git push -u origin feat/x" "git commit -m \"doc
+use cat <<EOF here
+\"
+git push -u origin feat/x" "echo \$((1<<n))
+git push -u origin feat/x"; do
+    forget_stops
+    pre_bash "$c"
+    [ "$(decision)" = deny ]
+  done
+}
