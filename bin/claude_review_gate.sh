@@ -111,7 +111,10 @@ shopt -u nocasematch
 
 [ "$event" = PreToolUse ] || exit 0
 
+# deny <reason> <why>: why is a fixed word for telemetry, so the stops can be
+# counted by kind without keeping the reason's text.
 deny() {
+  "${0%/*}/claude_hook_report.sh" review_gate "$2" "$session"
   jq -cn --arg r "$1" '{hookSpecificOutput: {hookEventName: "PreToolUse",
     permissionDecision: "deny", permissionDecisionReason: $r}}'
   exit 0
@@ -183,7 +186,7 @@ judge_branch() {
   mkdir -p "$pushed_dir" && printf '%s\n' "$now" >"$pushed"
   # %q: the agent pastes these commands; a fork can name a branch with shell
   # syntax, and a checkout path can hold a quote.
-  deny "This push publishes $count commit(s) on $branch that no review has seen (\`git -C $(printf '%q' "$dir") log $(printf '%q' "$shown") --not --remotes\`). Review them before they leave this machine, as $(skill_ref) says. Then run \`$(gate_cmd) mark $(printf '%q' "$dir") $session\` and push again. If these commits need no review (a revert), say why and push again."
+  deny "This push publishes $count commit(s) on $branch that no review has seen (\`git -C $(printf '%q' "$dir") log $(printf '%q' "$shown") --not --remotes\`). Review them before they leave this machine, as $(skill_ref) says. Then run \`$(gate_cmd) mark $(printf '%q' "$dir") $session\` and push again. If these commits need no review (a revert), say why and push again." push_unreviewed
 }
 
 # git with any options (e.g. -C <dir>), then the push subcommand. A wrapper
@@ -268,4 +271,4 @@ if [ -f "$asked" ]; then
   fi
 fi
 mkdir -p "$pr_dir" && printf '%s\n' "$tip" >"$asked"
-deny "Before opening the PR for $head in $dir, check the title and body you are about to use as $(skill_ref) says under PR の題と本文, then create the PR again."
+deny "Before opening the PR for $head in $dir, check the title and body you are about to use as $(skill_ref) says under PR の題と本文, then create the PR again." pr_text

@@ -193,6 +193,8 @@ text=$(collect "$payload" | head -c "$MAX_BYTES") || exit 0
 
 verdict=$(judge <<<"$text") || exit 0
 [ "$(jq -r '.private // false' <<<"$verdict" 2>/dev/null)" = true ] || exit 0
+"${0%/*}/claude_hook_report.sh" privacy_check private_text \
+  "$(jq -r '.session_id // empty' <<<"$payload" 2>/dev/null | tr -d '\r')"
 {
   echo "This goes to a public repo, and a privacy review found the owner's private life in it:"
   jq -r '(.quotes // [])[] | "  - \"" + . + "\""' <<<"$verdict"
