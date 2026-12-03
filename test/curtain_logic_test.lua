@@ -169,10 +169,22 @@ eq("focus apps: a name too long is dropped", #L.focus_apps({ apps = { string.rep
 local many = {}
 for i = 1, 20 do many[i] = "app" .. i end
 eq("focus apps: capped", #L.focus_apps({ apps = many }), L.FOCUS_MAX_APPS)
-eq("focus: ends under the curtain", L.focus_should_end(100, 100, true), "curtain")
-eq("focus: ends when the end moves", L.focus_should_end(100, 200, false), "moved")
-eq("focus: ends when the end goes", L.focus_should_end(100, nil, false), "moved")
-eq("focus: goes on", L.focus_should_end(100, 100, false), nil)
+eq("focus: ends under the curtain", L.focus_should_end(100, 100, true, 50), "curtain")
+eq("focus: ends at its end even when the curtain could not show", L.focus_should_end(100, 100, false, 100), "time")
+eq("focus: ends when the end moves", L.focus_should_end(100, 200, false, 50), "moved")
+eq("focus: ends when the end goes", L.focus_should_end(100, nil, false, 50), "moved")
+eq("focus: goes on", L.focus_should_end(100, 100, false, 99), nil)
+local function cuts(wins)
+   local out = {}
+   for _, c in ipairs(L.focus_cuts(wins)) do out[#out + 1] = (c.clear and "c" or "d") .. c.frame end
+   return table.concat(out, " ")
+end
+eq("cuts: a window over the kept one is darkened again, after it",
+   cuts({ { kept = false, frame = "slack" }, { kept = true, frame = "code" }, { kept = false, frame = "mail" } }),
+   "ccode dslack")
+eq("cuts: kept windows in back-to-front order",
+   cuts({ { kept = true, frame = "a" }, { kept = true, frame = "b" } }), "cb ca")
+eq("cuts: nothing kept on screen", cuts({ { kept = false, frame = "x" } }), "")
 local scr = { x = 1440, y = 0, w = 1000, h = 800 }
 local o = L.clip_local({ x = 1400, y = -10, w = 200, h = 100 }, scr)
 eq("clip: to the screen, in its own coordinates", o and (o.x .. "," .. o.y .. "," .. o.w .. "," .. o.h), "0,0,160,90")

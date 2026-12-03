@@ -607,38 +607,52 @@ local FOCUS_LEVEL = hs.canvas.windowLevels.floating
 -- A window moved or another app's window came forward shows within this many seconds.
 local FOCUS_REDRAW_SECONDS = 0.5
 
-function obj:focusHoles()
-   local out = {}
-   for _, w in ipairs(hs.window.visibleWindows()) do
+function obj:focusCuts()
+   local wins = {}
+   -- orderedWindows: front to back, so a window over the kept one can be darkened again.
+   for _, w in ipairs(hs.window.orderedWindows()) do
       local app = w:application()
-      if app and self.focusing.apps[app:name()] and w:isStandard() then out[#out + 1] = w:frame() end
+      if app and w:isStandard() then
+         wins[#wins + 1] = { kept = self.focusing.apps[app:name()] == true, frame = w:frame() }
+      end
    end
-   return out
+   return L.focus_cuts(wins)
 end
 
 function obj:focusDraw()
    local f = self.focusing
-   local holes = self:focusHoles()
+   local cuts = self:focusCuts()
+   local screens = hs.screen.allScreens()
+   -- Screens are in the key too, so a display plugged in during focus is dimmed straight away.
    local k = {}
-   for _, h in ipairs(holes) do k[#k + 1] = h.x .. "," .. h.y .. "," .. h.w .. "," .. h.h end
+   for _, scr in ipairs(screens) do
+      local r = scr:frame()
+      k[#k + 1] = "s" .. r.x .. "," .. r.y .. "," .. r.w .. "," .. r.h
+   end
+   for _, cut in ipairs(cuts) do
+      local r = cut.frame
+      k[#k + 1] = (cut.clear and "c" or "d") .. r.x .. "," .. r.y .. "," .. r.w .. "," .. r.h
+   end
    k = table.concat(k, ";")
    if k == f.last then return end
    f.last = k
    for _, c in ipairs(f.canvases) do c:delete() end
    f.canvases = {}
-   for _, scr in ipairs(hs.screen.allScreens()) do
+   local dark = { red = 0, green = 0, blue = 0.02, alpha = self.focusDim }
+   for _, scr in ipairs(screens) do
       local sf = scr:frame()
       local c = hs.canvas.new(sf)
       c:level(FOCUS_LEVEL)
       c:behavior({ "canJoinAllSpaces", "stationary" })
-      local dark = { red = 0, green = 0, blue = 0.02, alpha = self.focusDim }
       c[1] = { type = "rectangle", action = "fill", fillColor = dark }
-      -- Each kept window cut out of the dark: "clear" erases what is under it in this canvas.
-      for _, h in ipairs(holes) do
-         local o = L.clip_local(h, sf)
-         if o then
+      -- "clear" erases what is under it in this canvas; a later dark fill puts it back.
+      for _, cut in ipairs(cuts) do
+         local o = L.clip_local(cut.frame, sf)
+         if o and cut.clear then
             c[#c + 1] = { type = "rectangle", action = "fill", compositeRule = "clear",
                           fillColor = { white = 0 }, frame = o }
+         elseif o then
+            c[#c + 1] = { type = "rectangle", action = "fill", fillColor = dark, frame = o }
          end
       end
       c:show()
@@ -652,9 +666,9 @@ end
 --- which must be the end time set; it ends with that end, under the curtain, on ⌃⌥⌘F or stopFocus().
 --- Returns true when it started.
 function obj:focus(apps, untilT)
-   self:stopFocus("moved")
    untilT = untilT or self.s.deadline
    if not untilT or untilT <= os.time() or untilT ~= self.s.deadline or self.s.shown then return false end
+   self:stopFocus("moved")
    local keep, n = {}, 0
    for _, name in ipairs(apps or {}) do
       if not keep[name] then keep[name] = true; n = n + 1 end
@@ -698,7 +712,7 @@ function obj:isFocusing() return self.focusing ~= nil end
 
 function obj:focusStep()
    if not self.focusing then return end
-   local why = L.focus_should_end(self.focusing.untilT, self.s.deadline, self.s.shown)
+   local why = L.focus_should_end(self.focusing.untilT, self.s.deadline, self.s.shown, os.time())
    if why then self:stopFocus(why) end
 end
 

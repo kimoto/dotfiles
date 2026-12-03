@@ -282,13 +282,29 @@ function M.focus_apps(decoded)
    return out
 end
 
--- Why a running focus ends now, or nil: the curtain came, or the end it was started for moved or went.
--- The other reasons are the owner's key (owner), a request to stop (off) and the Spoon stopping (stop).
-M.FOCUS_END = { curtain = true, moved = true, owner = true, off = true, stop = true }
-function M.focus_should_end(focus_until, deadline, shown)
+-- Why a running focus ends now, or nil: its end came (even when the curtain could not show), the
+-- curtain came, or the end it was started for moved or went. The other reasons are the owner's key
+-- (owner), a request to stop (off) and the Spoon stopping (stop).
+M.FOCUS_END = { time = true, curtain = true, moved = true, owner = true, off = true, stop = true }
+function M.focus_should_end(focus_until, deadline, shown, now)
    if shown then return "curtain" end
+   if now >= focus_until then return "time" end
    if deadline ~= focus_until then return "moved" end
    return nil
+end
+
+-- What to paint over the dark, back to front, from the windows on screen front to back
+-- ({ kept = bool, frame = rect }): a kept window is cleared, and any window in front of one is
+-- darkened again, so an app brought over the work does not show through it. Windows behind every
+-- kept one are already dark and left out.
+function M.focus_cuts(wins)
+   local out, seen = {}, false
+   for i = #wins, 1, -1 do
+      local w = wins[i]
+      seen = seen or w.kept
+      if seen then out[#out + 1] = { frame = w.frame, clear = w.kept } end
+   end
+   return out
 end
 
 -- The part of rect r inside screen frame f, in f's own coordinates (a canvas on f), or nil.
