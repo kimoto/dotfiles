@@ -95,6 +95,8 @@ bash_hook() {
   git -C "$REPO" -c user.name=t -c user.email=t@example.com commit -q -m "add a"
   bash_hook "git push -u origin x"
   [ "$status" -eq 2 ]
+  bash_hook "git push; echo done"
+  [ "$status" -eq 2 ]
 }
 
 @test "gh pr create --body-file: the file is reviewed" {
@@ -142,7 +144,7 @@ bash_hook() {
 }
 
 @test "a private repo never asks the reviewer" {
-  mkrepo o/priv
+  rm -rf "$REPO" && mkrepo o/priv
   visibility o priv private
   printf 'secretword\n' >"$REPO/a.txt"
   bash_hook "git add a.txt && git commit -m x"
@@ -225,4 +227,49 @@ bash_hook() {
     bash_hook "$c"
     [ -e "$ASKED" ]
   done
+}
+
+@test "gh api: the repo its path names decides, not the checkout" {
+  mkrepo o/pub
+  visibility o pub public
+  visibility o priv private
+  for c in "gh api repos/o/priv/issues -f title=secretword" \
+    "gh api -X POST '/repos/o/priv/pulls' -f body=secretword" \
+    "gh api repos/o/priv/pulls/3 && gh api repos/o/priv/issues -f title=secretword"; do
+    bash_hook "$c"
+    [ "$status" -eq 0 ]
+    [ ! -e "$ASKED" ]
+  done
+  # A read of the private repo does not hide a write to the public one.
+  for c in "gh api repos/o/priv/pulls/3 && gh pr comment 3 -b secretword" \
+    "gh api 'repos/{owner}/{repo}/issues' -f title=secretword"; do
+    rm -f "$ASKED"
+    bash_hook "$c"
+    [ -e "$ASKED" ]
+  done
+  # From a private checkout, a write the path sends to a public repo is judged.
+  rm -rf "$REPO" && mkrepo o/priv
+  rm -f "$ASKED"
+  bash_hook "gh api repos/o/pub/issues -f title=secretword"
+  [ -e "$ASKED" ]
+}
+
+@test "the body of a here-document is text, not a command" {
+  mkrepo o/pub
+  visibility o pub public
+  bash_hook "python3 - <<'EOF'
+print('see below')
+gh issue create -t secretword
+git commit -m secretword
+EOF
+echo done"
+  [ "$status" -eq 0 ]
+  [ ! -e "$ASKED" ]
+  # A command after the body is still read, and the body reaches the reviewer.
+  bash_hook "cat >notes.md <<EOF
+secretword
+EOF
+gh issue create --body-file notes.md"
+  [ -e "$ASKED" ]
+  grep -q secretword "$ASKED"
 }

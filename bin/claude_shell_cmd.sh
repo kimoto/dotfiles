@@ -40,3 +40,45 @@ shell_cmd_plain() {
     <<<"$c"
 }
 
+
+# shell_cmd_drop_heredocs: stdin with the body of each here-document removed,
+# so a script or file a command feeds to another program is not read as
+# commands. The line that opens one stays, with whatever follows it. A
+# delimiter must start like a name, so 1<<2 is a shift. Not read: a body run
+# as a script (bash <<EOF); the hooks stop forgetting, not evasion.
+shell_cmd_drop_heredocs() {
+  awk -v q="'" '
+    function shift_delim(  i) {
+      for (i = 1; i < n; i++) { delim[i] = delim[i + 1]; tabs[i] = tabs[i + 1] }
+      n--
+    }
+    n > 0 {
+      line = $0
+      if (tabs[1]) sub(/^\t+/, "", line)
+      if (line == delim[1]) shift_delim()
+      next
+    }
+    {
+      print
+      s = $0
+      gsub(/<<</, "", s)
+      # <<'\''EOF'\'' and <<"EOF" read as <<EOF, before quoted text is dropped.
+      word = "[A-Za-z_][A-Za-z0-9_]*"
+      while (match(s, "<<-?[ \t]*[" q "\"]" word "[" q "\"]")) {
+        seg = substr(s, RSTART, RLENGTH)
+        gsub("[" q "\"]", "", seg)
+        s = substr(s, 1, RSTART - 1) seg substr(s, RSTART + RLENGTH)
+      }
+      gsub(q "[^" q "]*" q, "", s)
+      gsub("\"[^\"]*\"", "", s)
+      while (match(s, "<<-?[ \t]*" word)) {
+        tok = substr(s, RSTART, RLENGTH)
+        s = substr(s, RSTART + RLENGTH)
+        n++
+        tabs[n] = (substr(tok, 3, 1) == "-")
+        sub(/^<<-?[ \t]*/, "", tok)
+        delim[n] = tok
+      }
+    }
+  '
+}

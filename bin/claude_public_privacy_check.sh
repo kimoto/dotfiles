@@ -99,6 +99,24 @@ gh_reads_only() {
   done <<<"$calls"
 }
 
+# gh_write_targets <command> <default>: "owner repo" for each gh call in it
+# that writes: the repo its API path names, else its -R, else the default (the
+# checkout's). A gh this cannot see the start of gets the default too.
+gh_write_targets() {
+  local call calls t
+  calls=$(grep -oE '(^|[;&|(])[[:space:]]*gh[[:space:]][^;&|)]*' <<<"$1" | sed -E 's/^[;&|(]?[[:space:]]*//')
+  [ "$(printf '%s\n' "$calls" | grep -c .)" -eq "$(grep -oE '(^|[^A-Za-z0-9_./-])gh[[:space:]]' <<<"$1" | wc -l)" ] ||
+    printf '%s\n' "$2"
+  while IFS= read -r call; do
+    if [ -z "$call" ] || gh_reads_only "$call"; then continue; fi
+    t=$(grep -oE '[[:space:]]/?repos/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+' <<<"$call" | head -n 1 |
+      sed -E 's#^[[:space:]]/?repos/##; s#/# #')
+    [ -n "$t" ] || t=$(grep -oE '(-R|--repo)[[:space:]=]+[^[:space:]/]+/[^[:space:]]+' <<<"$call" | head -n 1 |
+      sed -E 's#^(-R|--repo)[[:space:]=]+##; s#/# #')
+    printf '%s\n' "${t:-$2}"
+  done <<<"$calls"
+}
+
 # collect: print the text this call would publish; exit 0 when it publishes
 # nothing to a public repo.
 collect() {
@@ -132,13 +150,14 @@ collect() {
   ran=$(jq -r '.tool_input.command // empty' <<<"$payload" 2>/dev/null)
   # cmd is for matching; the reviewer reads what runs.
   cmd=$(shell_cmd_plain "$tool" "$ran")
+  [ "$tool" != Bash ] || cmd=$(shell_cmd_drop_heredocs <<<"$cmd")
   # Quoted text dropped, so a command that only mentions git push is not one.
   bare=$(sed -E "s/'[^']*'//g; s/\"[^\"]*\"//g" <<<"$cmd")
   local starts='(^|[;&|(]|&&|\|\|)[[:space:]]*'
   local gitopts='([[:space:]]+-[^[:space:]]+([[:space:]]+[^[:space:]-][^[:space:]]*)?)*'
-  if grep -qE "${starts}git${gitopts}[[:space:]]+commit([[:space:]]|\$)" <<<"$bare"; then
+  if grep -qE "${starts}git${gitopts}[[:space:]]+commit([[:space:];&|)]|\$)" <<<"$bare"; then
     kind=commit
-  elif grep -qE "${starts}git${gitopts}[[:space:]]+push([[:space:]]|\$)" <<<"$bare"; then
+  elif grep -qE "${starts}git${gitopts}[[:space:]]+push([[:space:];&|)]|\$)" <<<"$bare"; then
     kind=push
   elif grep -qE "${starts}gh[[:space:]]+(pr|issue|release|api)[[:space:]]" <<<"$bare" && ! gh_reads_only "$bare"; then
     kind=gh
@@ -148,13 +167,19 @@ collect() {
   dir=$(grep -oE 'git[[:space:]]+-C[[:space:]]+[^[:space:];&|]+' <<<"$bare" | head -n 1 | awk '{print $3}')
   case "$dir" in "") dir=${cwd:-.} ;; /* | [A-Za-z]:[/\\]*) ;; *) dir="${cwd:-.}/$dir" ;; esac
   root=$(git -C "$dir" rev-parse --show-toplevel 2>/dev/null)
-  target=$(grep -oE '(-R|--repo)[[:space:]=]+[^[:space:]/]+/[^[:space:];&|]+' <<<"$bare" | head -n 1 |
-    sed -E 's#^(-R|--repo)[[:space:]=]+##; s#/# #')
-  [ -n "$target" ] || [ -z "$root" ] || target=$(owner_repo "$(git -C "$root" remote get-url origin 2>/dev/null)")
-  [ -n "$target" ] || exit 0
   [ -n "$root" ] || [ "$kind" = gh ] || exit 0
-  # shellcheck disable=SC2086 # "owner repo", split on purpose
-  is_public $target || exit 0
+  [ -z "$root" ] || target=$(owner_repo "$(git -C "$root" remote get-url origin 2>/dev/null)")
+  # gh names its repo per call. A quoted word with no space in it, as an API
+  # path often is, is kept to be read; other quoted text is dropped.
+  if [ "$kind" = gh ]; then
+    target=$(gh_write_targets "$(sed -E "s/'([^'[:space:];&|]*)'/\\1/g; s/\"([^\"[:space:];&|]*)\"/\\1/g
+      s/'[^']*'//g; s/\"[^\"]*\"//g" <<<"$cmd")" "$target")
+  fi
+  local public=""
+  while read -r owner repo; do
+    [ -n "$repo" ] && is_public "$owner" "$repo" && public=1 && break
+  done <<<"$target"
+  [ -n "$public" ] || exit 0
 
   printf '%s\n' "$ran" | section "command"
   case "$kind" in
@@ -174,7 +199,7 @@ collect() {
       while IFS= read -r f; do
         case "$f" in /* | [A-Za-z]:[/\\]*) ;; *) f="${cwd:-.}/$f" ;; esac
         # shellcheck disable=SC2094 # the name is only a heading; nothing writes $f
-        [ -f "$f" ] && section "$(basename "$f")" <"$f"
+        if [ -f "$f" ]; then section "$(basename "$f")" <"$f"; fi
       done < <(grep -oE '(--body-file|-F)[[:space:]=]+[^[:space:];&|]+' <<<"$cmd" |
         sed -E 's/^(--body-file|-F)[[:space:]=]+//')
       ;;
