@@ -55,4 +55,10 @@ fi
 # ~/.gitconfig when the container starts, after the setup script has run.
 "$BASE_DIR/bin/link_git_identity.sh"
 
+# Here, not as its own hook: the hook text is the cached one, this file the
+# pulled one. setsid: the probe outlives the hook, which returns at once.
+if command -v setsid >/dev/null 2>&1; then
+  setsid -f "$BASE_DIR/bin/claude_usage_report.sh" </dev/null >/dev/null 2>&1
+fi
+
 exec "$BASE_DIR/bin/link_claude_dir.sh" --cloud
