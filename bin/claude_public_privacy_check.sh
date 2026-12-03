@@ -100,12 +100,20 @@ gh_reads_only() {
 }
 
 # repo_words <text>: "owner repo" for each repo gh would read from it: an API
-# path (repos/OWNER/REPO, or a full URL to one) and -R/--repo (HOST/ is dropped).
+# path (repos/OWNER/REPO, or a full URL to one), and -R/--repo or GH_REPO
+# (a scheme and HOST/ before OWNER/REPO are dropped).
 repo_words() {
   grep -oE '[[:space:]](https://[^/[:space:]]+)?/?repos/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+' <<<"$1" |
     sed -E 's#^[[:space:]](https://[^/]+)?/?repos/##; s#/# #'
-  grep -oE '(-R|--repo)[[:space:]=]+[^[:space:]]+' <<<"$1" |
-    sed -E 's#^(-R|--repo)[[:space:]=]+##; s#^[^/]*\.[^/]*/([^/]+/[^/]+)$#\1#; s#/# #'
+  grep -oE '((-R|--repo)[[:space:]=]+|GH_REPO=)[^[:space:];&|()]+' <<<"$1" |
+    sed -E 's#^(-R|--repo)[[:space:]=]+##; s#^GH_REPO=##; s#^[a-z]+://##; s#/+$##
+      s#^[^/]*\.[^/]*/([^/]+/[^/]+)$#\1#; s#/# #'
+}
+
+# url_repos <text>: "owner repo" of each github.com PR or issue URL in it.
+url_repos() {
+  grep -oE 'github\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/(pull|issues)/' <<<"$1" |
+    sed -E 's#^github\.com/##; s#/(pull|issues)/$##; s#/# #'
 }
 
 # gh_write_targets <command> <default>: "owner repo" for each gh call in it
@@ -127,6 +135,9 @@ gh_write_targets() {
     [[ $call =~ ^gh[[:space:]]+api[[:space:]] ]] && t=$(repo_words "$call" | head -n 1)
     [ -n "$t" ] || t=$(repo_words "$(grep -oE '(-R|--repo)[[:space:]=]+[^[:space:]]+' <<<"$call")" | head -n 1)
     printf '%s\n' "${t:-$2}"
+    # A PR or issue named by URL is in that repo. Text may name one too, so it
+    # adds a repo to judge and never takes one away.
+    [[ $call =~ ^gh[[:space:]]+api[[:space:]] ]] || url_repos "$call"
   done <<<"$calls"
 }
 
@@ -166,7 +177,7 @@ collect() {
   [ "$tool" != Bash ] || cmd=$(shell_cmd_drop_heredocs <<<"$cmd")
   # Quoted text dropped, so a command that only mentions git push is not one.
   bare=$(sed -E "s/'[^']*'//g; s/\"[^\"]*\"//g" <<<"$cmd")
-  local starts='(^|[;&|(]|&&|\|\|)[[:space:]]*'
+  local starts='(^|[;&|(]|&&|\|\|)[[:space:]]*([A-Za-z_][A-Za-z0-9_]*=[^[:space:]]*[[:space:]]+)*'
   local gitopts='([[:space:]]+-[^[:space:]]+([[:space:]]+[^[:space:]-][^[:space:]]*)?)*'
   if grep -qE "${starts}git${gitopts}[[:space:]]+commit([[:space:];&|)]|\$)" <<<"$bare"; then
     kind=commit

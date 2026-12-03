@@ -57,16 +57,17 @@ shell_cmd_drop_heredocs() {
       body = body $0 "\n"
       line = $0
       if (tabs[1]) sub(/^\t+/, "", line)
-      if (line == delim[1]) shift_delim()
-      if (n == 0) body = ""
+      if (line == delim[1]) { shift_delim(); body = "" }
       next
     }
     {
       print
       s = $0
-      # A here-string and a shift in $((...)) are not here-documents.
+      # A here-string is not a here-document, and nor is a shift: past ((
+      # or let, nothing on the line is read for one.
       gsub(/<<</, "", s)
-      gsub(/\$\(\([^)]*\)\)/, "", s)
+      sub(/\(\(.*/, "", s)
+      sub(/(^|[;&|( \t])let[ \t].*/, "", s)
       # <<'\''EOF'\'' and <<"EOF" read as <<EOF, before quoted text is dropped.
       word = "[A-Za-z_][^ \t;&|<>()" q "\"]*"
       while (match(s, "<<-?[ \t]*[" q "\"]" word "[" q "\"]")) {

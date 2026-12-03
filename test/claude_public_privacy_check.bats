@@ -292,3 +292,17 @@ gh issue create --body-file notes.md"
     [ -e "$ASKED" ]
   done
 }
+
+@test "gh: a repo named in shell syntax, by env or by URL is still judged" {
+  mkrepo o/priv
+  visibility o priv private
+  visibility o pub public
+  for c in "gh issue list -R o/pub | xargs -n1 gh issue close -R o/pub -c secretword&&echo done" \
+    "GH_REPO=o/pub gh issue create -t secretword" \
+    "gh pr comment https://github.com/o/pub/pull/3 -b secretword" \
+    "gh issue create -R https://github.com/o/pub -t secretword"; do
+    rm -f "$ASKED"
+    bash_hook "$c"
+    [ -e "$ASKED" ]
+  done
+}

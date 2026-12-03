@@ -590,3 +590,17 @@ git push -u origin feat/x"; do
     [ "$(decision)" = deny ]
   done
 }
+
+@test "a shift is not a here-document, and a closed body is not kept" {
+  forget_stops
+  pre_bash "echo \$(( (1<<n) + 1 ))
+git push -u origin feat/x
+n"
+  [ "$(decision)" = deny ]
+  forget_stops
+  pre_bash "cat <<A <<B
+git push -u origin feat/x
+A
+text"
+  [ -z "$output" ]
+}
