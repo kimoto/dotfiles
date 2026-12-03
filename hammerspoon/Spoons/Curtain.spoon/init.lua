@@ -8,8 +8,8 @@
 --- still in use. Rules: logic.lua.
 ---
 --- Focus (optional): until the end time, every app but the listed ones is dimmed, so only the work
---- in hand stays in sight. Clicks go through the dimming; it hides, it does not lock. Started from the
---- menu (the app in front) or by an extension with focus(); ⌃⌥⌘F ends it.
+--- in hand stays in sight. Clicks go through the dimming; it hides, it does not lock. ⌃⌥⌘F or the
+--- menu starts it on the app in front, and ⌃⌥⌘F ends it; an extension calls focus().
 ---
 --- Opt in per machine, in ~/.hammerspoon.local:
 ---   hs.loadSpoon("Curtain"):start()
@@ -606,6 +606,7 @@ end
 local FOCUS_LEVEL = hs.canvas.windowLevels.floating
 -- A window moved or another app's window came forward shows within this many seconds.
 local FOCUS_REDRAW_SECONDS = 0.5
+local FOCUS_MODS, FOCUS_LETTER, FOCUS_KEY = { "ctrl", "alt", "cmd" }, "f", "⌃⌥⌘F"
 
 function obj:focusCuts()
    local wins = {}
@@ -680,10 +681,7 @@ function obj:focus(apps, untilT)
    if n == 0 then return false end
    self.focusing = { apps = keep, untilT = untilT, canvases = {} }
    self:log("focus", tostring(n))
-   self.focusKey = hs.hotkey.bind({ "ctrl", "alt", "cmd" }, "f", function()
-      self:stopFocus("owner"); hs.alert.show("集中の暗転を解除しました")
-   end)
-   hs.alert.show("集中: " .. self:clock(untilT) .. " まで、ほかのアプリを暗くします（⌃⌥⌘F で解除）", 4)
+   hs.alert.show("集中: " .. self:clock(untilT) .. " まで、ほかのアプリを暗くします（" .. FOCUS_KEY .. " で解除）", 4)
    self:focusDraw()
    -- A draw that fails (a screen going away mid-draw) ends focus rather than failing every tick.
    self.focusTimer = hs.timer.doEvery(FOCUS_REDRAW_SECONDS, function()
@@ -701,7 +699,6 @@ function obj:stopFocus(why)
    if not f then return end
    self.focusing = nil
    if self.focusTimer then self.focusTimer:stop(); self.focusTimer = nil end
-   if self.focusKey then self.focusKey:delete(); self.focusKey = nil end
    for _, c in ipairs(f.canvases) do c:delete() end
    self:log("focus-end", why or "off")
    self:refreshMenu()
@@ -709,6 +706,19 @@ end
 
 -- For extensions: true while focus dims the other apps.
 function obj:isFocusing() return self.focusing ~= nil end
+
+-- The focus key starts focus on the app in front, or ends it. Pressed in the app being worked in,
+-- it needs no trip to the menu bar.
+function obj:toggleFocus()
+   if self.focusing then
+      self:stopFocus("owner"); hs.alert.show("集中の暗転を解除しました")
+   elseif not self:focus({}) then
+      local s = self.s
+      hs.alert.show((s.shown and "幕が出ている間は集中できません")
+         or ((not s.deadline or s.deadline <= os.time()) and "集中は終わりの時刻を決めてから（⏳ メニュー）")
+         or "前面のアプリが見つかりません")
+   end
+end
 
 function obj:focusStep()
    if not self.focusing then return end
@@ -752,6 +762,27 @@ end
 function obj:pick(t, note)
    return { title = "  " .. self:clock(t) .. (note and ("（" .. note .. "）") or ""), checked = self.s.deadline == t,
             fn = function() self:setDeadline(t) end }
+end
+
+-- Keys on the curtain, as KEYBINDINGS.md lists them.
+local CURTAIN_KEYS = { { "上げる", "Esc 長押し" }, { "終わった（自分で決めた時刻だけ）", "Enter" }, { "非常口", "exit と打つ" } }
+-- Room for the longest label before the key column; the menu is as wide as this tab stop.
+local KEY_TAB = 300
+
+-- A menu row with its key right-aligned, the way macOS shows a shortcut. Hammerspoon cannot attach a
+-- global hotkey to a menu row, so the key is drawn as text after a right tab stop.
+function obj:keyItem(label, key, item)
+   item = item or {}
+   if hs.styledtext then
+      -- System colors and the menu font, so the row looks like the plain ones in light and dark mode.
+      local style = { paragraphStyle = { tabStops = { { location = KEY_TAB, tabStopType = "right" } } },
+                      color = { list = "System", name = item.disabled and "secondaryLabelColor" or "labelColor" },
+                      font = hs.styledtext.defaultFonts and hs.styledtext.defaultFonts.menu or nil }
+      item.title = hs.styledtext.new(label .. "\t" .. key, style)
+   else
+      item.title = label .. "　" .. key
+   end
+   return item
 end
 
 function obj:menuItems()
@@ -807,15 +838,19 @@ function obj:menuItems()
    table.insert(m, { title = "  ほかの時刻…", fn = function() self:askTime() end })
    table.insert(m, { title = "-" })
    if self.focusing then
-      table.insert(m, { title = "集中をやめる（⌃⌥⌘F）", fn = function() self:stopFocus("owner") end })
+      table.insert(m, self:keyItem("集中をやめる", FOCUS_KEY, { fn = function() self:stopFocus("owner") end }))
    else
       -- The menu bar click leaves the app in front where it was, so this keeps the app being worked in.
-      table.insert(m, { title = "集中（今のアプリだけ明るく）", fn = function() self:focus({}) end,
-                        disabled = not (s.deadline and s.deadline > now) })
+      table.insert(m, self:keyItem("集中（今のアプリだけ明るく）", FOCUS_KEY, { fn = function() self:focus({}) end,
+                                   disabled = not (s.deadline and s.deadline > now) }))
    end
    table.insert(m, { title = "今すぐ暗くする", fn = function() self:setDeadline(os.time()); self:step() end })
    table.insert(m, { title = "終わりを消す", fn = function() self:hide(); self:clearDeadline() end,
                      disabled = not s.deadline })
+   -- The keys that work on the curtain itself, where they can be looked up before it comes.
+   table.insert(m, { title = "-" })
+   table.insert(m, { title = "幕が出ている時", disabled = true })
+   for _, k in ipairs(CURTAIN_KEYS) do table.insert(m, self:keyItem("  " .. k[1], k[2], { disabled = true })) end
    return m
 end
 
@@ -831,6 +866,7 @@ function obj:start()
    self.chooser = self:makeChooser()
    self.menu = hs.menubar.new()
    self.menu:setMenu(function() return self:menuItems() end)
+   self.focusKey = hs.hotkey.bind(FOCUS_MODS, FOCUS_LETTER, function() self:toggleFocus() end)
    -- A screen plugged in or resized while the curtain is up gets covered too.
    self.screens = hs.screen.watcher.new(function()
       if self.s.shown then
@@ -871,6 +907,7 @@ function obj:stop()
    if self.escTap then self.escTap:stop(); self.escTap = nil end
    if self.screens then self.screens:stop(); self.screens = nil end
    if self.menu then self.menu:delete(); self.menu = nil end
+   if self.focusKey then self.focusKey:delete(); self.focusKey = nil end
    if self.chooser then self.chooser:delete(); self.chooser = nil end
    return self
 end

@@ -94,7 +94,7 @@ Source:
 | 1–5, then 1–2 | After the hold, answer why you keep going and whether it is the main task; the answers go to the log and the curtain lifts. Releasing Esc and holding it again lifts without them |
 | Enter | The work is done: the curtain goes at once and the end is removed, so it does not come back; logged as done. Only for an end you chose, not the daily one or one an AI set |
 | type `exit` | Lift the curtain at once, a way out if it goes wrong, written small at the bottom of the curtain; logged as 非常口 and counted like any lift |
-| ⌃⌥⌘F | End focus, which dims every app but the one in front (⏳ menu → 集中) until the end time; bound only while focus is on |
+| ⌃⌥⌘F | Start or end focus, which dims every app but the one in front until the end time (also in the ⏳ menu); needs an end time set |
 
 ## AI guide overlays (Mac only)
 
