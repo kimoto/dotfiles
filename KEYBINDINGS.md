@@ -90,8 +90,8 @@ Source:
 
 | Key | Action |
 |-----|--------|
-| Esc held 5 s | Lift the curtain (after the questions below, and 5 s longer for each lift of the same end, up to 30 s); it comes back 5 minutes later while the machine is in use. Every other key is swallowed while it is up |
-| 1–5, then 1–2 | After the hold, answer why you keep going and whether it is the main task; the answers go to the log and the curtain lifts. Releasing Esc and holding it again lifts without them |
+| 1–4 | Go on: 1 / 2 / 3 = 5 / 10 / 15 more minutes on the main task, 4 = a side track, 5 minutes to wrap it up. The curtain lifts and comes back after that while the machine is in use; the choice goes to the log as your estimate. Works for the first two lifts of an end you chose; not in the first 3 s after the curtain comes up |
+| Esc held 5 s | Needed before 1–4 from the third lift of the same end, and from the first lift of the nightly end (5 s longer for each lift, up to 30 s). Releasing Esc and holding it again lifts without a choice, for 5 minutes. Every other key is swallowed while the curtain is up |
 | Enter | The work is done: the curtain goes at once and the end is removed, so it does not come back; logged as done. Only for an end you chose, not the daily one or one an AI set |
 | type `exit` | Lift the curtain at once, a way out if it goes wrong, written small at the bottom of the curtain; logged as 非常口 and counted like any lift |
 | ⌃⌥⌘F | Start or end focus, which dims every app but the one in front until the end time (also in the ⏳ menu); needs an end time set |
