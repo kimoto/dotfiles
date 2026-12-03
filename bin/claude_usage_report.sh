@@ -12,7 +12,8 @@
 #
 # The call is Haiku with no tools, no settings and a one-line system prompt:
 # about 8k tokens, $0.002 at API prices, 3 s. Run at cloud session start,
-# at most once an hour.
+# at most once a day: a failed call is sent as a reading too, so a broken
+# probe also stops at one a day, and shows up in D1 instead of retrying.
 #
 # Sends only where the receiver is set up (TELEMETRY_INGEST_TOKEN, and
 # OTEL_EXPORTER_OTLP_LOGS_ENDPOINT or TELEMETRY_URL); elsewhere it does
@@ -28,16 +29,13 @@ endpoint=${OTEL_EXPORTER_OTLP_LOGS_ENDPOINT:-}
 [ -n "$token" ] && [[ $endpoint == https://* ]] || exit 0
 for c in claude jq curl; do command -v "$c" >/dev/null 2>&1 || exit 0; done
 
-# A reading an hour is plenty to pace a week (14% a day is on pace),
-# and there are 50 to 85 session starts a day: skip when the receiver has a
-# recent one. Where it cannot be asked (no read token, no answer), probe anyway.
-if [ -n "${TELEMETRY_READ_TOKEN:-}" ]; then
-  last=$(printf 'header = "Authorization: Bearer %s"\n' "$TELEMETRY_READ_TOKEN" |
-    curl -sSf --max-time 5 -K - "${endpoint%/v1/logs}/usage?days=1" 2>/dev/null |
-    awk -F '\t' '!/^#/ && NF { ts = $1 } END { print ts }')
-  last_s=$(date -d "$last" +%s 2>/dev/null) &&
-    [ $(( $(date +%s) - last_s )) -lt 3600 ] && exit 0
-fi
+# Once a day, across all of the 50 to 85 session starts. Where the receiver
+# cannot be asked (no read token, no answer), nothing is called: a guard
+# that cannot see does not get to spend.
+[ -n "${TELEMETRY_READ_TOKEN:-}" ] || exit 0
+recent=$(printf 'header = "Authorization: Bearer %s"\n' "$TELEMETRY_READ_TOKEN" |
+  curl -sSf --max-time 5 -K - "${endpoint%/v1/logs}/usage?days=1" 2>/dev/null) || exit 0
+grep -qv '^#' <<<"$recent" && exit 0
 
 # --setting-sources "": the owner's hooks and MCP servers stay out of the probe.
 # timeout 60: a hung call must not leave probes piling up.
@@ -45,7 +43,7 @@ info=$(CLAUDE_USAGE_PROBE=1 timeout 60 claude -p ok --model claude-haiku-5-5 \
   --tools "" --system-prompt "Reply ok." --setting-sources "" --strict-mcp-config \
   --output-format stream-json --verbose </dev/null 2>/dev/null |
   jq -c 'select(.type == "rate_limit_event") | .rate_limit_info' 2>/dev/null | tail -n 1)
-[ -n "$info" ] || exit 0
+[ -n "$info" ] || info='{"status": "no_reading"}'
 
 # The receiver keeps usage.* keys only from service.name claude-usage.
 # Percent to one decimal, as the statusline shows it; absent windows are left out.

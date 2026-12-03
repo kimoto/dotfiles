@@ -29,7 +29,10 @@ SH
   chmod +x "$TMP/bin/claude" "$TMP/bin/curl"
   export PATH="$TMP/bin:$PATH" SENT="$TMP/sent" STREAM="$TMP/stream.jsonl" USAGE_REPLY="$TMP/usage.tsv"
   export TELEMETRY_INGEST_TOKEN=tok123 TELEMETRY_URL=https://receiver.example
-  unset OTEL_EXPORTER_OTLP_LOGS_ENDPOINT CLAUDE_USAGE_PROBE TELEMETRY_READ_TOKEN
+  unset OTEL_EXPORTER_OTLP_LOGS_ENDPOINT CLAUDE_USAGE_PROBE
+  export TELEMETRY_READ_TOKEN=read1
+  # The receiver's answer when nothing came in the last day.
+  echo '# window: ts, week_pct, week_resets_at, five_hour_pct, five_hour_resets_at, status' >"$USAGE_REPLY"
   # The middle line as the real stream has it, one JSON object per line.
   {
     echo '{"type":"system","subtype":"init"}'
@@ -82,11 +85,13 @@ attrs() {
   [ "$(jq -r 'has("usage.five_hour_pct")' <<<"$a")" = false ]
 }
 
-@test "nothing is sent when the call gives no reading" {
+@test "a call that gives no reading is sent as one, so a broken probe stops at one a day" {
   grep -v rate_limit_event "$STREAM" >"$STREAM.new" && mv "$STREAM.new" "$STREAM"
   run "$REPORT"
   [ "$status" -eq 0 ]
-  [ ! -e "$SENT.args" ]
+  a=$(attrs)
+  [ "$(jq -r '."usage.status"' <<<"$a")" = no_reading ]
+  [ "$(jq -r 'has("usage.seven_day_pct")' <<<"$a")" = false ]
 }
 
 @test "nothing is sent where the receiver is not set up" {
@@ -102,29 +107,20 @@ attrs() {
   [ ! -e "$SENT.claude-args" ]
 }
 
-# usage_reply <seconds ago>: the receiver's answer, with its last reading that old.
-usage_reply() {
-  {
-    echo '# window: ts, week_pct, week_resets_at, five_hour_pct, five_hour_resets_at, status'
-    printf '%s\t59\t1796497200\t\t\tallowed\n' "$(date -u -d "@$(( $(date +%s) - 20000 ))" +%FT%T.000Z)"
-    printf '%s\t60\t1796497200\t\t\tallowed\n' "$(date -u -d "@$(( $(date +%s) - $1 ))" +%FT%T.000Z)"
-  } >"$USAGE_REPLY"
-}
-
-@test "a reading under an hour old means no probe" {
-  export TELEMETRY_READ_TOKEN=read1
-  usage_reply 3000
+@test "a reading in the last day means no call" {
+  printf '2026-12-04T00:00:00.000Z\t59\t1796497200\t\t\tallowed\n' >>"$USAGE_REPLY"
   run "$REPORT"
   [ "$status" -eq 0 ]
   [ ! -e "$SENT.claude-args" ]
 }
 
-@test "an older last reading, or a receiver that cannot answer, means a probe" {
+@test "no call where the receiver cannot be asked: no read token, or no answer" {
+  unset TELEMETRY_READ_TOKEN
+  run "$REPORT"
+  [ ! -e "$SENT.claude-args" ]
   export TELEMETRY_READ_TOKEN=read1
-  usage_reply 4200
+  rm "$USAGE_REPLY"
   run "$REPORT"
-  [ -e "$SENT.args" ]
-  rm -f "$SENT".* "$USAGE_REPLY"
-  run "$REPORT"
-  [ -e "$SENT.args" ]
+  [ "$status" -eq 0 ]
+  [ ! -e "$SENT.claude-args" ]
 }
