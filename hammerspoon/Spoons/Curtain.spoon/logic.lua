@@ -264,4 +264,39 @@ function M.starts_hold(holding, spent) return not holding and not spent end
 -- How long after the lift a still-held key is eaten at most, in case its release never arrives.
 M.DRAIN_SECONDS = 10
 
+-- Focus: until the end time, every app but the listed ones is dimmed.
+-- The app names a request lists (its decoded JSON, {"apps":[...]}): names only, trimmed, at most
+-- FOCUS_MAX_APPS, so a malformed request cannot make the redraw walk a long list.
+M.FOCUS_MAX_APPS = 8
+function M.focus_apps(decoded)
+   local out = {}
+   local apps = type(decoded) == "table" and decoded.apps or nil
+   if type(apps) ~= "table" then return out end
+   for _, a in ipairs(apps) do
+      if type(a) == "string" then
+         a = a:match("^%s*(.-)%s*$")
+         if a ~= "" and #a <= 64 then out[#out + 1] = a end
+      end
+      if #out >= M.FOCUS_MAX_APPS then break end
+   end
+   return out
+end
+
+-- Why a running focus ends now, or nil: the curtain came, or the end it was started for moved or went.
+-- The other reasons are the owner's key (owner), a request to stop (off) and the Spoon stopping (stop).
+M.FOCUS_END = { curtain = true, moved = true, owner = true, off = true, stop = true }
+function M.focus_should_end(focus_until, deadline, shown)
+   if shown then return "curtain" end
+   if deadline ~= focus_until then return "moved" end
+   return nil
+end
+
+-- The part of rect r inside screen frame f, in f's own coordinates (a canvas on f), or nil.
+function M.clip_local(r, f)
+   local x1, y1 = math.max(r.x, f.x), math.max(r.y, f.y)
+   local x2, y2 = math.min(r.x + r.w, f.x + f.w), math.min(r.y + r.h, f.y + f.h)
+   if x2 <= x1 or y2 <= y1 then return nil end
+   return { x = x1 - f.x, y = y1 - f.y, w = x2 - x1, h = y2 - y1 }
+end
+
 return M
