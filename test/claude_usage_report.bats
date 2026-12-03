@@ -85,7 +85,7 @@ attrs() {
   [ "$(jq -r 'has("usage.five_hour_pct")' <<<"$a")" = false ]
 }
 
-@test "a call that gives no reading is sent as one, so a broken probe stops at one a day" {
+@test "a call that gives no reading is sent as one, so a broken probe stops at one an hour" {
   grep -v rate_limit_event "$STREAM" >"$STREAM.new" && mv "$STREAM.new" "$STREAM"
   run "$REPORT"
   [ "$status" -eq 0 ]
@@ -107,11 +107,22 @@ attrs() {
   [ ! -e "$SENT.claude-args" ]
 }
 
-@test "a reading in the last day means no call" {
-  printf '2026-12-04T00:00:00.000Z\t59\t1796497200\t\t\tallowed\n' >>"$USAGE_REPLY"
+# reading_ago <seconds>: add a reading that old to the receiver's answer.
+reading_ago() {
+  printf '%s\t59\t1796497200\t\t\tallowed\n' \
+    "$(date -u -d "@$(( $(date +%s) - $1 ))" +%FT%T.000Z)" >>"$USAGE_REPLY"
+}
+
+@test "a reading in the last hour means no call; an older last one means a call" {
+  reading_ago 5000
+  reading_ago 3000
   run "$REPORT"
   [ "$status" -eq 0 ]
   [ ! -e "$SENT.claude-args" ]
+  echo '# window' >"$USAGE_REPLY"
+  reading_ago 4200
+  run "$REPORT"
+  [ -e "$SENT.args" ]
 }
 
 @test "no call where the receiver cannot be asked: no read token, or no answer" {

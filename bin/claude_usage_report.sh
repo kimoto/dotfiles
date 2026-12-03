@@ -12,8 +12,8 @@
 #
 # The call is Haiku with no tools, no settings and a one-line system prompt:
 # about 8k tokens, $0.002 at API prices, 3 s. Run at cloud session start,
-# at most once a day: a failed call is sent as a reading too, so a broken
-# probe also stops at one a day, and shows up in D1 instead of retrying.
+# at most once an hour: a failed call is sent as a reading too, so a broken
+# probe also stops at one an hour, and shows up in D1 instead of retrying.
 #
 # Sends only where the receiver is set up (TELEMETRY_INGEST_TOKEN, and
 # OTEL_EXPORTER_OTLP_LOGS_ENDPOINT or TELEMETRY_URL); elsewhere it does
@@ -29,13 +29,15 @@ endpoint=${OTEL_EXPORTER_OTLP_LOGS_ENDPOINT:-}
 [ -n "$token" ] && [[ $endpoint == https://* ]] || exit 0
 for c in claude jq curl; do command -v "$c" >/dev/null 2>&1 || exit 0; done
 
-# Once a day, across all of the 50 to 85 session starts. Where the receiver
+# Once an hour, across all of the 50 to 85 session starts a day. Where the receiver
 # cannot be asked (no read token, no answer), nothing is called: a guard
 # that cannot see does not get to spend.
 [ -n "${TELEMETRY_READ_TOKEN:-}" ] || exit 0
 recent=$(printf 'header = "Authorization: Bearer %s"\n' "$TELEMETRY_READ_TOKEN" |
   curl -sSf --max-time 5 -K - "${endpoint%/v1/logs}/usage?days=1" 2>/dev/null) || exit 0
-grep -qv '^#' <<<"$recent" && exit 0
+last=$(awk -F '\t' '!/^#/ && NF { ts = $1 } END { print ts }' <<<"$recent")
+[ -n "$last" ] && last_s=$(date -d "$last" +%s 2>/dev/null) &&
+  [ $(( $(date +%s) - last_s )) -lt 3600 ] && exit 0
 
 # --setting-sources "": the owner's hooks and MCP servers stay out of the probe.
 # timeout 60: a hung call must not leave probes piling up.
