@@ -111,5 +111,5 @@ upstream_commit() {
   # The platform writes this at container start, after the setup script ran.
   printf '[user]\n\tname = Claude\n\temail = noreply@anthropic.com\n' >"$TMP/home/.gitconfig"
   HOME="$TMP/home" run sh -c "$HOOK"
-  [ "$(HOME="$TMP/home" git config --includes user.email)" = "kimoto@users.noreply.github.com" ]
+  [ "$(HOME="$TMP/home" git config --includes author.email)" = "kimoto@users.noreply.github.com" ]
 }
