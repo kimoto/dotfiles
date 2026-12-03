@@ -84,20 +84,38 @@ run_setup() {
   [ "$status" -eq 0 ]
   run_setup
   [ "$status" -eq 0 ]
-  [ "$(HOME="$TMP/home" git config --includes user.email)" = "kimoto@users.noreply.github.com" ]
+  [ "$(HOME="$TMP/home" git config --includes author.email)" = "kimoto@users.noreply.github.com" ]
   [ "$(HOME="$TMP/home" git config --global --get-all include.path | wc -l)" -eq 1 ]
+}
+
+@test "the platform stays the committer, so its signature still verifies" {
+  printf '[user]\n\tname = Claude\n\temail = noreply@anthropic.com\n' >"$TMP/home/.gitconfig"
+
+  run_setup
+  [ "$status" -eq 0 ]
+  git init -q "$TMP/c"
+  HOME="$TMP/home" git -C "$TMP/c" commit -q --allow-empty -m probe
+  [ "$(git -C "$TMP/c" log -1 --format='%ae %ce')" = "kimoto@users.noreply.github.com noreply@anthropic.com" ]
 }
 
 @test "an author set after the include still wins, and the setup says so" {
   # git config --add puts the include into the existing [include] section, so
-  # a [user] below it overrides the owner: commits would go out as the platform.
-  printf '[include]\n\tpath = %s\n[user]\n\tname = Claude\n\temail = noreply@anthropic.com\n' \
+  # an [author] below it overrides the owner: commits would go out as someone else.
+  printf '[include]\n\tpath = %s\n[author]\n\tname = Claude\n\temail = noreply@anthropic.com\n' \
     "$TMP/other.gitconfig" >"$TMP/home/.gitconfig"
 
   run_setup
   [ "$status" -ne 0 ]
   [[ "$output" == *"MISS git identity"* ]]
-  [ "$(HOME="$TMP/home" git config --includes user.email)" = "noreply@anthropic.com" ]
+  [ "$(HOME="$TMP/home" git config --includes author.email)" = "noreply@anthropic.com" ]
+}
+
+@test "an author the environment overrides is a miss, not an ok" {
+  printf '[user]\n\tname = Claude\n\temail = noreply@anthropic.com\n' >"$TMP/home/.gitconfig"
+
+  GIT_AUTHOR_EMAIL=noreply@anthropic.com run_setup
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"MISS git identity"* ]]
 }
 
 @test "a ~/.gitconfig that is a symlink is not written through" {
@@ -112,8 +130,8 @@ run_setup() {
 }
 
 @test "the container's author is the workstation's author" {
-  for key in user.name user.email; do
-    [ "$(git config --file "$REPO_ROOT/.gitconfig.agent" "$key")" = \
-      "$(git config --file "$REPO_ROOT/.gitconfig.default_user" "$key")" ]
+  for key in name email; do
+    [ "$(git config --file "$REPO_ROOT/.gitconfig.agent" "author.$key")" = \
+      "$(git config --file "$REPO_ROOT/.gitconfig.default_user" "user.$key")" ]
   done
 }

@@ -1,7 +1,8 @@
 # The commit author in an agent container (bin/setup_agent.sh includes this
-# from the container's own ~/.gitconfig). Only the author: that ~/.gitconfig
-# carries the platform's commit signing, which .gitconfig.default_user's key
-# would break. Keep these two lines equal to .gitconfig.default_user's.
-[user]
+# from the container's own ~/.gitconfig). [author], not [user]: the committer
+# stays the platform's, whose address its signing key is registered to, so
+# commits show as Verified and its Stop hook does not ask for a rewrite.
+# Keep these two lines equal to .gitconfig.default_user's.
+[author]
   name = kimoto
   email = kimoto@users.noreply.github.com

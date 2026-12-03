@@ -14,27 +14,16 @@ installed. Reach for the system tool.
 
 ## Git identity
 
-⚠️ **A commit authored as whatever identity git falls back to may be a push
-GitHub rejects, not a commit git rejects** — the failure surfaces only at
-`git push`, after the work is already done:
+Commits here are already authored as the owner: `bin/link_git_identity.sh`
+includes `.gitconfig.agent`, which sets `[author]` only. The committer stays the
+platform's, whose address its signing key is registered to.
 
-```
-remote: You can make your email public or disable this protection by visiting:
- ! [remote rejected] <branch> (push declined due to email privacy restrictions)
-```
-
-Recovery is worse than prevention: fixing it means `--amend --reset-author`,
-the history rewrite that is off-limits once a branch might be shared.
-Set the identity on the commit itself, before the first push on a branch:
-
-```sh
-command git -c user.name="<name>" -c user.email="<name>@users.noreply.github.com" commit -m ...
-```
-
-using the GitHub-issued noreply address for the account the branch pushes as
-(visible on a prior commit that already pushed successfully, or in that
-account's GitHub email settings) — an address git cannot verify is still one
-GitHub accepts, since it already knows the address belongs to that account.
+⚠️ **Never pass `-c user.name=… -c user.email=…` or run `git config user.*`.**
+`user.*` sets the committer too, so the commit loses its Verified mark and the
+platform's Stop hook blocks the turn asking for an `--amend --reset-author` —
+the history rewrite that is off-limits once a branch might be shared. If
+`git log -1 --format=%ae` is not the owner's noreply address, the setup said
+`MISS git identity`; set the author alone with `-c author.name=… -c author.email=…`.
 
 ## A screen for GUI apps
 
