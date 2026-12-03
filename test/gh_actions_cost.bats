@@ -112,7 +112,9 @@ EOF
 
 # A stand-in for gh: GH_STUB_RUNS_<YYYYMMDD>_<page> holds that page's run ids
 # (GH_STUB_DAYTOTAL_<YYYYMMDD> overrides the day's total_count),
-# a jobs call answers one 61 s job, rate_limit and total_count are fixed.
+# a jobs call answers one 61 s job as a single line (xargs -P 8 runs the stub in
+# parallel, and a job split over two writes can interleave with another's),
+# rate_limit and total_count are fixed.
 stub_gh() {
     mkdir -p "$TMP/bin"
     cat >"$TMP/bin/gh" <<'STUB'
@@ -122,8 +124,7 @@ case "$url" in
 rate_limit) echo "${GH_STUB_REMAINING:-5000}" ;;
 *per_page=1) echo "${GH_STUB_TOTAL:-0}" ;;
 */jobs*)
-    echo '{"workflow":"CI","job":"site",'
-    echo '"started_at":"2030-04-01T00:00:00Z","completed_at":"2030-04-01T00:01:01Z"}' ;;
+    echo '{"workflow":"CI","job":"site","started_at":"2030-04-01T00:00:00Z","completed_at":"2030-04-01T00:01:01Z"}' ;;
 *created=*)
     day=$(sed -E 's/.*created=([0-9-]+).*/\1/' <<<"$url" | tr -d -)
     page=$(sed -E 's/.*page=([0-9]+).*/\1/' <<<"$url")
@@ -139,6 +140,14 @@ STUB
     chmod +x "$TMP/bin/gh"
     PATH="$TMP/bin:$PATH"
     unset GH_ACTIONS_COST_JOBS_JSON
+}
+
+@test "stub gh: a job answers in one write, so parallel calls cannot interleave their lines" {
+    stub_gh
+    run gh api "/repos/someone/secret-app/actions/runs/1/jobs?per_page=100"
+    [ "$status" -eq 0 ]
+    [ "${#lines[@]}" -eq 1 ]
+    jq -e . <<<"$output" >/dev/null
 }
 
 @test "breakdown: runs are fetched day by day, every page, so a busy day is not cut off" {
