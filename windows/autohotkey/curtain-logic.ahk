@@ -106,13 +106,36 @@ class CurtainLogic {
         return [f, Max(0, Ceil(total - elapsed))]
     }
 
-    ; Asked in turn once Esc has been held, each answered with a number key, so the log can show what
-    ; keeps the owner going: why, and whether it is still the main task or a side track.
-    static QUESTIONS := [
-        {title: "なぜ続ける?", choices: ["区切りが悪い", "仕事・締切", "ただ続けたい", "まだ眠くない", "その他"]},
-        {title: "続けるのは本題?", choices: ["本題", "脇道"]}
+    ; Going on is one number key, the owner's own estimate of how long until a stopping point: asked
+    ; for reasons instead, 20 of 25 answers were the same pair. A side track gets its own key.
+    static MAIN := "本題"
+    static SIDE := "脇道"
+    static EXTENDS := [
+        {minutes: 5, track: "本題"},
+        {minutes: 10, track: "本題"},
+        {minutes: 15, track: "本題"},
+        {minutes: 5, track: "脇道"}
     ]
     static NO_ANSWER := "なし"
+
+    ; The extension for number key n, or "" for a key that is not one.
+    static ExtendOf(n) => n >= 1 && n <= this.EXTENDS.Length ? this.EXTENDS[n] : ""
+
+    ; The choices as one line for the curtain, "1 あと5分　2 あと10分　3 あと15分　4 脇道を5分で片付ける".
+    static ExtendLine() {
+        out := ""
+        for i, e in this.EXTENDS
+            out .= (i > 1 ? "　" : "") i (e.track = this.SIDE ? " 脇道を" e.minutes "分で片付ける" : " あと" e.minutes "分")
+        return out
+    }
+
+    ; The log line for a lift, "10分 本題 1回目 8秒"; "なし" and the rest when no key chose one.
+    static ExtendDetail(e, nth, after) => (e ? e.minutes "分 " e.track : this.NO_ANSWER) " " nth "回目 " Floor(after) "秒"
+
+    ; The first QUICK_LIFTS lifts of an end take a number key alone. After that, and from the first
+    ; lift of an automatic end when holdAuto is set, the Esc hold comes first.
+    static QUICK_LIFTS := 2
+    static NeedsHold(lifts, auto, holdAuto) => lifts >= this.QUICK_LIFTS || (auto && holdAuto)
 
     ; A way out if the curtain itself goes wrong: typing this word lifts at once. A word, not a
     ; chord, as on the Mac, where Caps Lock holds four modifiers. Logged as EMERGENCY.
@@ -134,39 +157,17 @@ class CurtainLogic {
     ; done. Only for an end the owner chose: an automatic end was not set for a task.
     static DONE := "終わった"
     static CanFinish(from) => from = ""
-    ; Enter counts only this long after the curtain came up, so the Enter that sends a message being
-    ; typed as it appears does not remove the end by accident.
-    static DONE_GRACE_SECONDS := 3
-    static FinishReady(shownFor) => shownFor >= this.DONE_GRACE_SECONDS
-
-    ; Question q's answer for number key n, or "" for a key that is not one of its choices.
-    static AnswerOf(q, n) {
-        c := this.QUESTIONS[q].choices
-        return n >= 1 && n <= c.Length ? c[n] : ""
-    }
-
-    ; Question q as one line for the curtain, "なぜ続ける?　1 区切りが悪い　2 …".
-    static QuestionLine(q) {
-        out := this.QUESTIONS[q].title
-        for i, c in this.QUESTIONS[q].choices
-            out .= "　" i " " c
-        return out
-    }
-
-    ; The answers (a Map from question to answer) for the log, "なし" for one not given.
-    static AnswersDetail(answers) {
-        out := ""
-        loop this.QUESTIONS.Length
-            out .= (A_Index > 1 ? " " : "") (answers.Has(A_Index) ? answers[A_Index] : this.NO_ANSWER)
-        return out
-    }
+    ; Enter and the number keys count only this long after the curtain came up, so a key being
+    ; typed as it appears neither removes the end nor extends it by accident.
+    static KEY_GRACE_SECONDS := 3
+    static KeysReady(shownFor) => shownFor >= this.KEY_GRACE_SECONDS
 
     ; Each lift for the same end makes the next hold longer: 5, 10, 15 … seconds, up to 30. The weight
     ; is on going on again and again, not on an answer, so an honest "side track" costs no more.
     static MAX_HOLD_SECONDS := 30
     static HoldSeconds(lifts) => Min(this.HOLD_SECONDS * (lifts + 1), this.MAX_HOLD_SECONDS)
 
-    ; What a finished Esc hold does: the first asks why, one held while asking lifts without a reason.
+    ; What a finished Esc hold does: the first asks how long, one held while asking lifts without an answer.
     static AfterHold(asking) => asking ? "lift" : "ask"
 
     ; An Esc press starts the hold only when no hold runs and the press is not spent: the press that

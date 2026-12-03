@@ -2,10 +2,10 @@
 ---
 --- At an end time the owner sets, covers every screen with a dark curtain so a
 --- session that should have ended stops being visible. Nothing is closed: apps
---- and unsaved work stay as they are under it. Lifting it takes Esc held for
---- five seconds (longer each time for the same end), so a reflex press is not enough. Then it asks why with number
---- keys, logs the answers, and comes back a few minutes later while the Mac is
---- still in use. Rules: logic.lua.
+--- and unsaved work stay as they are under it. Going on is one number key that says how many more
+--- minutes (the owner's estimate, logged); the curtain comes back then while the Mac is still in
+--- use. From the third lift of the same end, or the first of an automatic one, Esc must be held
+--- first (longer each time), so a chain of reflex presses is not enough. Rules: logic.lua.
 ---
 --- Focus (optional): until the end time, every app but the listed ones is dimmed, so only the work
 --- in hand stays in sight. Clicks go through the dimming; it hides, it does not lock. ⌃⌥⌘F or the
@@ -50,6 +50,9 @@ obj.onLog = nil
 -- source must never set an end later than dailyEnd(), or the daily check swaps the two back
 -- and forth each tick.
 obj.polled = { daily = true }
+-- An automatic end (the end of the night) asks for the Esc hold from its first lift, not only from
+-- the third: it is there to be kept. false treats it like a chosen end.
+obj.holdAuto = true
 -- How dark focus makes the apps it does not keep in the light: dim enough to stop reading them, not
 -- a curtain, which stays the only thing that stops work.
 obj.focusDim = 0.92
@@ -206,21 +209,26 @@ function obj:setText(sub)
    for _, c in ipairs(self.canvases) do c[3].text = sub end
 end
 
--- The hint line when Esc is not held: how to lift, or how to answer while asking.
+-- Whether a number key alone goes on now, with no Esc hold first.
+function obj:quick() return not L.needs_hold(self.s.lifts, L.auto_from(self.s.from), self.holdAuto) end
+
+-- The hint line when Esc is not held: how to go on, or how to choose after the hold.
 function obj:hint()
    local secs = L.hold_seconds(self.s.lifts)
-   if self.asking then return "数字キーで答える（答えずに上げるなら、Esc を一度離してもう" .. secs .. "秒）" end
-   return (L.can_finish(self.s.from) and (L.DONE .. "なら Enter　・　") or "")
-      .. "続ける時だけ Esc を" .. secs .. "秒押し続ける"
-      .. ((self.s.lifts or 0) > 0 and ("（この終わりで " .. self.s.lifts + 1 .. "回目）") or "")
+   if self.asking then return "数字キーで選ぶ（選ばずに上げるなら、Esc を一度離してもう" .. secs .. "秒）" end
+   local nth = (self.s.lifts or 0) > 0 and ("（この終わりで " .. self.s.lifts + 1 .. "回目）") or ""
+   local done = L.can_finish(self.s.from) and (L.DONE .. "なら Enter　・　") or ""
+   if self:quick() then return done .. "続けるなら、あと何分かを数字キーで" .. nth end
+   return done .. "続ける時だけ Esc を" .. secs .. "秒押し続ける" .. nth
 end
 
--- The line under the clock: the end and how long ago it was, or the question being asked.
+-- The line under the clock: the end and how long ago it was, and the number keys when they work.
 function obj:subLine()
-   if self.asking then return L.question_line(self.asking) end
+   if self.asking then return L.extend_line() end
    local d = self.s.deadline
    if not d then return "" end
-   return self:clock(d) .. " に終わり・" .. L.past(os.time(), d)
+   local line = self:clock(d) .. " に終わり・" .. L.past(os.time(), d)
+   return self:quick() and (line .. "\n" .. L.extend_line()) or line
 end
 
 -- The big clock is the time now, so a curtain left up still tells the time.
@@ -256,7 +264,7 @@ function obj:hide()
    self.canvases = {}
    self:stopHold()
    if self.clockTimer then self.clockTimer:stop(); self.clockTimer = nil end
-   self.asking, self.answers = nil, nil
+   self.asking = nil
    if self.escTap and not self.drainTimer then self.escTap:stop() end
    self.s.shown = false
 end
@@ -267,30 +275,30 @@ function obj:stopDrain()
    if self.escTap and not self.s.shown then self.escTap:stop() end
 end
 
--- Starts asking question q, or lifts once every question has an answer.
-function obj:ask(q)
-   if q > #L.QUESTIONS then return self:lift() end
-   self.asking = q
-   self.answers = self.answers or {}
+-- After the hold: the number keys now choose how long.
+function obj:ask()
+   self.asking = true
    self:refreshClock()
    if not self.holdTimer then self:setText(self:hint()) end
 end
 
--- Lifts the curtain and logs the answers given, "なし" for the rest, or `detail` instead.
-function obj:lift(detail)
-   local answers = self.answers or {}
-   self:log("lift", detail or L.answers_detail(answers))
+-- Lifts the curtain for extension e (nil when no key chose one) and logs it, or `detail` instead.
+function obj:lift(e, detail)
+   local after = hs.timer.absoluteTime() / 1e9 - (self.shownAt or 0)
+   self:log("lift", detail or L.extend_detail(e, (self.s.lifts or 0) + 1, after))
    self:drainHeld()
    self:hide()
-   self.s.snooze_until = os.time() + L.SNOOZE_SECONDS
+   self.s.snooze_until = os.time() + (e and e.minutes * 60 or L.SNOOZE_SECONDS)
    self.s.lifts = (self.s.lifts or 0) + 1
    self:saveDeadline()
 end
 
 -- The work is done: the curtain goes and the end with it, so it does not come back.
 function obj:finish()
-   local d = self.s.deadline
-   self:log("done", d and (self:clock(d) .. " " .. L.past(os.time(), d)) or "")
+   local d, lifts = self.s.deadline, self.s.lifts or 0
+   -- How many lifts came before: done after one means the last estimate held.
+   self:log("done", d and (self:clock(d) .. " " .. L.past(os.time(), d)
+      .. (lifts > 0 and (" 延長" .. lifts .. "回") or "")) or "")
    self:drainHeld()
    self:hide()
    self:clearDeadline("done")
@@ -373,7 +381,7 @@ function obj:show(redraw)
                   startAngle = 0, endAngle = 359.9, strokeWidth = RING_WIDTH, strokeColor = HIDDEN }
          c[6] = {
             type = "text", text = self:subLine(),
-            -- Two lines high: the first question with its five choices wraps on a laptop screen.
+            -- Two lines high: the end, and under it the number keys and what each one does.
             textSize = 28, textColor = { white = 0.75 }, textAlignment = "center",
             frame = { x = 0, y = top + SUB_Y, w = f.w, h = 90 },
          }
@@ -419,22 +427,18 @@ function obj:makeEscTap()
       self.keysDown[code] = isDown or nil
       if isDown and code ~= ESC then
          self.typed = L.emergency_step(self.typed or 0, hs.keycodes.map[code])
-         if self.typed == #L.EMERGENCY_WORD then self:lift(L.EMERGENCY); return true end
+         if self.typed == #L.EMERGENCY_WORD then self:lift(nil, L.EMERGENCY); return true end
       end
       if code ~= ESC then
          local isRepeat = e:getProperty(hs.eventtap.event.properties.keyboardEventAutorepeat) ~= 0
          -- Only a fresh press: Enter held from the app underneath when the curtain came up repeats.
-         if isDown and not isRepeat and ENTER[code] and L.can_finish(self.s.from)
-            and L.finish_ready(hs.timer.absoluteTime() / 1e9 - (self.shownAt or 0)) then
+         local ready = L.keys_ready(hs.timer.absoluteTime() / 1e9 - (self.shownAt or 0))
+         if isDown and not isRepeat and ENTER[code] and L.can_finish(self.s.from) and ready then
             self:finish(); return true
          end
-         -- A held number key repeats: only its first press answers, or it would answer the next question too.
-         local answer = isDown and not isRepeat and self.asking and DIGITS[code]
-            and L.answer_of(self.asking, DIGITS[code])
-         if answer then
-            self.answers[self.asking] = answer
-            self:ask(self.asking + 1)
-         end
+         -- Only a fresh press: a number key held from the app underneath repeats.
+         local e = isDown and not isRepeat and DIGITS[code] and L.extend_of(DIGITS[code])
+         if e and (self.asking or (ready and self:quick())) then self:lift(e) end
          return true
       end
       if not isDown then
@@ -456,11 +460,11 @@ function obj:makeEscTap()
             -- them takes a release and a second press, never the same press held a little long.
             self.escSpent = true
             self:stopHold()
-            self:ask(1)
+            self:ask()
             return
          end
          self:setRing(share)
-         self:setText(self.asking and ("答えずに上げるまで あと " .. left .. " 秒") or ("あと " .. left .. " 秒"))
+         self:setText(self.asking and ("選ばずに上げるまで あと " .. left .. " 秒") or ("あと " .. left .. " 秒"))
       end
       self.holdTimer = hs.timer.doEvery(1 / 30, redraw)
       redraw()

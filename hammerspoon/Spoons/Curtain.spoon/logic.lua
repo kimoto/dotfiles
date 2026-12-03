@@ -17,14 +17,44 @@ function M.hold_left(elapsed, total)
    return f, math.max(0, math.ceil(total - elapsed))
 end
 
--- Asked in turn once Esc has been held, each answered with a number key, so the log can show what
--- keeps the owner going: why, and whether it is still the main task or a side track. Releasing Esc
--- and holding it again lifts with the questions not yet answered logged as NO_ANSWER.
-M.QUESTIONS = {
-   { title = "なぜ続ける?", choices = { "区切りが悪い", "仕事・締切", "ただ続けたい", "まだ眠くない", "その他" } },
-   { title = "続けるのは本題?", choices = { "本題", "脇道" } },
+-- Going on is one number key, and the key is the owner's own estimate of how long until a stopping
+-- point: when the reasons were asked instead, 20 of 25 answers were the same pair, so they told
+-- nothing. An estimate can be checked: the next curtain either ends in done (it held) or not.
+-- A side track gets its own key, as the one answer that did vary.
+M.MAIN, M.SIDE = "本題", "脇道"
+M.EXTENDS = {
+   { minutes = 5, track = M.MAIN },
+   { minutes = 10, track = M.MAIN },
+   { minutes = 15, track = M.MAIN },
+   { minutes = 5, track = M.SIDE },
 }
 M.NO_ANSWER = "なし"
+
+-- The extension for number key n, or nil for a key that is not one.
+function M.extend_of(n) return M.EXTENDS[n] end
+
+-- The choices as one line for the curtain, "1 あと5分　2 あと10分　3 あと15分　4 脇道を5分で片付ける".
+function M.extend_line()
+   local out = {}
+   for i, e in ipairs(M.EXTENDS) do
+      out[i] = i .. (e.track == M.SIDE and (" 脇道を" .. e.minutes .. "分で片付ける") or (" あと" .. e.minutes .. "分"))
+   end
+   return table.concat(out, "　")
+end
+
+-- The log line for a lift: "10分 本題 1回目 8秒" (the minutes, the track, which lift of this end,
+-- and how long after the curtain came up the key was pressed); "なし" and the rest when no key was.
+function M.extend_detail(e, nth, after)
+   return (e and (e.minutes .. "分 " .. e.track) or M.NO_ANSWER) .. " " .. nth .. "回目 " .. math.floor(after) .. "秒"
+end
+
+-- The first QUICK_LIFTS lifts of an end take a number key alone. After that, and from the first
+-- lift of an automatic end when hold_auto is set (the end of the night is there to be kept), the
+-- Esc hold comes first: the weight goes where going on turns into a chain (12 lifts in one night).
+M.QUICK_LIFTS = 2
+function M.needs_hold(lifts, auto, hold_auto)
+   return (lifts or 0) >= M.QUICK_LIFTS or (auto and hold_auto) == true
+end
 
 -- A way out if the curtain itself goes wrong (the questions stuck on screen): typing this word lifts
 -- at once. A word, not a chord: Caps Lock is a four-modifier key on this Mac, so any modifier chord
@@ -45,27 +75,10 @@ end
 -- an automatic end was not set for a task, so Enter there would only be a way out with no hold.
 M.DONE = "終わった"
 function M.can_finish(from) return not M.auto_from(from) end
--- Enter counts only this long after the curtain came up, so the Enter that sends a message being
--- typed as it appears does not remove the end by accident.
-M.DONE_GRACE_SECONDS = 3
-function M.finish_ready(shown_for) return shown_for >= M.DONE_GRACE_SECONDS end
-
--- Question q's answer for number key n, or nil for a key that is not one of its choices.
-function M.answer_of(q, n) return M.QUESTIONS[q].choices[n] end
-
--- Question q as one line for the curtain, "なぜ続ける?　1 区切りが悪い　2 …".
-function M.question_line(q)
-   local out = { M.QUESTIONS[q].title }
-   for i, c in ipairs(M.QUESTIONS[q].choices) do out[#out + 1] = i .. " " .. c end
-   return table.concat(out, "　")
-end
-
--- The answers for the log, one per question in order, "なし" for one not given.
-function M.answers_detail(answers)
-   local out = {}
-   for i = 1, #M.QUESTIONS do out[i] = answers[i] or M.NO_ANSWER end
-   return table.concat(out, " ")
-end
+-- Enter and the number keys count only this long after the curtain came up, so a key that was
+-- being typed as it appears neither removes the end nor extends it by accident.
+M.KEY_GRACE_SECONDS = 3
+function M.keys_ready(shown_for) return shown_for >= M.KEY_GRACE_SECONDS end
 
 -- Each lift for the same end makes the next hold longer: 5, 10, 15 … seconds, up to 30. The weight
 -- is on going on again and again, not on an answer, so an honest "side track" costs no more than
@@ -75,7 +88,7 @@ function M.hold_seconds(lifts)
    return math.min(M.HOLD_SECONDS * ((lifts or 0) + 1), M.MAX_HOLD_SECONDS)
 end
 
--- What a finished Esc hold does: the first asks why, one held while asking lifts without a reason.
+-- What a finished Esc hold does: the first asks how long, one held while asking lifts without an answer.
 function M.after_hold(asking) return asking and "lift" or "ask" end
 
 -- How long the end has been passed, for the line under the clock: "ちょうど今" in its first minute.

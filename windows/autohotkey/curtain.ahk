@@ -2,9 +2,9 @@
 
 ; At an end time the owner sets, covers every screen with a dark curtain so a
 ; session that should have ended stops being visible, and shows the time. Nothing
-; is closed. Esc held for five seconds (five more for each lift of the same end)
-; brings up two questions, answered with number keys and logged; then it lifts,
-; and comes back five minutes later while the machine is still in use. Typing
+; is closed. Going on is one number key saying how many more minutes (logged);
+; it comes back then while the machine is still in use. From the third lift of
+; the same end, or the first of the nightly one, Esc must be held first. Typing
 ; exit lifts it at once. The Windows half of
 ; hammerspoon/Spoons/Curtain.spoon, with its rules in curtain-logic.ahk.
 ;
@@ -35,9 +35,11 @@ class Curtain {
     static ih := ""
     static holdStart := 0
     static draining := false
-    ; The question being asked (0 for none) and the answers so far, question to answer.
-    static asking := 0
-    static answers := Map()
+    ; Whether the number keys are choosing how long, after the Esc hold.
+    static asking := false
+    ; An automatic end (the end of the night) asks for the Esc hold from its first lift: it is there
+    ; to be kept. false treats it like a chosen end.
+    static holdAuto := true
     ; Every key held under the curtain, so a repeat is told from a press and a lift can eat the releases.
     static keysDown := Map()
     ; The keys still to be released after a lift.
@@ -194,7 +196,7 @@ class Curtain {
         if GetKeyState("Enter", "P")
             this.keysDown[0x0D] := true
         this.shownTick := A_TickCount
-        this.asking := 0, this.answers := Map()
+        this.asking := false
         now := CurtainLogic.Now()
         try {
             loop MonitorGetCount() {
@@ -255,25 +257,33 @@ class Curtain {
         if this.s.shown
             Suspend(this.wasSuspended)
         this.s.shown := false
-        this.asking := 0, this.answers := Map()
+        this.asking := false
     }
 
-    ; The hint line when Esc is not held: how to lift, or how to answer while asking.
+    ; Whether a number key alone goes on now, with no Esc hold first.
+    static Quick() => !CurtainLogic.NeedsHold(this.s.lifts, !CurtainLogic.CanFinish(this.s.from), this.holdAuto)
+
+    ; The hint line when Esc is not held: how to go on, or how to choose after the hold.
     static Hint() {
         secs := CurtainLogic.HoldSeconds(this.s.lifts)
         if this.asking
-            return "数字キーで答える（答えずに上げるなら、Esc を一度離してもう" secs "秒）"
-        return (CurtainLogic.CanFinish(this.s.from) ? CurtainLogic.DONE "なら Enter　・　" : "")
-            . "続ける時だけ Esc を" secs "秒押し続ける"
-            . (this.s.lifts > 0 ? "（この終わりで " this.s.lifts + 1 "回目）" : "")
+            return "数字キーで選ぶ（選ばずに上げるなら、Esc を一度離してもう" secs "秒）"
+        nth := this.s.lifts > 0 ? "（この終わりで " this.s.lifts + 1 "回目）" : ""
+        done := CurtainLogic.CanFinish(this.s.from) ? CurtainLogic.DONE "なら Enter　・　" : ""
+        if this.Quick()
+            return done "続けるなら、あと何分かを数字キーで" nth
+        return done "続ける時だけ Esc を" secs "秒押し続ける" nth
     }
 
-    ; The line under the clock: the end and how long ago it was, or the question being asked.
+    ; The line under the clock: the end and how long ago it was, and the number keys when they work.
     static SubLine() {
         if this.asking
-            return CurtainLogic.QuestionLine(this.asking)
+            return CurtainLogic.ExtendLine()
         d := this.s.deadline
-        return d ? this.Clock(d) " に終わり・" CurtainLogic.Past(CurtainLogic.Now(), d) : ""
+        if !d
+            return ""
+        line := this.Clock(d) " に終わり・" CurtainLogic.Past(CurtainLogic.Now(), d)
+        return this.Quick() ? line "`n" CurtainLogic.ExtendLine() : line
     }
 
     static RefreshClock() {
@@ -301,11 +311,9 @@ class Curtain {
     ; (半角/全角), must not leave it counted as held for good.
     static IsDown(vk) => GetKeyState("vk" Format("{:X}", vk), "P")
 
-    ; Starts asking question q, or lifts once every question has an answer.
-    static Ask(q) {
-        if q > CurtainLogic.QUESTIONS.Length
-            return this.Lift()
-        this.asking := q
+    ; After the hold: the number keys now choose how long.
+    static Ask() {
+        this.asking := true
         this.RefreshClock()
         if !this.holdStart
             this.SetHint(this.Hint())
@@ -322,19 +330,14 @@ class Curtain {
                 return
             this.typed := CurtainLogic.EmergencyStep(this.typed, GetKeyName(Format("vk{:X}", vk)))
             if this.typed = StrLen(CurtainLogic.EMERGENCY_WORD)
-                return this.Lift(CurtainLogic.EMERGENCY)
+                return this.Lift("", CurtainLogic.EMERGENCY)
             ; Enter, on the main keyboard or the keypad: the work is done.
-            if vk = 0x0D && CurtainLogic.CanFinish(this.s.from)
-                && CurtainLogic.FinishReady((A_TickCount - this.shownTick) / 1000)
+            ready := CurtainLogic.KeysReady((A_TickCount - this.shownTick) / 1000)
+            if vk = 0x0D && CurtainLogic.CanFinish(this.s.from) && ready
                 return this.Finish()
-            n := this.Digit(vk, sc)
-            if this.asking && n {
-                answer := CurtainLogic.AnswerOf(this.asking, n)
-                if answer != "" {
-                    this.answers[this.asking] := answer
-                    this.Ask(this.asking + 1)
-                }
-            }
+            e := CurtainLogic.ExtendOf(this.Digit(vk, sc))
+            if e && (this.asking || (ready && this.Quick()))
+                return this.Lift(e)
             return
         }
         if !CurtainLogic.StartsHold(this.holdStart != 0, this.escSpent)
@@ -374,12 +377,12 @@ class Curtain {
             ; them takes a release and a second press, never the same press held a little long.
             this.escSpent := true
             this.StopHold()
-            return this.Ask(1)
+            return this.Ask()
         }
         for sc in this.screens {
             sc.bar.Value := Round(r[1] * 1000)
             sc.bar.Visible := true
-            sc.hint.Value := (this.asking ? "答えずに上げるまで あと " : "あと ") r[2] " 秒"
+            sc.hint.Value := (this.asking ? "選ばずに上げるまで あと " : "あと ") r[2] " 秒"
         }
     }
 
@@ -392,12 +395,13 @@ class Curtain {
         }
     }
 
-    ; Lifts the curtain and logs the answers given, "なし" for the rest, or detail instead.
-    static Lift(detail := "") {
-        this.Log("lift", detail != "" ? detail : CurtainLogic.AnswersDetail(this.answers))
+    ; Lifts the curtain for extension e ("" when no key chose one) and logs it, or detail instead.
+    static Lift(e := "", detail := "") {
+        after := (A_TickCount - this.shownTick) / 1000
+        this.Log("lift", detail != "" ? detail : CurtainLogic.ExtendDetail(e, this.s.lifts + 1, after))
         this.DrainHeld()
         this.Hide()
-        this.s.snoozeUntil := CurtainLogic.Now() + CurtainLogic.SNOOZE_SECONDS
+        this.s.snoozeUntil := CurtainLogic.Now() + (e ? e.minutes * 60 : CurtainLogic.SNOOZE_SECONDS)
         this.s.lifts += 1
         this.Save()
     }
@@ -405,7 +409,9 @@ class Curtain {
     ; The work is done: the curtain goes and the end with it, so it does not come back.
     static Finish() {
         d := this.s.deadline
-        this.Log("done", d ? this.Clock(d) " " CurtainLogic.Past(CurtainLogic.Now(), d) : "")
+        ; How many lifts came before: done after one means the last estimate held.
+        this.Log("done", d ? this.Clock(d) " " CurtainLogic.Past(CurtainLogic.Now(), d)
+            . (this.s.lifts > 0 ? " 延長" this.s.lifts "回" : "") : "")
         this.DrainHeld()
         this.Hide()
         this.SetDeadline(0, "", "done")
