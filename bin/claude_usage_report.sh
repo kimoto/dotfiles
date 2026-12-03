@@ -12,7 +12,7 @@
 #
 # The call is Haiku with no tools, no settings and a one-line system prompt:
 # about 8k tokens, $0.002 at API prices, 3 s. Run at cloud session start,
-# at most once per half hour.
+# at most once an hour.
 #
 # Sends only where the receiver is set up (TELEMETRY_INGEST_TOKEN, and
 # OTEL_EXPORTER_OTLP_LOGS_ENDPOINT or TELEMETRY_URL); elsewhere it does
@@ -28,15 +28,15 @@ endpoint=${OTEL_EXPORTER_OTLP_LOGS_ENDPOINT:-}
 [ -n "$token" ] && [[ $endpoint == https://* ]] || exit 0
 for c in claude jq curl; do command -v "$c" >/dev/null 2>&1 || exit 0; done
 
-# One reading per half hour is enough to pace a week, and there are 50 to 85
-# session starts a day: skip when the receiver already has a recent one. Where
-# it cannot be asked (no read token, no answer), probe anyway.
+# A reading an hour is plenty to pace a week (14% a day is on pace),
+# and there are 50 to 85 session starts a day: skip when the receiver has a
+# recent one. Where it cannot be asked (no read token, no answer), probe anyway.
 if [ -n "${TELEMETRY_READ_TOKEN:-}" ]; then
   last=$(printf 'header = "Authorization: Bearer %s"\n' "$TELEMETRY_READ_TOKEN" |
     curl -sSf --max-time 5 -K - "${endpoint%/v1/logs}/usage?days=1" 2>/dev/null |
     awk -F '\t' '!/^#/ && NF { ts = $1 } END { print ts }')
   last_s=$(date -d "$last" +%s 2>/dev/null) &&
-    [ $(( $(date +%s) - last_s )) -lt 1800 ] && exit 0
+    [ $(( $(date +%s) - last_s )) -lt 3600 ] && exit 0
 fi
 
 # --setting-sources "": the owner's hooks and MCP servers stay out of the probe.

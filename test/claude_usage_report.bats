@@ -106,14 +106,14 @@ attrs() {
 usage_reply() {
   {
     echo '# window: ts, week_pct, week_resets_at, five_hour_pct, five_hour_resets_at, status'
-    printf '%s\t59\t1796497200\t\t\tallowed\n' "$(date -u -d "@$(( $(date +%s) - 7200 ))" +%FT%T.000Z)"
+    printf '%s\t59\t1796497200\t\t\tallowed\n' "$(date -u -d "@$(( $(date +%s) - 20000 ))" +%FT%T.000Z)"
     printf '%s\t60\t1796497200\t\t\tallowed\n' "$(date -u -d "@$(( $(date +%s) - $1 ))" +%FT%T.000Z)"
   } >"$USAGE_REPLY"
 }
 
-@test "a reading under half an hour old means no probe" {
+@test "a reading under an hour old means no probe" {
   export TELEMETRY_READ_TOKEN=read1
-  usage_reply 600
+  usage_reply 3000
   run "$REPORT"
   [ "$status" -eq 0 ]
   [ ! -e "$SENT.claude-args" ]
@@ -121,7 +121,7 @@ usage_reply() {
 
 @test "an older last reading, or a receiver that cannot answer, means a probe" {
   export TELEMETRY_READ_TOKEN=read1
-  usage_reply 2400
+  usage_reply 4200
   run "$REPORT"
   [ -e "$SENT.args" ]
   rm -f "$SENT".* "$USAGE_REPLY"
