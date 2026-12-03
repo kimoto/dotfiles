@@ -7,6 +7,10 @@
 --- keys, logs the answers, and comes back a few minutes later while the Mac is
 --- still in use. Rules: logic.lua.
 ---
+--- Focus (optional): until the end time, every app but the listed ones is dimmed, so only the work
+--- in hand stays in sight. Clicks go through the dimming; it hides, it does not lock. Started from the
+--- menu (the app in front) or by an extension with focus(); ⌃⌥⌘F ends it.
+---
 --- Opt in per machine, in ~/.hammerspoon.local:
 ---   hs.loadSpoon("Curtain"):start()
 --- Settings go between loadSpoon and start (see the fields below). A machine
@@ -46,6 +50,9 @@ obj.onLog = nil
 -- source must never set an end later than dailyEnd(), or the daily check swaps the two back
 -- and forth each tick.
 obj.polled = { daily = true }
+-- How dark focus makes the apps it does not keep in the light: dim enough to stop reading them, not
+-- a curtain, which stays the only thing that stops work.
+obj.focusDim = 0.92
 
 local JST_FALLBACK = 9 * 3600
 local ESC = hs.keycodes.map["escape"]
@@ -589,8 +596,124 @@ function obj:step()
    if a == "show" then self:show()
    elseif a == "hide" then self:log("hide", "end moved or removed"); self:hide()
    elseif a == "clear" then self:hide(); self:setDeadline(nil, s.from, "expired") end
+   self:focusStep()
    local attr = hs.fs.attributes(self:logFile())
    if attr and attr.size > LOG_TRIM_BYTES then self:trimLog() end
+end
+
+-- Focus. Below the curtain (floating, not screenSaver), and frame() rather than fullFrame(): the menu
+-- bar and the Dock stay lit, so the clock and the way to switch stay in sight.
+local FOCUS_LEVEL = hs.canvas.windowLevels.floating
+-- A window moved or another app's window came forward shows within this many seconds.
+local FOCUS_REDRAW_SECONDS = 0.5
+
+function obj:focusCuts()
+   local wins = {}
+   -- orderedWindows: front to back, so a window over the kept one can be darkened again.
+   for _, w in ipairs(hs.window.orderedWindows()) do
+      local app = w:application()
+      if app and w:isStandard() then
+         wins[#wins + 1] = { kept = self.focusing.apps[app:name()] == true, frame = w:frame() }
+      end
+   end
+   return L.focus_cuts(wins)
+end
+
+function obj:focusDraw()
+   local f = self.focusing
+   local cuts = self:focusCuts()
+   local screens = hs.screen.allScreens()
+   -- Screens are in the key too, so a display plugged in during focus is dimmed straight away.
+   local k = {}
+   for _, scr in ipairs(screens) do
+      local r = scr:frame()
+      k[#k + 1] = "s" .. r.x .. "," .. r.y .. "," .. r.w .. "," .. r.h
+   end
+   for _, cut in ipairs(cuts) do
+      local r = cut.frame
+      k[#k + 1] = (cut.clear and "c" or "d") .. r.x .. "," .. r.y .. "," .. r.w .. "," .. r.h
+   end
+   k = table.concat(k, ";")
+   if k == f.last then return end
+   f.last = k
+   for _, c in ipairs(f.canvases) do c:delete() end
+   f.canvases = {}
+   local dark = { red = 0, green = 0, blue = 0.02, alpha = self.focusDim }
+   for _, scr in ipairs(screens) do
+      local sf = scr:frame()
+      local c = hs.canvas.new(sf)
+      c:level(FOCUS_LEVEL)
+      c:behavior({ "canJoinAllSpaces", "stationary" })
+      c[1] = { type = "rectangle", action = "fill", fillColor = dark }
+      -- "clear" erases what is under it in this canvas; a later dark fill puts it back.
+      for _, cut in ipairs(cuts) do
+         local o = L.clip_local(cut.frame, sf)
+         if o and cut.clear then
+            c[#c + 1] = { type = "rectangle", action = "fill", compositeRule = "clear",
+                          fillColor = { white = 0 }, frame = o }
+         elseif o then
+            c[#c + 1] = { type = "rectangle", action = "fill", fillColor = dark, frame = o }
+         end
+      end
+      c:show()
+      f.canvases[#f.canvases + 1] = c
+   end
+end
+
+--- Curtain:focus(apps, untilT)
+--- Method
+--- For extensions: dim every app but the ones named in apps (none: the app in front) until untilT,
+--- which must be the end time set; it ends with that end, under the curtain, on ⌃⌥⌘F or stopFocus().
+--- Returns true when it started.
+function obj:focus(apps, untilT)
+   untilT = untilT or self.s.deadline
+   if not untilT or untilT <= os.time() or untilT ~= self.s.deadline or self.s.shown then return false end
+   self:stopFocus("moved")
+   local keep, n = {}, 0
+   for _, name in ipairs(apps or {}) do
+      if not keep[name] then keep[name] = true; n = n + 1 end
+   end
+   if n == 0 then
+      local front = hs.application.frontmostApplication()
+      if front then keep[front:name()] = true; n = 1 end
+   end
+   if n == 0 then return false end
+   self.focusing = { apps = keep, untilT = untilT, canvases = {} }
+   self:log("focus", tostring(n))
+   self.focusKey = hs.hotkey.bind({ "ctrl", "alt", "cmd" }, "f", function()
+      self:stopFocus("owner"); hs.alert.show("集中の暗転を解除しました")
+   end)
+   hs.alert.show("集中: " .. self:clock(untilT) .. " まで、ほかのアプリを暗くします（⌃⌥⌘F で解除）", 4)
+   self:focusDraw()
+   -- A draw that fails (a screen going away mid-draw) ends focus rather than failing every tick.
+   self.focusTimer = hs.timer.doEvery(FOCUS_REDRAW_SECONDS, function()
+      if self.focusing and not pcall(self.focusDraw, self) then self:stopFocus("moved") end
+   end)
+   self:refreshMenu()
+   return true
+end
+
+--- Curtain:stopFocus(why)
+--- Method
+--- For extensions: end focus, if any; why goes to the log (logic.FOCUS_END lists the reasons).
+function obj:stopFocus(why)
+   local f = self.focusing
+   if not f then return end
+   self.focusing = nil
+   if self.focusTimer then self.focusTimer:stop(); self.focusTimer = nil end
+   if self.focusKey then self.focusKey:delete(); self.focusKey = nil end
+   for _, c in ipairs(f.canvases) do c:delete() end
+   self:log("focus-end", why or "off")
+   self:refreshMenu()
+end
+
+-- For extensions: true while focus dims the other apps.
+function obj:isFocusing() return self.focusing ~= nil end
+
+function obj:focusStep()
+   if not self.focusing then return end
+   local why = L.focus_should_end(self.focusing.untilT, self.s.deadline, self.s.shown, os.time())
+   if why then self:stopFocus(why) end
 end
 
 -- A Spotlight-like picker: typing "1230", "12" or "945" narrows the list, arrows and Enter choose.
@@ -683,6 +806,13 @@ function obj:menuItems()
    end
    table.insert(m, { title = "  ほかの時刻…", fn = function() self:askTime() end })
    table.insert(m, { title = "-" })
+   if self.focusing then
+      table.insert(m, { title = "集中をやめる（⌃⌥⌘F）", fn = function() self:stopFocus("owner") end })
+   else
+      -- The menu bar click leaves the app in front where it was, so this keeps the app being worked in.
+      table.insert(m, { title = "集中（今のアプリだけ明るく）", fn = function() self:focus({}) end,
+                        disabled = not (s.deadline and s.deadline > now) })
+   end
    table.insert(m, { title = "今すぐ暗くする", fn = function() self:setDeadline(os.time()); self:step() end })
    table.insert(m, { title = "終わりを消す", fn = function() self:hide(); self:clearDeadline() end,
                      disabled = not s.deadline })
@@ -733,6 +863,7 @@ end
 --- Method
 --- Takes the curtain down and stops everything start() started. The end time stays saved.
 function obj:stop()
+   self:stopFocus("stop")
    if self.s and self.s.shown then self:hide() end
    for _, k in ipairs({ "tick", "secondTimer", "holdTimer", "drainTimer", "clockTimer" }) do
       if self[k] then self[k]:stop(); self[k] = nil end

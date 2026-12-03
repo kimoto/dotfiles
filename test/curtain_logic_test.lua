@@ -160,5 +160,36 @@ f, n = L.hold_left(2.5, 5); eq("hold: half the ring half way", f, 0.5); eq("hold
 f, n = L.hold_left(4.99, 5); eq("hold: one second shown until the end", n, 1)
 f, n = L.hold_left(6, 5); eq("hold: ring never below empty", f, 0); eq("hold: seconds never below zero", n, 0)
 
+-- focus: the apps a request keeps in the light, and when a running focus ends
+eq("focus apps: trimmed, non-strings and blanks dropped",
+   table.concat(L.focus_apps({ apps = { " Google Chrome ", "Code", 3, "" } }), "|"), "Google Chrome|Code")
+eq("focus apps: none listed", #L.focus_apps({ by = "x" }), 0)
+eq("focus apps: not a table", #L.focus_apps(nil), 0)
+eq("focus apps: a name too long is dropped", #L.focus_apps({ apps = { string.rep("a", 65) } }), 0)
+local many = {}
+for i = 1, 20 do many[i] = "app" .. i end
+eq("focus apps: capped", #L.focus_apps({ apps = many }), L.FOCUS_MAX_APPS)
+eq("focus: ends under the curtain", L.focus_should_end(100, 100, true, 50), "curtain")
+eq("focus: ends at its end even when the curtain could not show", L.focus_should_end(100, 100, false, 100), "time")
+eq("focus: ends when the end moves", L.focus_should_end(100, 200, false, 50), "moved")
+eq("focus: ends when the end goes", L.focus_should_end(100, nil, false, 50), "moved")
+eq("focus: goes on", L.focus_should_end(100, 100, false, 99), nil)
+local function cuts(wins)
+   local out = {}
+   for _, c in ipairs(L.focus_cuts(wins)) do out[#out + 1] = (c.clear and "c" or "d") .. c.frame end
+   return table.concat(out, " ")
+end
+eq("cuts: a window over the kept one is darkened again, after it",
+   cuts({ { kept = false, frame = "slack" }, { kept = true, frame = "code" }, { kept = false, frame = "mail" } }),
+   "ccode dslack")
+eq("cuts: kept windows in back-to-front order",
+   cuts({ { kept = true, frame = "a" }, { kept = true, frame = "b" } }), "cb ca")
+eq("cuts: nothing kept on screen", cuts({ { kept = false, frame = "x" } }), "")
+local scr = { x = 1440, y = 0, w = 1000, h = 800 }
+local o = L.clip_local({ x = 1400, y = -10, w = 200, h = 100 }, scr)
+eq("clip: to the screen, in its own coordinates", o and (o.x .. "," .. o.y .. "," .. o.w .. "," .. o.h), "0,0,160,90")
+eq("clip: a window on another screen", L.clip_local({ x = 0, y = 0, w = 100, h = 100 }, scr), nil)
+eq("clip: touching the edge only", L.clip_local({ x = 1340, y = 0, w = 100, h = 100 }, scr), nil)
+
 if fails > 0 then os.exit(1) end
 print("ok")
