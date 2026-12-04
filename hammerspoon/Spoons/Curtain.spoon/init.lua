@@ -614,6 +614,11 @@ local FOCUS_MODS, FOCUS_LETTER, FOCUS_KEY = { "ctrl", "alt", "cmd" }, "f", "⌃�
 -- The picker on two keys, Caps Lock and T: Caps Lock is the Hyper key (⌃⌥⇧⌘) on this Mac
 -- (KEYBINDINGS.md), so the end is set without the mouse.
 local TIME_MODS, TIME_LETTER, TIME_KEY = { "ctrl", "alt", "shift", "cmd" }, "t", "Caps Lock+T"
+-- hammerspoon/nudge.lua shows these keys after a menu click until they are a habit. Optional, so the
+-- Spoon still runs on its own.
+local nudgeOk, nudge = pcall(require, "nudge")
+if not nudgeOk then nudge = nil end
+local NUDGE_TIME, NUDGE_FOCUS = "curtain.time", "curtain.focus"
 
 function obj:focusCuts()
    local wins = {}
@@ -717,6 +722,7 @@ function obj:isFocusing() return self.focusing ~= nil end
 -- The focus key starts focus on the app in front, or ends it. Pressed in the app being worked in,
 -- it needs no trip to the menu bar.
 function obj:toggleFocus()
+   if nudge then nudge.fast(NUDGE_FOCUS) end
    if self.focusing then
       self:stopFocus("owner"); hs.alert.show("集中の暗転を解除しました")
    elseif not self:focus({}) then
@@ -733,11 +739,16 @@ function obj:focusStep()
    if why then self:stopFocus(why) end
 end
 
--- A Spotlight-like picker: typing "1230", "12" or "945" narrows the list, arrows and Enter choose.
-local NONE = { text = "当てはまる時刻がありません", subText = "例 1230・12:30・945" }
+-- A Spotlight-like picker: minutes from now first ("25" is 25 minutes), then times ("1230", "945");
+-- arrows and Enter choose.
+local NONE = { text = "当てはまる時刻がありません", subText = "例 25（分）・1230・12:30・945" }
 
 function obj:choicesFor(query)
    local now, out = os.time(), {}
+   for _, min in ipairs(L.minute_choices(query)) do
+      out[#out + 1] = { text = "あと" .. L.left(0, min * 60) .. "（" .. self:clock(now + min * 60) .. "）",
+                        subText = "今から" .. L.left(0, min * 60), min = min }
+   end
    for _, t in ipairs(L.time_choices(now, self.tz, query)) do
       out[#out + 1] = { text = self:clock(t), subText = "あと" .. L.left(now, t), t = t }
    end
@@ -748,15 +759,17 @@ end
 function obj:makeChooser()
    local c = hs.chooser.new(function(choice)
       if not choice then return end
-      if not choice.t then hs.alert.show("終わりの時刻は決まっていません"); return end
+      if not (choice.t or choice.min) then hs.alert.show("終わりの時刻は決まっていません"); return end
       -- The curtain may have come up while the picker sat open; choosing then must not take it down.
       if self:keysBusy() then return end
+      -- Minutes count from the choice, not from when the list was built.
+      local t = choice.min and (os.time() + choice.min * 60) or choice.t
       -- The list was built when the query last changed; the picker may have sat open since.
-      if choice.t <= os.time() then hs.alert.show(self:clock(choice.t) .. " はもう過ぎました"); return end
-      self:setDeadline(choice.t)
-      hs.alert.show("終わり " .. self:clock(choice.t))
+      if t <= os.time() then hs.alert.show(self:clock(t) .. " はもう過ぎました"); return end
+      self:setDeadline(t)
+      hs.alert.show("終わり " .. self:clock(t))
    end)
-   c:placeholderText("終わりの時刻（例 1230）")
+   c:placeholderText("あと何分（例 25）か、終わりの時刻（例 1230）")
    c:rows(8)
    c:queryChangedCallback(function(q) c:choices(self:choicesFor(q)) end)
    return c
@@ -771,7 +784,18 @@ end
 -- Hyper+T (Caps Lock+T) and the hammerspoon://curtain link (for a launcher such as Raycast) open the
 -- picker. The link only opens it: the owner still types and chooses the time, and nothing in it is read.
 function obj:askFromKeys()
+   if nudge then nudge.fast(NUDGE_TIME) end
    if not self:keysBusy() then self:askTime() end
+end
+
+-- A menu click that the time key does too: set the end, and show the key while it is still new.
+function obj:setFromMenu(t)
+   self:setDeadline(t)
+   self:nudgeKey(NUDGE_TIME, TIME_KEY)
+end
+
+function obj:nudgeKey(id, key)
+   if nudge and nudge.slow(id, key) then self:log("nudge", id) end
 end
 
 -- While the curtain is up, a new end would take it down without the Esc hold. A snooze is not held
@@ -785,7 +809,7 @@ end
 
 function obj:pick(t, note)
    return { title = "  " .. self:clock(t) .. (note and ("（" .. note .. "）") or ""), checked = self.s.deadline == t,
-            fn = function() self:setDeadline(t) end }
+            fn = function() self:setFromMenu(t) end }
 end
 
 -- Keys on the curtain, as KEYBINDINGS.md lists them.
@@ -847,10 +871,9 @@ function obj:menuItems()
    end
    table.insert(m, { title = "-" })
    table.insert(m, { title = "あと何分で終わる", disabled = true })
-   -- 2 and 5 on purpose (short focus blocks), unlike the slots below, which start 10 minutes out.
-   for _, min in ipairs({ 2, 5, 10, 15, 25, 50, 90 }) do
+   for _, min in ipairs(L.MINUTES) do
       table.insert(m, { title = "  " .. L.left(0, min * 60),
-                        fn = function() self:setDeadline(os.time() + min * 60) end })
+                        fn = function() self:setFromMenu(os.time() + min * 60) end })
    end
    table.insert(m, { title = "-" })
    table.insert(m, { title = "この時刻に終わる", disabled = true })
@@ -859,13 +882,15 @@ function obj:menuItems()
       local t = L.parse_time(mk[1], now, self.tz)
       if t and t - now >= 10 * 60 and t - now < 14 * 3600 then table.insert(m, self:pick(t, mk[2])) end
    end
-   table.insert(m, self:keyItem("  ほかの時刻…", TIME_KEY, { fn = function() self:askTime() end }))
+   table.insert(m, self:keyItem("  分か時刻を打つ…", TIME_KEY, { fn = function()
+      self:nudgeKey(NUDGE_TIME, TIME_KEY); self:askTime() end }))
    table.insert(m, { title = "-" })
    if self.focusing then
       table.insert(m, self:keyItem("集中をやめる", FOCUS_KEY, { fn = function() self:stopFocus("owner") end }))
    else
       -- The menu bar click leaves the app in front where it was, so this keeps the app being worked in.
-      table.insert(m, self:keyItem("集中（今のアプリだけ明るく）", FOCUS_KEY, { fn = function() self:focus({}) end,
+      table.insert(m, self:keyItem("集中（今のアプリだけ明るく）", FOCUS_KEY, { fn = function()
+                                      if self:focus({}) then self:nudgeKey(NUDGE_FOCUS, FOCUS_KEY) end end,
                                    disabled = not (s.deadline and s.deadline > now) }))
    end
    table.insert(m, { title = "今すぐ暗くする", fn = function() self:setDeadline(os.time()); self:step() end })

@@ -196,5 +196,23 @@ eq("clip: to the screen, in its own coordinates", o and (o.x .. "," .. o.y .. ",
 eq("clip: a window on another screen", L.clip_local({ x = 0, y = 0, w = 100, h = 100 }, scr), nil)
 eq("clip: touching the edge only", L.clip_local({ x = 1340, y = 0, w = 100, h = 100 }, scr), nil)
 
+local function mins(q) return table.concat(L.minute_choices(q), ",") end
+eq("minutes: the empty picker leads with the short ones", mins(""), "2,5,10,15,25")
+eq("minutes: typed digits are minutes", mins("25"), "25")
+eq("minutes: up to three hours", mins("180"), "180")
+eq("minutes: past three hours digits are a time", mins("945"), "")
+eq("minutes: four digits are a time", mins("1230"), "")
+eq("minutes: a time with a colon is never minutes", mins("1:23"), "")
+eq("minutes: zero is not an end", mins("0"), "")
+
+local N = dofile("hammerspoon/nudge.lua")
+local counts = N.parse("curtain.time\t3\nother\t12\n")
+eq("nudge: parse", counts["curtain.time"], 3)
+eq("nudge: format round-trips, sorted", N.format(counts), "curtain.time\t3\nother\t12\n")
+eq("nudge: hint while the key is new", N.should_hint(nil), true)
+eq("nudge: hint until the limit", N.should_hint(N.LIMIT - 1), true)
+eq("nudge: no hint once the key is a habit", N.should_hint(N.LIMIT), false)
+eq("nudge: text", N.hint_text("Caps Lock+T"), "次は Caps Lock+T")
+
 if fails > 0 then os.exit(1) end
 print("ok")
