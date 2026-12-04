@@ -30,9 +30,9 @@ as_root() {
 # zsh (zsh-syntax) + bats (unit tests) + luajit
 # (lua-syntax: parse nvim's Lua with its own runtime) + jq (unit tests:
 # install_claude_tmux_hooks.sh and its bats suite) + gpg (checks mise's
-# signature below) + age (claude_transcript_backup.sh encrypts with it, and
-# its bats suite decrypts) via apt. Unpinned: these follow the distro, as they always
-# have.
+# signature below) via apt. Unpinned: these follow the distro, as they always
+# have. age: claude_transcript_backup.sh encrypts with it, and its bats suite
+# decrypts.
 if command -v apt-get >/dev/null 2>&1; then
   export DEBIAN_FRONTEND=noninteractive
   as_root apt-get update -qq || true
