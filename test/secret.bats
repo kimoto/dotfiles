@@ -272,15 +272,25 @@ new_value() {
   [ "$status" -eq 0 ]
   [ -z "$output" ]
   [[ "$stderr" == *"stored: env/NEW_KEY"* ]]
+  [[ "$stderr" != *revoke* ]]
   [ "$(jq -r '[.type, .name, .notes] | @tsv' "$TMP/written.json")" = "$(printf '2\tenv/NEW_KEY\tn3w-key')" ]
   [ "$(copy "env/NEW_KEY")" = n3w-key ]
+}
+
+@test "--set still asks to revoke a key only the Keychain had" {
+  printf 'old' >"$TMP/kc/dotfiles-secret--env%ONLY_HERE"
+  new_value rotated
+  BW_SESSION=x run --separate-stderr "$SCRIPT" --set "env/ONLY_HERE" - <"$TMP/in"
+  [ "$status" -eq 0 ]
+  [[ "$stderr" == *"now revoke the old key"* ]]
 }
 
 @test "--set replaces the notes of the one item with that name, and leaves the rest" {
   printf 'old' >"$TMP/kc/dotfiles-secret--api key"
   new_value rotated
-  BW_SESSION=x run "$SCRIPT" --set "api key" - <"$TMP/in"
+  BW_SESSION=x run --separate-stderr "$SCRIPT" --set "api key" - <"$TMP/in"
   [ "$status" -eq 0 ]
+  [[ "$stderr" == *"now revoke the old key"* ]]
   grep -qx "$(printf 'api key\trotated')" "$TMP/vault"
   grep -qx "$(printf 'api key old\tstale')" "$TMP/vault"
   [ "$(copy "api key")" = rotated ]

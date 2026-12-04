@@ -145,7 +145,7 @@ refresh() {
 # A value the Keychain could not carry, or a Keychain that cannot be read, is
 # refused before Bitwarden is written.
 set_value() {
-    local item="$1" from="$2" value items count id
+    local item="$1" from="$2" value items count id had_copy
     if [ "$from" = - ]; then
         # Typed at the terminal, cat would echo the key onto the screen.
         [ ! -t 0 ] || die "pipe the value in; - does not read from the terminal"
@@ -159,7 +159,8 @@ set_value() {
     value="${value%"${value##*[![:space:]]}"}"
     [ -n "$value" ] || die "the new value is empty; copy the key first"
     cacheable "$item" "$value"
-    cached "$item" >/dev/null || true
+    had_copy=0
+    ! cached "$item" >/dev/null || had_copy=1
     bw_ready
     items=$(named_items "$item")
     count=$(jq length <<<"$items")
@@ -193,7 +194,12 @@ set_value() {
     # Read back, not trusted: what is cached is what Bitwarden now holds.
     [ "$(from_bitwarden "$item")" = "$value" ] || die "Bitwarden did not keep the new value of \"$item\""
     store "$item" "$value"
-    echo "stored: $item (Bitwarden and the Keychain); now revoke the old key" >&2
+    # Only a key that existed before (in Bitwarden or the Keychain) needs revoking.
+    if [ "$count" = 0 ] && [ "$had_copy" = 0 ]; then
+        echo "stored: $item (Bitwarden and the Keychain)" >&2
+    else
+        echo "stored: $item (Bitwarden and the Keychain); now revoke the old key" >&2
+    fi
 }
 
 forget() {
