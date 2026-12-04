@@ -611,8 +611,9 @@ local FOCUS_LEVEL = hs.canvas.windowLevels.floating
 -- A window moved or another app's window came forward shows within this many seconds.
 local FOCUS_REDRAW_SECONDS = 0.5
 local FOCUS_MODS, FOCUS_LETTER, FOCUS_KEY = { "ctrl", "alt", "cmd" }, "f", "⌃⌥⌘F"
--- The picker on a key, so an end is set without the mouse; the same chord as focus, which needs one.
-local TIME_MODS, TIME_LETTER, TIME_KEY = { "ctrl", "alt", "cmd" }, "t", "⌃⌥⌘T"
+-- The picker on two keys, Caps Lock and T: Caps Lock is the Hyper key (⌃⌥⇧⌘) on this Mac
+-- (KEYBINDINGS.md), so the end is set without the mouse.
+local TIME_MODS, TIME_LETTER, TIME_KEY = { "ctrl", "alt", "shift", "cmd" }, "t", "Caps Lock+T"
 
 function obj:focusCuts()
    local wins = {}
@@ -767,8 +768,8 @@ function obj:askTime()
    self.chooser:show()
 end
 
--- ⌃⌥⌘T and the hammerspoon://curtain link (for a launcher such as Raycast) open the picker. The link
--- only opens it: the owner still types and chooses the time, and nothing in the link is read.
+-- Hyper+T (Caps Lock+T) and the hammerspoon://curtain link (for a launcher such as Raycast) open the
+-- picker. The link only opens it: the owner still types and chooses the time, and nothing in it is read.
 function obj:askFromKeys()
    if not self:keysBusy() then self:askTime() end
 end
