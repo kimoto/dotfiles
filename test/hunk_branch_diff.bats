@@ -45,7 +45,7 @@ branch_off_moving_main() {
   git -C "$REPO" switch -q main
   git -C "$REPO" commit -q --allow-empty -m "feat: main moves on"
   git -C "$REPO" -c push.negotiate=false push -q origin main
-  MAIN_TIP=$(git -C "$REPO" rev-parse HEAD)
+  [ "$(git -C "$REPO" rev-parse HEAD)" != "$FORK" ]
   git -C "$REPO" switch -q feat/topic
 }
 
@@ -56,27 +56,26 @@ branch_off_moving_main() {
   run "$SCRIPT"
   [ "$status" -eq 0 ]
   [ "$output" = "hunk diff --watch $FORK" ]
-  [ "$FORK" != "$MAIN_TIP" ]
 }
 
 @test "a default branch other than main wins over origin/main" {
   branch_off_moving_main
   # trunk holds the branch's own commit, so its merge-base is not main's.
-  git -C "$REPO" -c push.negotiate=false push -q origin feat/topic~0:refs/heads/trunk
-  TRUNK_BASE=$(git -C "$REPO" rev-parse HEAD)
+  git -C "$REPO" -c push.negotiate=false push -q origin feat/topic:refs/heads/trunk
+  TRUNK_TIP=$(git -C "$REPO" rev-parse HEAD)
   git -C "$REPO" fetch -q origin
   git -C "$REPO" remote set-head origin trunk
   git -C "$REPO" commit -q --allow-empty -m "feat: more on the branch"
   cd "$REPO"
   run "$SCRIPT"
   [ "$status" -eq 0 ]
-  [ "$output" = "hunk diff --watch $TRUNK_BASE" ]
-  [ "$TRUNK_BASE" != "$FORK" ]
+  [ "$output" = "hunk diff --watch $TRUNK_TIP" ]
+  [ "$TRUNK_TIP" != "$FORK" ]
 }
 
 @test "falls back to origin/main when origin/HEAD is not set" {
   branch_off_moving_main
-  git -C "$REPO" remote set-head origin -d 2>/dev/null || true
+  [ -z "$(git -C "$REPO" symbolic-ref -q refs/remotes/origin/HEAD)" ]
   cd "$REPO"
   run "$SCRIPT"
   [ "$status" -eq 0 ]

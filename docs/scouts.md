@@ -102,7 +102,7 @@ and the upstream versions already read go on the `Upstream read` line below.
 An entry says only what a stranger may read. An upstream risk stays out of
 the ledger and goes only to the run's report.
 
-Upstream read: fzf 0.75.0, lefthook 2.2.4 (2026-12-05).
+Upstream read: fzf 0.75.0, lefthook 2.2.4 (2026-12-04).
 
 What is in use: `Brewfile.*`, `mise.toml`, the tools under `config/`, the zsh
 and tmux plugin lists, and `claudecode/` and `codex/`. A pick is something that
