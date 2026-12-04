@@ -83,6 +83,28 @@
           }
         ]
       }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "d=$(dirname \"$(dirname \"$(readlink -f ~/.claude/settings.json)\")\"); [ ! -x \"$d/bin/claude_transcript_backup.sh\" ] || \"$d/bin/claude_transcript_backup.sh\"; exit 0",
+            "timeout": 5
+          }
+        ]
+      }
+    ],
+    "SessionEnd": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "d=$(dirname \"$(dirname \"$(readlink -f ~/.claude/settings.json)\")\"); [ ! -x \"$d/bin/claude_transcript_backup.sh\" ] || \"$d/bin/claude_transcript_backup.sh\" --final; exit 0",
+            "timeout": 5
+          }
+        ]
+      }
     ]
   }
 }

@@ -31,7 +31,8 @@ as_root() {
 # (lua-syntax: parse nvim's Lua with its own runtime) + jq (unit tests:
 # install_claude_tmux_hooks.sh and its bats suite) + gpg (checks mise's
 # signature below) via apt. Unpinned: these follow the distro, as they always
-# have.
+# have. age: claude_transcript_backup.sh encrypts with it, and its bats suite
+# decrypts.
 if command -v apt-get >/dev/null 2>&1; then
   export DEBIAN_FRONTEND=noninteractive
   as_root apt-get update -qq || true
@@ -49,7 +50,7 @@ if command -v apt-get >/dev/null 2>&1; then
   fi
   as_root apt-get install -y -qq ${apt_cache[@]+"${apt_cache[@]}"} \
     -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold \
-    zsh bats luajit jq gpg >/dev/null
+    zsh bats luajit jq gpg age >/dev/null
 fi
 
 # A pinned release binary rather than mise.run's installer script, which would
