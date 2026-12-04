@@ -611,6 +611,9 @@ local FOCUS_LEVEL = hs.canvas.windowLevels.floating
 -- A window moved or another app's window came forward shows within this many seconds.
 local FOCUS_REDRAW_SECONDS = 0.5
 local FOCUS_MODS, FOCUS_LETTER, FOCUS_KEY = { "ctrl", "alt", "cmd" }, "f", "⌃⌥⌘F"
+-- The picker on two keys, Caps Lock and T: Caps Lock is the Hyper key (⌃⌥⇧⌘) on this Mac
+-- (KEYBINDINGS.md), so the end is set without the mouse.
+local TIME_MODS, TIME_LETTER, TIME_KEY = { "ctrl", "alt", "shift", "cmd" }, "t", "Caps Lock+T"
 
 function obj:focusCuts()
    local wins = {}
@@ -746,6 +749,8 @@ function obj:makeChooser()
    local c = hs.chooser.new(function(choice)
       if not choice then return end
       if not choice.t then hs.alert.show("終わりの時刻は決まっていません"); return end
+      -- The curtain may have come up while the picker sat open; choosing then must not take it down.
+      if self:keysBusy() then return end
       -- The list was built when the query last changed; the picker may have sat open since.
       if choice.t <= os.time() then hs.alert.show(self:clock(choice.t) .. " はもう過ぎました"); return end
       self:setDeadline(choice.t)
@@ -761,6 +766,21 @@ function obj:askTime()
    self.chooser:query("")
    self.chooser:choices(self:choicesFor(""))
    self.chooser:show()
+end
+
+-- Hyper+T (Caps Lock+T) and the hammerspoon://curtain link (for a launcher such as Raycast) open the
+-- picker. The link only opens it: the owner still types and chooses the time, and nothing in it is read.
+function obj:askFromKeys()
+   if not self:keysBusy() then self:askTime() end
+end
+
+-- While the curtain is up, a new end would take it down without the Esc hold. A snooze is not held
+-- back: the menu's rows set an end then too, and the curtain still comes at the new end.
+function obj:keysBusy()
+   if self.s.shown then
+      hs.alert.show("幕が出ている間は終わりの時刻を変えられません"); return true
+   end
+   return false
 end
 
 function obj:pick(t, note)
@@ -839,7 +859,7 @@ function obj:menuItems()
       local t = L.parse_time(mk[1], now, self.tz)
       if t and t - now >= 10 * 60 and t - now < 14 * 3600 then table.insert(m, self:pick(t, mk[2])) end
    end
-   table.insert(m, { title = "  ほかの時刻…", fn = function() self:askTime() end })
+   table.insert(m, self:keyItem("  ほかの時刻…", TIME_KEY, { fn = function() self:askTime() end }))
    table.insert(m, { title = "-" })
    if self.focusing then
       table.insert(m, self:keyItem("集中をやめる", FOCUS_KEY, { fn = function() self:stopFocus("owner") end }))
@@ -871,6 +891,9 @@ function obj:start()
    self.menu = hs.menubar.new()
    self.menu:setMenu(function() return self:menuItems() end)
    self.focusKey = hs.hotkey.bind(FOCUS_MODS, FOCUS_LETTER, function() self:toggleFocus() end)
+   self.timeKey = hs.hotkey.bind(TIME_MODS, TIME_LETTER, function() self:askFromKeys() end)
+   -- A host without URL events (a test's stub) just has no link.
+   if hs.urlevent and hs.urlevent.bind then hs.urlevent.bind("curtain", function() self:askFromKeys() end) end
    -- A screen plugged in or resized while the curtain is up gets covered too.
    self.screens = hs.screen.watcher.new(function()
       if self.s.shown then
@@ -912,6 +935,8 @@ function obj:stop()
    if self.screens then self.screens:stop(); self.screens = nil end
    if self.menu then self.menu:delete(); self.menu = nil end
    if self.focusKey then self.focusKey:delete(); self.focusKey = nil end
+   if self.timeKey then self.timeKey:delete(); self.timeKey = nil end
+   if hs.urlevent and hs.urlevent.bind then hs.urlevent.bind("curtain", nil) end
    if self.chooser then self.chooser:delete(); self.chooser = nil end
    return self
 end
