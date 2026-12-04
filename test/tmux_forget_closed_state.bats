@@ -35,7 +35,8 @@ teardown() {
   run "$SCRIPT"
   [ "$status" -eq 0 ]
   [ "$(readlink "$SAVES/last")" = "tmux_resurrect_new.txt" ]
-  [ -f "$SAVES/last" ] && [ ! -s "$SAVES/last" ]
+  [ -f "$SAVES/last" ]
+  [ ! -s "$SAVES/last" ]
   [ -s "$SAVES/tmux_resurrect_old.txt" ]
 }
 
@@ -43,5 +44,6 @@ teardown() {
   run "$SCRIPT"
   [ "$status" -eq 0 ]
   [ "$(readlink "$SAVES/last")" = "tmux_resurrect_new.txt" ]
+  [ -f "$SAVES/last" ]
   [ ! -s "$SAVES/last" ]
 }
