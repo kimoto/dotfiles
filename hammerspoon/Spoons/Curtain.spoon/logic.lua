@@ -157,7 +157,31 @@ function M.countdown(now, deadline)
    return string.format("%d:%02d", m, sec)
 end
 
--- Times offered by the "ほかの時刻" picker, at least 5 minutes ahead and less
+-- Minutes from now, the way the owner sets nearly every end: the menu's rows, and the first rows of the
+-- picker. 2 and 5 on purpose (short focus blocks). The empty picker leads with the first
+-- MINUTES_PICKED, which covered all but one of the owner's own picks in two weeks of logs.
+M.MINUTES = { 2, 5, 10, 15, 25, 50, 90 }
+M.MINUTES_PICKED = 5
+-- Three hours: past that, digits are a time ("945"), not minutes.
+M.MINUTES_MAX = 180
+
+-- Minutes the picker offers ahead of its times. Typed digits from 1 to MINUTES_MAX are minutes too,
+-- so "25" then Enter is 25 minutes from now; a time with a colon is never minutes.
+function M.minute_choices(query)
+   local raw = query or ""
+   if raw:find(":") then return {} end
+   local q = raw:gsub("%D", "")
+   if q == "" then
+      local out = {}
+      for i = 1, M.MINUTES_PICKED do out[i] = M.MINUTES[i] end
+      return out
+   end
+   local n = tonumber(q)
+   if #q <= 3 and n >= 1 and n <= M.MINUTES_MAX then return { n } end
+   return {}
+end
+
+-- Times offered by the Caps Lock+T picker after its minutes, at least 5 minutes ahead and less
 -- than 14 hours, so a mistyped time cannot set tomorrow. With no query: every
 -- 10 minutes. With digits: every minute whose "HHMM" starts with them, then
 -- those whose "HMM" (hour without its zero) does, 10-minute marks first in
