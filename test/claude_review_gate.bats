@@ -544,3 +544,63 @@ feat/x"
   ! jq -e '.hooks.Stop[]?.hooks[].command | select(contains("claude_review_gate.sh"))' \
     "$REPO_ROOT/claudecode/settings-cloud.json" >/dev/null
 }
+
+@test "the body of a here-document is text, not a command" {
+  pre_bash "cat >steps.md <<'MD'
+git push -u origin feat/x
+gh pr create --fill
+MD"
+  [ -z "$output" ]
+  forget_stops
+  pre_bash "cat <<-EOF >notes.md
+	git push -u origin feat/x
+	EOF"
+  [ -z "$output" ]
+  # Two bodies on one line close in order, and what follows them still counts.
+  forget_stops
+  pre_bash "cat <<A <<\"B\"
+git push
+A
+gh pr create
+B
+git push -u origin feat/x"
+  [ "$(decision)" = deny ]
+  [[ "$(reason)" == *"publishes 2 commit(s) on feat/x"* ]]
+}
+
+@test "a push followed by another command on the same line is still judged" {
+  pre_bash "git push; echo done"
+  [ "$(decision)" = deny ]
+  forget_stops
+  pre_bash "git push && gh pr view"
+  [ "$(decision)" = deny ]
+}
+
+@test "text that only looks like a here-document hides nothing after it" {
+  for c in "cat <<END-X >f
+git push origin main
+END-X
+git push -u origin feat/x" "git commit -m \"doc
+use cat <<EOF here
+\"
+git push -u origin feat/x" "echo \$((1<<n))
+git push -u origin feat/x"; do
+    forget_stops
+    pre_bash "$c"
+    [ "$(decision)" = deny ]
+  done
+}
+
+@test "a shift is not a here-document, and a closed body is not kept" {
+  forget_stops
+  pre_bash "echo \$(( (1<<n) + 1 ))
+git push -u origin feat/x
+n"
+  [ "$(decision)" = deny ]
+  forget_stops
+  pre_bash "cat <<A <<B
+git push -u origin feat/x
+A
+text"
+  [ -z "$output" ]
+}

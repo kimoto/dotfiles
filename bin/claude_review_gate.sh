@@ -107,7 +107,7 @@ shopt -u nocasematch
   IFS= read -r cmd
 } < <(jq -r '(.hook_event_name // ""), (.session_id // ""), (.cwd // ""), (.tool_name // ""),
   (.tool_input.head // ""), ((.tool_input.owner // "") + "/" + (.tool_input.repo // "")),
-  (.tool_input.command // "" | gsub("\n"; "; "))' <<<"$payload" 2>/dev/null | tr -d '\r')
+  (.tool_input.command // "" | gsub("\n"; "\u001f"))' <<<"$payload" 2>/dev/null | tr -d '\r')
 
 [ "$event" = PreToolUse ] || exit 0
 
@@ -129,6 +129,11 @@ skill_ref() {
   printf 'the review-branch skill (%s)' "$f"
 }
 
+# Lines come through jq as \x1f, as read takes one line per field. The gate
+# reads a line break as "; ", once here-document bodies are gone.
+cmd=${cmd//$'\x1f'/$'\n'}
+[ "$tool" != Bash ] || cmd=$(shell_cmd_drop_heredocs <<<"$cmd")
+cmd=${cmd//$'\n'/; }
 cmd=$(shell_cmd_plain "$tool" "$cmd")
 bare=$(printf '%s' "$cmd" | sed -E "s/'[^']*'//g; s/\"[^\"]*\"//g")
 starts='(^|[;&|(]|&&|\|\|)[[:space:]]*([A-Za-z_][A-Za-z0-9_]*=[^[:space:]]*[[:space:]]+)*'
@@ -194,7 +199,7 @@ judge_branch() {
 # evasion.
 push_gate() {
   local dir=$cwd pre cd_dir c_dir w skip=0 tags=0 src b i
-  local re='^(.*)git([[:space:]][^;&|]*)?[[:space:]]push([[:space:]]|$)'
+  local re='^(.*)git([[:space:]][^;&|]*)?[[:space:]]push([[:space:];&|)]|$)'
   local -a words=() branches=()
   # What the shell runs before the (last) push: its last cd, outside a
   # subshell, sets the directory, and git -C is taken relative to that.
@@ -212,7 +217,7 @@ push_gate() {
   # branch checked out. A delete or a tags-only push carries no commits.
   set -f
   # shellcheck disable=SC2046 # split the push's own words
-  set -- $(printf '%s' "$bare" | sed -E 's/.*[[:space:]]push([[:space:]]|$)//; s/[;&|)].*//')
+  set -- $(printf '%s' "$bare" | sed -E 's/.*[[:space:]]push([[:space:];&|)]|$)/\1/; s/[;&|)].*//')
   set +f
   for w in "$@"; do
     if [ "$skip" -eq 1 ]; then skip=0; continue; fi
@@ -243,7 +248,7 @@ push_gate() {
 # PowerShell: Claude Code's other shell tool on Windows, where git and gh are
 # typed the same way.
 if [[ "$tool" == Bash || "$tool" == PowerShell ]] && printf '%s' "$bare" \
-  | grep -qE "${starts}git([[:space:]]+-[^[:space:]]+([[:space:]]+[^[:space:]-][^[:space:]]*)?)*[[:space:]]+push([[:space:]]|\$)"; then
+  | grep -qE "${starts}git([[:space:]]+-[^[:space:]]+([[:space:]]+[^[:space:]-][^[:space:]]*)?)*[[:space:]]+push([[:space:];&|)]|\$)"; then
   push_gate
 fi
 
@@ -255,7 +260,7 @@ dir=$(git -C "$cwd" rev-parse --show-toplevel 2>/dev/null || printf '<the repo d
 if [[ "$tool" == *__create_pull_request ]]; then
   where=$gh_repo tip=""
 else
-  printf '%s' "$bare" | grep -qE "${starts}gh[[:space:]]+pr[[:space:]]+create([[:space:]]|\$)" || exit 0
+  printf '%s' "$bare" | grep -qE "${starts}gh[[:space:]]+pr[[:space:]]+create([[:space:];&|)]|\$)" || exit 0
   head=$(printf '%s' "$cmd" | grep -oE '(--head|-H)[= ]+[^[:space:]]+' | head -1 | sed -E 's/^(--head|-H)[= ]+//')
   [ -n "$head" ] || head=$(git -C "$cwd" symbolic-ref --short -q HEAD 2>/dev/null)
   where=$dir tip=$(git -C "$cwd" rev-parse -q --verify "refs/heads/$head" 2>/dev/null)
