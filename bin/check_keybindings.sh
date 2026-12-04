@@ -1,6 +1,6 @@
 #!/bin/bash
 
-# Pins eight of KEYBINDINGS.md's tables against the configs that bind their
+# Pins these KEYBINDINGS.md tables against the configs that bind their
 # keys: Terminal (config/ghostty/config's `keybind = ` lines), AeroSpace and
 # Service mode (.aerospace.toml's `key = command` bindings), tmux's With
 # prefix and Copy mode (.tmux.conf), Text editing (hammerspoon/init.lua's
@@ -12,7 +12,7 @@
 # quietly wrong — the failure mode claudecode/rules/tooling.md names: a rule
 # held up by remembering.
 #
-# Not covered yet (#249): tmux's root table, whose rows name the Mac keys
+# Not covered yet: tmux's root table, whose rows name the Mac keys
 # (⌘, ⌥⌘) that Ghostty translates before tmux sees them, so checking it needs
 # that translation, not just .tmux.conf; Neovim's non-leader keys (Ctrl,
 # Tab, g-prefixed LSP maps, insert-mode completion), whose cells mix
