@@ -81,7 +81,10 @@ report() {
 @test "the review gate reports its stops by kind" {
   export XDG_STATE_HOME="$TMP/state" HOME="$TMP/home"
   git init -q -b feat/x "$TMP/repo"
-  git -C "$TMP/repo" -c user.name=t -c user.email=t@example.com commit -q --allow-empty -m init
+  # Past the gate's line budget, so the push is stopped.
+  seq 1 150 >"$TMP/repo/f.txt"
+  git -C "$TMP/repo" add f.txt
+  git -C "$TMP/repo" -c user.name=t -c user.email=t@example.com commit -q -m init
   payload=$(jq -cn --arg d "$TMP/repo" '{hook_event_name: "PreToolUse", session_id: "s1", cwd: $d,
     tool_name: "Bash", tool_input: {command: "git push"}}')
   run bash -c 'printf "%s" "$1" | "$2"' _ "$payload" "$REPO_ROOT/bin/claude_review_gate.sh"

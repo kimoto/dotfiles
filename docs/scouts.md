@@ -124,6 +124,9 @@ Pinned inputs beyond the lockfiles and the workflow `uses:` SHAs:
 - downloads in the `bin/` install scripts.
 
 Agent permissions also live in `claudecode/settings-*.json` and `codex/`.
+A change to them, to the `bin/claude_*.sh` hooks or to `.github/workflows/`
+should have merged as `review: required` with the owner's box ticked
+(`docs/routine-prs.md`); one that did not is a finding.
 
 `stable` is the branch machines may follow instead of `main`; it only moves to
 a commit already on `main`, so it must stay an ancestor of `origin/main`.

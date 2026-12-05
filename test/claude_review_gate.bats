@@ -26,7 +26,14 @@ setup() {
   git -C "$REPO" config user.email t@example.com
   git -C "$REPO" commit -q --allow-empty -m init
   git -C "$REPO" switch -q -c feat/x
-  git -C "$REPO" commit -q --allow-empty -m work
+  big_commit work
+}
+
+# big_commit <msg> [repo]: a commit past the review budget, as new work is.
+big_commit() {
+  seq 1 150 >"${2:-$REPO}/$1.txt"
+  git -C "${2:-$REPO}" add "$1.txt"
+  git -C "${2:-$REPO}" commit -q -m "$1"
 }
 
 teardown() {
@@ -76,7 +83,8 @@ with_remote() {
   [ "$status" -eq 0 ]
   [ "$(decision)" = deny ]
   r="$(reason)"
-  [[ "$r" == *"publishes 2 commit(s) on feat/x"* ]]
+  [[ "$r" == *"publishes 150 changed lines on feat/x"* ]]
+  [[ "$r" == *"over the 100-line budget"* ]]
   [[ "$r" == *"the review-branch skill ($SKILL)"* ]]
   [[ "$r" == *"\`$GATE mark $REPO s1\`"* ]]
   [[ "$r" == *"push again"* ]]
@@ -198,33 +206,30 @@ feat/x"
   [ -z "$output" ]
 }
 
-@test "an amend and then a commit on top still read as the stopped line" {
+@test "an amended tip still carries its work, so it is stopped again" {
   pre_bash "git push"
   [ "$(decision)" = deny ]
-  git -C "$REPO" commit -q --amend --allow-empty -m "work, reworded"
+  git -C "$REPO" commit -q --amend -m "work, reworded"
   pre_bash "git push"
-  [ -z "$output" ]
-  git -C "$REPO" commit -q --allow-empty -m "fixup! work"
-  pre_bash "git push"
-  [ -z "$output" ]
+  [ "$(decision)" = deny ]
 }
 
 @test "one new commit after a reset is not taken for an amend" {
   pre_bash "git push"
   [ "$(decision)" = deny ]
   git -C "$REPO" reset -q --hard main
-  GIT_AUTHOR_DATE="2001-01-01T00:00:00Z" git -C "$REPO" commit -q --allow-empty -m "other work"
+  big_commit other
   pre_bash "git push"
   [ "$(decision)" = deny ]
 }
 
 @test "once the stopped line is on the default branch, new work there is stopped again" {
   git -C "$REPO" switch -q main
-  git -C "$REPO" commit -q --allow-empty -m direct
+  big_commit direct
   pre_bash "git push origin main"
   [ "$(decision)" = deny ]
   with_remote main
-  git -C "$REPO" commit -q --allow-empty -m "next direct"
+  big_commit next
   pre_bash "git push origin main"
   [ "$(decision)" = deny ]
 }
@@ -233,15 +238,14 @@ feat/x"
   pre_bash "git push"
   [ "$(decision)" = deny ]
   git -C "$REPO" reset -q --hard main
-  git -C "$REPO" commit -q --allow-empty -m "other work"
-  git -C "$REPO" commit -q --allow-empty -m "more other work"
+  big_commit other
   pre_bash "git push"
   [ "$(decision)" = deny ]
 }
 
 @test "a direct push to main is stopped the same way" {
   git -C "$REPO" switch -q main
-  git -C "$REPO" commit -q --allow-empty -m direct
+  big_commit direct
   pre_bash "git push origin main"
   [ "$(decision)" = deny ]
   [[ "$(reason)" == *"on main"* ]]
@@ -271,8 +275,50 @@ feat/x"
   pre_bash "git push"
   [ -z "$output" ]
   git -C "$REPO" reset -q --hard main
-  git -C "$REPO" commit -q --allow-empty -m "other work"
-  git -C "$REPO" commit -q --allow-empty -m "more other work"
+  big_commit other
+  pre_bash "git push"
+  [ "$(decision)" = deny ]
+}
+
+@test "a small change no review has seen fits the budget and pushes silently" {
+  git -C "$REPO" switch -q -c feat/small main
+  seq 1 100 >"$REPO/small.txt"
+  git -C "$REPO" add small.txt
+  git -C "$REPO" commit -q -m small
+  pre_bash "git push"
+  [ -z "$output" ]
+}
+
+@test "small pushes after a review add up, and the one past the budget is stopped" {
+  "$GATE" mark "$REPO" s1
+  with_remote feat/x
+  for n in 1 2 3; do
+    seq 1 40 >"$REPO/part$n.txt"
+    git -C "$REPO" add "part$n.txt"
+    git -C "$REPO" commit -q -m "part $n"
+    pre_bash "git push"
+    [ "$n" -lt 3 ] || break
+    [ -z "$output" ]
+    git -C "$REPO" push -q origin feat/x
+  done
+  [ "$(decision)" = deny ]
+  [[ "$(reason)" == *"120 changed lines"* ]]
+}
+
+@test "work kept on a branch after it was squash-merged is counted from the last stop" {
+  with_remote feat/x
+  "$GATE" mark "$REPO" s1
+  git -C "$REPO" switch -q main
+  git -C "$REPO" merge -q --squash feat/x
+  git -C "$REPO" commit -q -m "squash of feat/x"
+  git -C "$REPO" push -q origin main
+  git -C "$REPO" switch -q feat/x
+  big_commit after
+  pre_bash "git push"
+  [ "$(decision)" = deny ]
+  pre_bash "git push"
+  [ -z "$output" ]
+  big_commit later
   pre_bash "git push"
   [ "$(decision)" = deny ]
 }
@@ -307,12 +353,12 @@ feat/x"
 @test "commits after the mark are stopped at the next push, named from the mark" {
   "$GATE" mark "$REPO" s1
   marked="$(git -C "$REPO" rev-parse HEAD)"
-  git -C "$REPO" commit -q --allow-empty -m fix
+  big_commit fix
   pre_bash "git push"
   [ "$(decision)" = deny ]
   r="$(reason)"
-  [[ "$r" == *"1 commit(s) on feat/x that no review has seen"* ]]
-  [[ "$r" == *"log $marked..feat/x --not --remotes"* ]]
+  [[ "$r" == *"150 changed lines on feat/x that no review has seen"* ]]
+  [[ "$r" == *"log -p $marked..feat/x\`"* ]]
   [[ "$r" == *"\`$GATE mark $REPO s1\`"* ]]
   # How widely to look is the agent's call, and the skill says so.
   grep -q '最終的な差分を通しで' "$SKILL"
@@ -320,7 +366,7 @@ feat/x"
 
 @test "after one stop, commits past later marks go through" {
   "$GATE" mark "$REPO" s1
-  git -C "$REPO" commit -q --allow-empty -m c1
+  big_commit c1
   pre_bash "git push"
   [ "$(decision)" = deny ]
   for n in 2 3; do
@@ -334,7 +380,7 @@ feat/x"
 @test "a branch name with shell syntax is quoted in the command to paste" {
   git -C "$REPO" switch -q -c 'x$(id)'
   pre_bash "git push"
-  [[ "$(reason)" == *'log x\$\(id\) --not --remotes'* ]]
+  [[ "$(reason)" == *'log -p x\$\(id\) --not --remotes'* ]]
 }
 
 @test "a mark without a session survives a mark made in another repo" {
@@ -349,10 +395,12 @@ feat/x"
 @test "a repo path with a quote is quoted in the commands to paste" {
   q="$TMP/it's"
   git init -q -b main "$q"
-  git -C "$q" -c user.name=t -c user.email=t@example.com commit -q --allow-empty -m init
+  seq 1 150 >"$q/f.txt"
+  git -C "$q" add f.txt
+  git -C "$q" -c user.name=t -c user.email=t@example.com commit -q -m init
   pre_bash "git push" "$q"
   r="$(reason)"
-  [[ "$r" == *"git -C $(printf '%q' "$q") log main"* ]]
+  [[ "$r" == *"git -C $(printf '%q' "$q") log -p main"* ]]
   [[ "$r" == *"mark $(printf '%q' "$q") s1"* ]]
 }
 
@@ -409,7 +457,7 @@ feat/x"
 @test "a branch named like a sibling store keeps its own mark" {
   git -C "$REPO" switch -q -c pushed
   "$GATE" mark "$REPO" s1
-  git -C "$REPO" commit -q --allow-empty -m more
+  big_commit more
   pre_bash "git push"
   [ "$(decision)" = deny ]
 }
@@ -585,7 +633,7 @@ gh pr create
 B
 git push -u origin feat/x"
   [ "$(decision)" = deny ]
-  [[ "$(reason)" == *"publishes 2 commit(s) on feat/x"* ]]
+  [[ "$(reason)" == *"publishes 150 changed lines on feat/x"* ]]
 }
 
 @test "a push followed by another command on the same line is still judged" {
