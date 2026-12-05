@@ -8,8 +8,8 @@
 #   PreToolUse (git push): a push carrying commits no review has seen is
 #     denied once — on a feature branch and on a direct push to main alike.
 #     After a mark, the commits since it are the ones not yet seen, unless
-#     they build on a push already stopped (below); what to review and how
-#     widely is the agent's call, guided by the skill.
+#     they build on a push already stopped or reviewed (below); what to
+#     review and how widely is the agent's call, guided by the skill.
 #   PreToolUse (gh pr create, or a GitHub MCP create_pull_request): the first
 #     create on a branch is denied once so the PR's title and body, which no
 #     push carries, are checked against the rules.
