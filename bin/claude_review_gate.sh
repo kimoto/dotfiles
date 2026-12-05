@@ -201,17 +201,20 @@ judge_branch() {
   range=$now shown=$branch not=(--remotes)
   if [ -n "$base" ]; then
     range="$base..$now" shown="$base..$branch"
-    if [ "refs/remotes/origin/$branch" != "$def" ]; then
-      not=()
-      [ -z "$def" ] || not=("$def")
-    fi
+    if [ -n "$def" ] && [ "refs/remotes/origin/$branch" != "$def" ]; then not=("$def"); fi
   fi
-  # A merge counts what it adds beyond its parents (remerge, git 2.36+). A
-  # file numstat cannot count (binary, or marked -diff by an attributes file)
-  # is over the budget by itself. --no-renames: a file moved into place counts
-  # whole. --max-count: a first push to an empty remote reads no further.
-  lines=$(git -C "$dir" log --diff-merges=remerge --no-renames --numstat --format= --max-count=200 \
-    "$range" --not ${not[@]+"${not[@]}"} 2>/dev/null |
+  # A merge counts what it adds beyond its parents (remerge, git 2.36+; an
+  # older git counts merges as nothing rather than letting the push go
+  # uncounted). A file numstat cannot count (binary, or marked -diff by an
+  # attributes file) is over the budget by itself. --no-renames: a file moved
+  # into place counts whole. With no review point, a first push to an empty
+  # remote reads no further than --max-count.
+  local -a cap=()
+  [ -n "$base" ] || cap=(--max-count=200)
+  lines=$({ git -C "$dir" log --diff-merges=remerge --no-renames --numstat --format= ${cap[@]+"${cap[@]}"} \
+    "$range" --not ${not[@]+"${not[@]}"} 2>/dev/null ||
+    git -C "$dir" log --no-merges --no-renames --numstat --format= ${cap[@]+"${cap[@]}"} \
+      "$range" --not ${not[@]+"${not[@]}"} 2>/dev/null; } |
     awk -v over="$budget" '$1 ~ /^[0-9]+$/ { n += $1 + $2 } $1 == "-" { n += over + 1 } END { print n + 0 }') ||
     return 0
   [ "$lines" -gt "$budget" ] || return 0

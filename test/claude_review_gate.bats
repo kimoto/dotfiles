@@ -291,7 +291,7 @@ feat/x"
 
 @test "small pushes after a review add up, and the one past the budget is stopped" {
   "$GATE" mark "$REPO" s1
-  with_remote feat/x
+  with_remote main feat/x
   for n in 1 2 3; do
     seq 1 40 >"$REPO/part$n.txt"
     git -C "$REPO" add "part$n.txt"
@@ -388,7 +388,7 @@ feat/x"
   [ "$(decision)" = deny ]
   r="$(reason)"
   [[ "$r" == *"150 changed lines on feat/x that no review has seen"* ]]
-  [[ "$r" == *"log -p --diff-merges=remerge $marked..feat/x\`"* ]]
+  [[ "$r" == *"log -p --diff-merges=remerge $marked..feat/x --not --remotes\`"* ]]
   [[ "$r" == *"\`$GATE mark $REPO s1\`"* ]]
   # How widely to look is the agent's call, and the skill says so.
   grep -q '最終的な差分を通しで' "$SKILL"
