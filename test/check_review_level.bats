@@ -62,7 +62,8 @@ optional_body() {
 }
 
 @test "review: required without the box is held" {
-  echo 'x · [review: required](https://example/) · safety' >"$BODY"
+  required_body
+  sed -i '/Owner read the diff/d' "$BODY"
   run "$SCRIPT" "$BODY" <<<'.github/workflows/ci.yml'
   [ "$status" -eq 1 ]
 }
@@ -84,5 +85,12 @@ optional_body() {
 @test "a truncated file list is held" {
   optional_body
   run "$SCRIPT" "$BODY" <<<'.github/workflows/ (more than 3000 files changed; the list is incomplete)'
+  [ "$status" -eq 1 ]
+}
+
+@test "a later field line does not override the first" {
+  optional_body
+  printf '%s\n' 'What changes for you: y · [review: required](x)' '- [ ] Owner read the diff' >>"$BODY"
+  run "$SCRIPT" "$BODY" <<<'.github/workflows/ci.yml'
   [ "$status" -eq 1 ]
 }
