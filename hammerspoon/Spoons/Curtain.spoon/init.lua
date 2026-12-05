@@ -209,6 +209,16 @@ function obj:setText(sub)
    for _, c in ipairs(self.canvases) do c[3].text = sub end
 end
 
+-- A key that will act, pressed before the keys count, says when it will; then the hint comes back.
+function obj:tooSoon(shownFor, name)
+   self:setText("あと " .. L.grace_left(shownFor, self.idleAtShow) .. " 秒で " .. name .. " が効きます")
+   if self.graceTimer then self.graceTimer:stop() end
+   self.graceTimer = hs.timer.doAfter(L.key_wait(self.idleAtShow) - shownFor, function()
+      self.graceTimer = nil
+      if self.s.shown and not self.holdTimer then self:setText(self:hint()) end
+   end)
+end
+
 -- Whether a number key alone goes on now, with no Esc hold first.
 function obj:quick() return not L.needs_hold(self.s.lifts, L.auto_from(self.s.from), self.holdAuto) end
 
@@ -264,6 +274,7 @@ function obj:hide()
    self.canvases = {}
    self:stopHold()
    if self.clockTimer then self.clockTimer:stop(); self.clockTimer = nil end
+   if self.graceTimer then self.graceTimer:stop(); self.graceTimer = nil end
    self.asking = nil
    if self.escTap and not self.drainTimer then self.escTap:stop() end
    self.s.shown = false
@@ -347,6 +358,7 @@ function obj:show(redraw)
    if not redraw then
       self.keysDown, self.escSpent, self.typed = {}, nil, 0
       self.shownAt = hs.timer.absoluteTime() / 1e9
+      self.idleAtShow = hs.host.idleTime()
    end
    -- A half-built curtain (an error on the second screen, or no screen at all just after wake)
    -- would swallow keys over a screen that is not covered.
@@ -432,7 +444,13 @@ function obj:makeEscTap()
       if code ~= ESC then
          local isRepeat = e:getProperty(hs.eventtap.event.properties.keyboardEventAutorepeat) ~= 0
          -- Only a fresh press: Enter held from the app underneath when the curtain came up repeats.
-         local ready = L.keys_ready(hs.timer.absoluteTime() / 1e9 - (self.shownAt or 0))
+         local shownFor = hs.timer.absoluteTime() / 1e9 - (self.shownAt or 0)
+         local ready = L.keys_ready(shownFor, self.idleAtShow)
+         if isDown and not isRepeat and not ready then
+            local name = (ENTER[code] and L.can_finish(self.s.from) and "Enter")
+               or (DIGITS[code] and (self.asking or self:quick()) and "数字キー")
+            if name then self:tooSoon(shownFor, name) end
+         end
          if isDown and not isRepeat and ENTER[code] and L.can_finish(self.s.from) and ready then
             self:finish(); return true
          end
@@ -953,7 +971,7 @@ end
 function obj:stop()
    self:stopFocus("stop")
    if self.s and self.s.shown then self:hide() end
-   for _, k in ipairs({ "tick", "secondTimer", "holdTimer", "drainTimer", "clockTimer" }) do
+   for _, k in ipairs({ "tick", "secondTimer", "holdTimer", "drainTimer", "clockTimer", "graceTimer" }) do
       if self[k] then self[k]:stop(); self[k] = nil end
    end
    if self.escTap then self.escTap:stop(); self.escTap = nil end

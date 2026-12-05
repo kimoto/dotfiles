@@ -90,9 +90,9 @@ Source:
 
 | Key | Action |
 |-----|--------|
-| 1–4 | Go on: 1 / 2 / 3 = 5 / 10 / 15 more minutes on the main task, 4 = a side track, 5 minutes to wrap it up. The curtain lifts and comes back after that while the machine is in use; the choice goes to the log as your estimate. Works for the first two lifts of an end you chose; not in the first 3 s after the curtain comes up |
+| 1–4 | Go on: 1 / 2 / 3 = 5 / 10 / 15 more minutes on the main task, 4 = a side track, 5 minutes to wrap it up. The curtain lifts and comes back after that while the machine is in use; the choice goes to the log as your estimate. Works for the first two lifts of an end you chose; not in the first 3 s after the curtain comes up (0.5 s if nothing was typed or moved in the second before) |
 | Esc held 5 s | Needed before 1–4 from the third lift of the same end, and from the first lift of the nightly end (5 s longer for each lift, up to 30 s). Releasing Esc and holding it again lifts without a choice, for 5 minutes. Every other key is swallowed while the curtain is up |
-| Enter | The work is done: the curtain goes at once and the end is removed, so it does not come back; logged as done. Only for an end you chose, not the daily one or one an AI set |
+| Enter | The work is done: the curtain goes at once and the end is removed, so it does not come back; logged as done. Only for an end you chose, not the daily one or one an AI set. Not for its first 3 s if you typed or moved the mouse in the second before the curtain came up (else 0.5 s); a press then shows how many seconds are left (Mac) |
 | type `exit` | Lift the curtain at once, a way out if it goes wrong, written small at the bottom of the curtain; logged as 非常口 and counted like any lift |
 | Caps Lock+T | Set the end from the keyboard (Caps Lock is the Hyper key, ⌃⌥⇧⌘): type minutes (25) or a time (1230, 945), arrows and Enter; empty, it offers 2–25 minutes (the ⏳ menu's 分か時刻を打つ…). After a ⏳ menu click it says this key for 2 seconds, until the key has been used 5 times (`hammerspoon/nudge.lua`). A launcher such as Raycast opens the same picker with the link `hammerspoon://curtain`. Neither works while the curtain is up |
 | ⌃⌥⌘F | Start or end focus, which dims every app but the one in front until the end time (also in the ⏳ menu); needs an end time set |
