@@ -180,7 +180,12 @@ judge_branch() {
   fi
 
   [ -f "$(mark_file "$dir" "$branch")" ] && read -r sha _ _ <"$(mark_file "$dir" "$branch")"
-  [ "$sha" = "$now" ] && return 0
+  # A reviewed push starts a line as a stop does, so a CI fix on top of it is
+  # not stopped where the same fix after a stop would go through.
+  if [ "$sha" = "$now" ]; then
+    mkdir -p "$pushed_dir" && printf '%s\n' "$now" >"$pushed"
+    return 0
+  fi
   # Commits a pull brought in are already on a remote; only new ones count.
   range=$now shown=$branch
   if [ -n "$sha" ] && git -C "$dir" merge-base --is-ancestor "$sha" "$now" 2>/dev/null; then
