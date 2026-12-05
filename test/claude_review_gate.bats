@@ -257,6 +257,26 @@ feat/x"
   [ -z "$output" ]
 }
 
+@test "a push let through by a review is a line too: fixes on top go through" {
+  "$GATE" mark "$REPO" s1
+  pre_bash "git push"
+  [ -z "$output" ]
+  git -C "$REPO" commit -q --allow-empty -m "fix CI"
+  pre_bash "git push"
+  [ -z "$output" ]
+}
+
+@test "a line started by a reviewed push ends at a reset, as a stopped one does" {
+  "$GATE" mark "$REPO" s1
+  pre_bash "git push"
+  [ -z "$output" ]
+  git -C "$REPO" reset -q --hard main
+  git -C "$REPO" commit -q --allow-empty -m "other work"
+  git -C "$REPO" commit -q --allow-empty -m "more other work"
+  pre_bash "git push"
+  [ "$(decision)" = deny ]
+}
+
 @test "a jq that ends its lines with CR LF, as jq.exe does, still gets a push denied" {
   mkdir "$TMP/shim"
   printf '#!/bin/sh\n"%s" "$@" | awk '"'"'{ printf "%%s\\r\\n", $0 }'"'"'\n' "$(command -v jq)" >"$TMP/shim/jq"
