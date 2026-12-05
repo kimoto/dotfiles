@@ -10,6 +10,9 @@ local function eq(name, got, want)
 end
 
 eq("finish: an end the owner chose", L.can_finish(nil), true)
+eq("past: done well before the end", L.past(1000, 1000 + 25 * 60), "早く 25分")
+eq("past: within a minute is now", L.past(1000, 1030), "ちょうど今")
+eq("past: after the end", L.past(1000 + 5 * 60, 1000), "過ぎて 5分")
 eq("finish: chosen, saved as empty", L.can_finish(""), true)
 eq("finish: not the daily end", L.can_finish("daily"), false)
 eq("keys: not straight after the curtain comes up", L.keys_ready(L.KEY_GRACE_SECONDS - 0.1), false)

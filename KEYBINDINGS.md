@@ -95,6 +95,7 @@ Source:
 | Enter | The work is done: the curtain goes at once and the end is removed, so it does not come back; logged as done. Only for an end you chose, not the daily one or one an AI set. Not for its first 3 s if you typed or moved the mouse in the second before the curtain came up (else 0.5 s); a press then shows how many seconds are left (Mac) |
 | type `exit` | Lift the curtain at once, a way out if it goes wrong, written small at the bottom of the curtain; logged as 非常口 and counted like any lift |
 | Caps Lock+T | Set the end from the keyboard (Caps Lock is the Hyper key, ⌃⌥⇧⌘): type minutes (25) or a time (1230, 945), arrows and Enter; empty, it offers 2–25 minutes (the ⏳ menu's 分か時刻を打つ…). After a ⏳ menu click it says this key for 2 seconds, until the key has been used 5 times (`hammerspoon/nudge.lua`). A launcher such as Raycast opens the same picker with the link `hammerspoon://curtain`. Neither works while the curtain is up |
+| Caps Lock+Enter | The work is done before the curtain (Mac): the end you chose, or a paused one, is removed and logged as done with how early it was (also in the ⏳ menu as 終わった) |
 | ⌃⌥⌘F | Start or end focus, which dims every app but the one in front until the end time (also in the ⏳ menu); needs an end time set |
 
 ## AI guide overlays (Mac only)

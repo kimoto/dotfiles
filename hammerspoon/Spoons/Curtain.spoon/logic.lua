@@ -106,8 +106,11 @@ end
 -- What a finished Esc hold does: the first asks how long, one held while asking lifts without an answer.
 function M.after_hold(asking) return asking and "lift" or "ask" end
 
--- How long the end has been passed, for the line under the clock: "ちょうど今" in its first minute.
+-- How the end stands when the work is done or the curtain is up: "早く N分" before it, "ちょうど今" in its
+-- first minute, then "過ぎて N分".
 function M.past(now, deadline)
+   -- Done before the end came: the time chosen was more than enough.
+   if deadline - now >= 60 then return "早く " .. M.left(now, deadline) end
    if now - deadline < 60 then return "ちょうど今" end
    return "過ぎて " .. M.left(deadline, now)
 end
@@ -337,7 +340,7 @@ end
 -- Why a running focus ends now, or nil: its end came (even when the curtain could not show), the
 -- curtain came, or the end it was started for moved or went. The other reasons are the owner's key
 -- (owner), a request to stop (off) and the Spoon stopping (stop).
-M.FOCUS_END = { time = true, curtain = true, moved = true, owner = true, off = true, stop = true }
+M.FOCUS_END = { time = true, curtain = true, moved = true, owner = true, off = true, stop = true, done = true }
 function M.focus_should_end(focus_until, deadline, shown, now)
    if shown then return "curtain" end
    if now >= focus_until then return "time" end
