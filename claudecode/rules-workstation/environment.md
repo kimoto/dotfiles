@@ -31,3 +31,7 @@ Checked harmless: `grep`/`egrep`/`fgrep`, `mkdir`, `mv`.
 ## zsh expands unquoted option values
 
 `--include=*.ts` dies with `no matches found` before the command runs. Quote glob patterns passed as option values.
+
+## A command this setup broke
+
+★**When a command fails because of how this machine is set up — a cache an upgrade left stale, a tool these dotfiles expect but cannot find, a config the new version no longer reads — fix it here, then open a PR on these dotfiles (the repo `~/.zshrc` links into) that keeps it from coming back.** An issue instead, if the fix is not clear. ⚠️ Not `command <cmd>` and move on: the owner rarely types commands, so a breakage only Claude hits never gets fixed otherwise. Ask before a change that cannot be undone.
