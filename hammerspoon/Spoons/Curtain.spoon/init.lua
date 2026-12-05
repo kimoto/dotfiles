@@ -299,7 +299,7 @@ function obj:finish()
    -- How many lifts came before: done after one means the last estimate held.
    self:log("done", d and (self:clock(d) .. " " .. L.past(os.time(), d)
       .. (lifts > 0 and (" 延長" .. lifts .. "回") or "")) or "")
-   self:drainHeld()
+   if self.s.shown then self:drainHeld() end
    self:hide()
    self:clearDeadline("done")
 end
@@ -618,7 +618,9 @@ local TIME_MODS, TIME_LETTER, TIME_KEY = { "ctrl", "alt", "shift", "cmd" }, "t",
 -- Spoon still runs on its own.
 local nudgeOk, nudge = pcall(require, "nudge")
 if not nudgeOk then nudge = nil end
-local NUDGE_TIME, NUDGE_FOCUS = "curtain.time", "curtain.focus"
+local NUDGE_TIME, NUDGE_FOCUS, NUDGE_DONE = "curtain.time", "curtain.focus", "curtain.done"
+-- Done before the curtain comes, so an end that held is counted then, not only at the next curtain.
+local DONE_MODS, DONE_LETTER, DONE_KEY = { "ctrl", "alt", "shift", "cmd" }, "return", "Caps Lock+Enter"
 
 function obj:focusCuts()
    local wins = {}
@@ -794,6 +796,26 @@ function obj:setFromMenu(t)
    self:nudgeKey(NUDGE_TIME, TIME_KEY)
 end
 
+-- The work is done before the curtain: logged as done, the end (or a paused one) removed, as Enter on
+-- the curtain does. An end already past (the curtain lifted and due back) logs how far past.
+function obj:doneEarly(fromKey)
+   local s = self.s
+   if s.shown then hs.alert.show("幕の上では Enter で終われます"); return end
+   if not ((s.deadline and L.can_finish(s.from)) or s.paused) then
+      hs.alert.show("自分で決めた終わりがありません"); return
+   end
+   if nudge and fromKey then nudge.fast(NUDGE_DONE) end
+   if not fromKey then self:nudgeKey(NUDGE_DONE, DONE_KEY) end
+   self:stopFocus("done")
+   if s.deadline then
+      self:finish()
+   else
+      self:log("done", "paused " .. L.left(0, s.paused) .. (s.lifts and s.lifts > 0 and (" 延長" .. s.lifts .. "回") or ""))
+      self:dropPause("done")
+   end
+   hs.alert.show("おつかれさまでした（終わりを消しました）")
+end
+
 function obj:nudgeKey(id, key)
    if nudge and nudge.slow(id, key) then self:log("nudge", id) end
 end
@@ -894,6 +916,8 @@ function obj:menuItems()
                                    disabled = not (s.deadline and s.deadline > now) }))
    end
    table.insert(m, { title = "今すぐ暗くする", fn = function() self:setDeadline(os.time()); self:step() end })
+   table.insert(m, self:keyItem("終わった", DONE_KEY, { fn = function() self:doneEarly(false) end,
+                                disabled = not ((s.deadline and L.can_finish(s.from)) or s.paused) }))
    table.insert(m, { title = "終わりを消す", fn = function() self:hide(); self:clearDeadline() end,
                      disabled = not s.deadline })
    -- The keys that work on the curtain itself, where they can be looked up before it comes.
@@ -917,6 +941,7 @@ function obj:start()
    self.menu:setMenu(function() return self:menuItems() end)
    self.focusKey = hs.hotkey.bind(FOCUS_MODS, FOCUS_LETTER, function() self:toggleFocus() end)
    self.timeKey = hs.hotkey.bind(TIME_MODS, TIME_LETTER, function() self:askFromKeys() end)
+   self.doneKey = hs.hotkey.bind(DONE_MODS, DONE_LETTER, function() self:doneEarly(true) end)
    -- A host without URL events (a test's stub) just has no link.
    if hs.urlevent and hs.urlevent.bind then hs.urlevent.bind("curtain", function() self:askFromKeys() end) end
    -- A screen plugged in or resized while the curtain is up gets covered too.
@@ -961,6 +986,7 @@ function obj:stop()
    if self.menu then self.menu:delete(); self.menu = nil end
    if self.focusKey then self.focusKey:delete(); self.focusKey = nil end
    if self.timeKey then self.timeKey:delete(); self.timeKey = nil end
+   if self.doneKey then self.doneKey:delete(); self.doneKey = nil end
    if hs.urlevent and hs.urlevent.bind then hs.urlevent.bind("curtain", nil) end
    if self.chooser then self.chooser:delete(); self.chooser = nil end
    return self
