@@ -611,9 +611,11 @@ local FOCUS_LEVEL = hs.canvas.windowLevels.floating
 -- A window moved or another app's window came forward shows within this many seconds.
 local FOCUS_REDRAW_SECONDS = 0.5
 local FOCUS_MODS, FOCUS_LETTER, FOCUS_KEY = { "ctrl", "alt", "cmd" }, "f", "⌃⌥⌘F"
--- The picker on two keys, Caps Lock and T: Caps Lock is the Hyper key (⌃⌥⇧⌘) on this Mac
--- (KEYBINDINGS.md), so the end is set without the mouse.
-local TIME_MODS, TIME_LETTER, TIME_KEY = { "ctrl", "alt", "shift", "cmd" }, "t", "Caps Lock+T"
+-- The picker on Caps Lock and a digit, which is already the first digit typed (Caps Lock+2, 5,
+-- Enter: 25 minutes). Caps Lock is the Hyper key (⌃⌥⇧⌘, KEYBINDINGS.md). One hand,
+-- the other free for the mouse, and the next keys are the digits right there.
+-- T opens it empty, for a clock time or the 2–25 list.
+local TIME_MODS, TIME_LETTER, TIME_KEY = { "ctrl", "alt", "shift", "cmd" }, "t", "Caps Lock+数字"
 -- hammerspoon/nudge.lua shows these keys after a menu click until they are a habit. Optional, so the
 -- Spoon still runs on its own.
 local nudgeOk, nudge = pcall(require, "nudge")
@@ -775,17 +777,18 @@ function obj:makeChooser()
    return c
 end
 
-function obj:askTime()
-   self.chooser:query("")
-   self.chooser:choices(self:choicesFor(""))
+function obj:askTime(first)
+   first = first or ""
+   self.chooser:query(first)
+   self.chooser:choices(self:choicesFor(first))
    self.chooser:show()
 end
 
--- Hyper+T (Caps Lock+T) and the hammerspoon://curtain link (for a launcher such as Raycast) open the
+-- Hyper+T, Hyper+1…9 and the hammerspoon://curtain link (for a launcher such as Raycast) open the
 -- picker. The link only opens it: the owner still types and chooses the time, and nothing in it is read.
-function obj:askFromKeys()
+function obj:askFromKeys(first)
    if nudge then nudge.fast(NUDGE_TIME) end
-   if not self:keysBusy() then self:askTime() end
+   if not self:keysBusy() then self:askTime(first) end
 end
 
 -- A menu click that the time key does too: set the end, and show the key while it is still new.
@@ -917,6 +920,11 @@ function obj:start()
    self.menu:setMenu(function() return self:menuItems() end)
    self.focusKey = hs.hotkey.bind(FOCUS_MODS, FOCUS_LETTER, function() self:toggleFocus() end)
    self.timeKey = hs.hotkey.bind(TIME_MODS, TIME_LETTER, function() self:askFromKeys() end)
+   -- 0 starts no minutes and no clock time worth a key, so 1–9 only.
+   self.digitKeys = {}
+   for d = 1, 9 do
+      self.digitKeys[d] = hs.hotkey.bind(TIME_MODS, tostring(d), function() self:askFromKeys(tostring(d)) end)
+   end
    -- A host without URL events (a test's stub) just has no link.
    if hs.urlevent and hs.urlevent.bind then hs.urlevent.bind("curtain", function() self:askFromKeys() end) end
    -- A screen plugged in or resized while the curtain is up gets covered too.
@@ -961,6 +969,8 @@ function obj:stop()
    if self.menu then self.menu:delete(); self.menu = nil end
    if self.focusKey then self.focusKey:delete(); self.focusKey = nil end
    if self.timeKey then self.timeKey:delete(); self.timeKey = nil end
+   for _, k in pairs(self.digitKeys or {}) do k:delete() end
+   self.digitKeys = nil
    if hs.urlevent and hs.urlevent.bind then hs.urlevent.bind("curtain", nil) end
    if self.chooser then self.chooser:delete(); self.chooser = nil end
    return self
