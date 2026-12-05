@@ -186,6 +186,10 @@ else
     echo "tmux not found on PATH; skipping tmux plugin install" >&2
 fi
 
+# bat refuses to print while its cache comes from another version, which
+# breaks `cat` (aliased to bat) after every bat upgrade.
+"$BASE_DIR/bin/bat_cache_refresh.sh" || echo "bat cache refresh failed" >&2
+
 # Claude Code: the tmux state-indicator, idle, context, secret-scan and PR hooks.
 # Each one skips with a warning when jq is missing.
 "$BASE_DIR/bin/install_claude_tmux_hooks.sh" || echo "Claude tmux hooks failed" >&2
