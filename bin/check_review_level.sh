@@ -1,0 +1,42 @@
+#!/bin/bash
+
+# Hold a PR that changes what agents may do until it is marked `review: required`
+# and carries the owner's box (docs/routine-prs.md#review-levels). The review
+# level is the opener's judgement; this makes the call for the paths where a
+# wrong `optional` would let an agent widen its own powers unread.
+#
+# Usage: check_review_level.sh BODY_FILE < changed-paths
+# Exit 0: nothing sensitive changed, or the body already asks for the owner.
+# Exit 1: prints the sensitive paths; the caller holds the merge.
+
+set -euo pipefail
+
+body_file=${1:?usage: check_review_level.sh BODY_FILE < changed-paths}
+
+# Each entry is a path whose change can grant an agent more than it had.
+# Anchored at the repo root, so a same-named file elsewhere does not match.
+sensitive='^('
+sensitive+='\.github/workflows/'          # CI: what runs with the repo token, and this check itself
+sensitive+='|bin/check_review_level\.sh$' # this list; an edit binds only later PRs, but it still loosens
+sensitive+='|\.claude/settings\.json$'    # this repo's agent allow-list and hook registration
+sensitive+='|\.claude/hooks/'             # the hooks that settings file registers
+sensitive+='|claudecode/settings[^/]*\.json$' # user-wide agent permissions
+sensitive+='|claudecode/agents/'          # subagents' tool lists
+sensitive+='|codex/config\.toml$'         # Codex sandbox and approval policy
+sensitive+='|bin/(install_)?claude_[^/]*\.sh$' # agent hooks and their installers
+sensitive+='|lefthook\.yml$'              # which local checks run before commit and push
+sensitive+='|\.gitconfig\.agent$'         # the identity agent commits carry
+sensitive+=')'
+
+hits=$(grep -E "$sensitive" || true)
+[ -z "$hits" ] && exit 0
+
+# Both halves: the level says it, the box makes require-checklist wait for the owner.
+if grep -qE '\[review: required\]' "$body_file" \
+    && grep -qE '^[[:space:]]*[-*] \[[ xX]\] Owner read the diff' "$body_file"; then
+    exit 0
+fi
+
+echo "These paths change what agents may do, so the PR needs review: required and the owner box:"
+printf '%s\n' "$hits" | sed 's/^/    /'
+exit 1

@@ -1,0 +1,75 @@
+#!/usr/bin/env bats
+
+# Tests for bin/check_review_level.sh: a PR touching agent permissions, hooks
+# or workflows passes only when its body is review: required with the box.
+
+setup() {
+  REPO_ROOT="$(cd "$BATS_TEST_DIRNAME/.." && pwd)"
+  SCRIPT="$REPO_ROOT/bin/check_review_level.sh"
+  BODY="$BATS_TEST_TMPDIR/body.md"
+}
+
+required_body() {
+  cat >"$BODY" <<'EOF'
+What changes for you: x · [review: required](https://example/#review-levels) · safety · loosens
+
+- [ ] Owner read the diff
+EOF
+}
+
+optional_body() {
+  echo 'What changes for you: x · [review: optional](https://example/#review-levels) · plumbing' >"$BODY"
+}
+
+@test "an ordinary change passes at any level" {
+  optional_body
+  run "$SCRIPT" "$BODY" <<<$'README.md\nconfig/nvim/init.lua'
+  [ "$status" -eq 0 ]
+}
+
+@test "each sensitive path holds an optional PR" {
+  optional_body
+  for f in .github/workflows/ci.yml .claude/settings.json .claude/hooks/worktree-guard.sh \
+    claudecode/settings-cloud.json claudecode/agents/review-tests.md codex/config.toml \
+    bin/claude_review_gate.sh bin/install_claude_review_gate.sh lefthook.yml .gitconfig.agent \
+    bin/check_review_level.sh; do
+    run "$SCRIPT" "$BODY" <<<"$f"
+    [ "$status" -eq 1 ] || { echo "not held: $f"; false; }
+    [[ "$output" == *"    $f"* ]]
+  done
+}
+
+@test "lists only the sensitive paths" {
+  optional_body
+  run "$SCRIPT" "$BODY" <<<$'README.md\nlefthook.yml'
+  [ "$status" -eq 1 ]
+  [[ "$output" != *README.md* ]]
+}
+
+@test "a same-named file below the root is not sensitive" {
+  optional_body
+  run "$SCRIPT" "$BODY" <<<$'test/fixtures/lefthook.yml\ndocs/.github/workflows/x.yml'
+  [ "$status" -eq 0 ]
+}
+
+@test "review: required with the box passes, ticked or not" {
+  required_body
+  run "$SCRIPT" "$BODY" <<<'.github/workflows/ci.yml'
+  [ "$status" -eq 0 ]
+  sed -i 's/\[ \]/[x]/' "$BODY"
+  run "$SCRIPT" "$BODY" <<<'.github/workflows/ci.yml'
+  [ "$status" -eq 0 ]
+}
+
+@test "review: required without the box is held" {
+  echo 'x · [review: required](https://example/) · safety' >"$BODY"
+  run "$SCRIPT" "$BODY" <<<'.github/workflows/ci.yml'
+  [ "$status" -eq 1 ]
+}
+
+@test "the box without review: required is held" {
+  optional_body
+  echo '- [ ] Owner read the diff' >>"$BODY"
+  run "$SCRIPT" "$BODY" <<<'.github/workflows/ci.yml'
+  [ "$status" -eq 1 ]
+}
