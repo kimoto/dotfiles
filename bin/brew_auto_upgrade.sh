@@ -64,5 +64,8 @@ fi
 # `brew install` installs what is missing and upgrades what is outdated.
 brew install --formula "${names[@]}" || exit 1
 
+# An upgraded bat refuses its old cache, so `cat` would fail until rebuilt.
+"$REPO_DIR/bin/bat_cache_refresh.sh" || echo "bat cache refresh failed" >&2
+
 mkdir -p "$cache_dir"
 date +%s >|"$cache_dir/brew_auto_upgrade_ok"

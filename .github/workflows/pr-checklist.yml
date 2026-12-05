@@ -12,8 +12,19 @@ name: pr-checklist
 # failed run mails the owner on every push, so the job passes and the status
 # says "pending" instead; the merge waits just the same. The job still fails
 # when the checklist could not be read or the status not set.
+#
+# The same status fails a PR that changes what agents may do (the paths in
+# bin/check_review_level.sh) unless it is `review: required` with the owner box,
+# so an agent cannot label its own widening `optional` and auto-merge it.
+# That judgement runs under pull_request_target, from the base branch: under
+# pull_request a PR could edit this file and skip it. Nothing from the PR is
+# checked out or run; only its body and file list are read through the API.
+# pull_request stays until this file is on main, because pull_request_target
+# reads the base copy and the PR that adds it would get no status at all.
 on:
   pull_request:
+    types: [opened, edited, synchronize, reopened]
+  pull_request_target:  # zizmor: ignore[dangerous-triggers] -- reads PR data via the API only, runs base code
     types: [opened, edited, synchronize, reopened]
 
 permissions:
@@ -22,7 +33,7 @@ permissions:
   statuses: write
 
 concurrency:
-  group: pr-checklist-${{ github.event.pull_request.number }}
+  group: pr-checklist-${{ github.event_name }}-${{ github.event.pull_request.number }}
   cancel-in-progress: true
 
 jobs:
@@ -30,6 +41,13 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 10  # runs in seconds; only a hang reaches this
     steps:
+      # The default ref: the base branch under pull_request_target, never the PR's code.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          sparse-checkout: bin/check_review_level.sh
+          sparse-checkout-cone-mode: false
+
       # requireChecklist: false — a checklist is optional; if one is present,
       # every box in it must be ticked. Mutually-exclusive choices (e.g. a
       # Type section) use `<!-- TaskRadio name -->` so only one box per group
@@ -53,7 +71,38 @@ jobs:
           SHA: ${{ github.event.pull_request.head.sha }}
           PR: ${{ github.event.pull_request.number }}
           OUTCOME: ${{ steps.read.outcome }}
+          AUTHOR: ${{ github.event.pull_request.user.login }}
         run: |
+          set_status() {
+            gh api -X POST "repos/$REPO/statuses/$SHA" -f state="$1" \
+              -f context=require-checklist -f description="$2" >/dev/null
+            echo "require-checklist: $1 ($2)"
+          }
+
+          # Renovate bumps workflow pins every week and cannot carry the owner box.
+          if [ "$AUTHOR" != 'renovate[bot]' ]; then
+            gh api "repos/$REPO/pulls/$PR" >"$RUNNER_TEMP/pr.json"
+            jq -r '.body // ""' "$RUNNER_TEMP/pr.json" >"$RUNNER_TEMP/body.md"
+            : >"$RUNNER_TEMP/files"
+            # The files API lists at most 3000; past that, assume a sensitive path is in the rest.
+            if [ "$(jq .changed_files "$RUNNER_TEMP/pr.json")" -gt 3000 ]; then
+              echo '.github/workflows/ (more than 3000 files changed; the list is incomplete)' >"$RUNNER_TEMP/files"
+            fi
+            # A moved file counts by its old path too; page by hand, --paginate can stop early.
+            for page in $(seq 1 30); do
+              names=$(gh api "repos/$REPO/pulls/$PR/files?per_page=100&page=$page" \
+                --jq '.[] | .filename, (.previous_filename // empty)')
+              [ -z "$names" ] && break
+              printf '%s\n' "$names" >>"$RUNNER_TEMP/files"
+            done
+            # A failed status, not a failed job: the opener fixes the body, and edited re-runs this.
+            if ! bin/check_review_level.sh "$RUNNER_TEMP/body.md" <"$RUNNER_TEMP/files"; then
+              echo "::error::Mark this PR review: required and add the owner box (docs/routine-prs.md#review-levels)."
+              set_status failure "Touches agent permissions, hooks or workflows: needs review: required + owner box"
+              exit 0
+            fi
+          fi
+
           case "$OUTCOME" in
             success | skipped) state=success description="Every box is ticked" ;;
             *)
@@ -65,6 +114,4 @@ jobs:
               fi
               state=pending description="Waiting for a box in the PR body to be ticked" ;;
           esac
-          gh api -X POST "repos/$REPO/statuses/$SHA" -f state="$state" \
-            -f context=require-checklist -f description="$description" >/dev/null
-          echo "require-checklist: $state ($description)"
+          set_status "$state" "$description"
