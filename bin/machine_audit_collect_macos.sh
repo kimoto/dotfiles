@@ -57,6 +57,21 @@ if [ -n "$items" ]; then
     done
 fi
 
+# cron and periodic run jobs without launchd, so the loop above never sees
+# them. The whole line is the key: a changed schedule or command is a new job.
+# `NAME=value` lines are skipped, since they are where a secret would sit.
+{ crontab -l 2>/dev/null; cat /etc/crontab 2>/dev/null; } \
+    | sed 's/^[[:space:]]*//;s/[[:space:]]*$//' \
+    | grep -Ev '^(#|$|[A-Za-z_][A-Za-z0-9_]*=)' \
+    | while IFS= read -r job; do line login "cron:$job"; done
+
+for dir in /etc/periodic/* /usr/local/etc/periodic/*; do
+    [ -d "$dir" ] || continue
+    for f in "$dir"/*; do
+        [ -f "$f" ] && line login "periodic:${dir##*/}/${f##*/}" "$f"
+    done
+done
+
 # --- listen: TCP ports reachable from other machines ---
 
 lsof -nP -iTCP -sTCP:LISTEN 2>/dev/null | awk 'NR > 1 { print $1 "\t" $9 }' \
