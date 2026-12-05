@@ -19,11 +19,7 @@ name: pr-checklist
 # That judgement runs under pull_request_target, from the base branch: under
 # pull_request a PR could edit this file and skip it. Nothing from the PR is
 # checked out or run; only its body and file list are read through the API.
-# pull_request stays until this file is on main, because pull_request_target
-# reads the base copy and the PR that adds it would get no status at all.
 on:
-  pull_request:
-    types: [opened, edited, synchronize, reopened]
   pull_request_target:  # zizmor: ignore[dangerous-triggers] -- reads PR data via the API only, runs base code
     types: [opened, edited, synchronize, reopened]
 
@@ -33,7 +29,7 @@ permissions:
   statuses: write
 
 concurrency:
-  group: pr-checklist-${{ github.event_name }}-${{ github.event.pull_request.number }}
+  group: pr-checklist-${{ github.event.pull_request.number }}
   cancel-in-progress: true
 
 jobs:
@@ -41,7 +37,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 10  # runs in seconds; only a hang reaches this
     steps:
-      # The default ref: the base branch under pull_request_target, never the PR's code.
+      # The default ref under pull_request_target is the base branch, never the PR's code.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
