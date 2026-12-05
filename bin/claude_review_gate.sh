@@ -5,22 +5,22 @@
 # container). It is optional help for the agent's own judgement; a check that
 # must hold belongs in CI.
 #
-#   PreToolUse (git push): a push carrying commits no review has seen is
-#     denied once — on a feature branch and on a direct push to main alike.
-#     After a mark, the commits since it are the ones not yet seen, unless
-#     they build on a push already stopped or reviewed (below); what to
-#     review and how widely is the agent's call, guided by the skill.
+#   PreToolUse (git push): a push is denied when the commits since the
+#     branch's last review point change more lines than a budget — on a
+#     feature branch and on a direct push to main alike. The review point is
+#     the later of the last mark and the last stop the agent pushed through,
+#     so a CI fix after either goes out, and a run of small pushes adds up;
+#     what to review and how widely is the agent's call, guided by the skill.
 #   PreToolUse (gh pr create, or a GitHub MCP create_pull_request): the first
 #     create on a branch is denied once so the PR's title and body, which no
-#     push carries, are checked against the rules.
+#     push carries, are checked against the rules. A later create whose HEAD
+#     builds on the one asked about goes through; a branch reset or rebased
+#     away, or a name reused once the work reached the default branch, is
+#     asked again.
 #   mark <repo-dir> <session-id>: record that the branch's HEAD is reviewed.
 #
-# Each stop happens once per line of work on a branch: a later push or create
-# whose HEAD builds on the one last stopped or let through (commits on top, or
-# that tip amended) goes through, so CI fixes after a review cost no retry. A
-# branch reset or rebased away from it is a new line and is stopped again, and
-# so is anything once that line has reached the default branch: the next work
-# on main, or a branch name reused, is new work. The agent can still mark
+# Lines are a stand-in for how much a reviewer would have to read, not for
+# risk: a one-line permission change fits the budget. The agent can still mark
 # without reviewing; what the gate rules out is skipping review by not
 # remembering it.
 set -uo pipefail
@@ -42,6 +42,13 @@ mark_file() { printf '%s/%s' "$state_dir" "$(repo_key "$1" "$2")"; }
 # every Bash call runs this script.
 gate_cmd() { printf '%q' "$(cd "$(dirname "$0")" && pwd -P)/$(basename "$0")"; }
 
+# default_ref <dir>: the remote's default branch, or nothing when the clone
+# does not know it.
+default_ref() {
+  git -C "$1" symbolic-ref -q refs/remotes/origin/HEAD 2>/dev/null ||
+    git -C "$1" rev-parse -q --symbolic-full-name --verify refs/remotes/origin/main 2>/dev/null
+}
+
 # builds_on <dir> <old> <new>: new is old with commits on top, or old amended.
 # An amend keeps the parent and the author date; a reset and a fresh commit
 # share only the parent, so the date tells them apart. Never true once old is
@@ -49,8 +56,7 @@ gate_cmd() { printf '%q' "$(cd "$(dirname "$0")" && pwd -P)/$(basename "$0")"; }
 builds_on() {
   [ -n "$2" ] && [ -n "$3" ] || return 1
   local def a b
-  def=$(git -C "$1" symbolic-ref -q refs/remotes/origin/HEAD 2>/dev/null) ||
-    def=$(git -C "$1" rev-parse -q --symbolic-full-name --verify refs/remotes/origin/main 2>/dev/null)
+  def=$(default_ref "$1")
   [ -n "$def" ] && git -C "$1" merge-base --is-ancestor "$2" "$def" 2>/dev/null && return 1
   git -C "$1" merge-base --is-ancestor "$2" "$3" 2>/dev/null && return 0
   a=$(git -C "$1" log -1 --format='%P %ad' --date=raw "$2" 2>/dev/null) || return 1
@@ -167,36 +173,56 @@ walk() {
   esac
 }
 
-# Deny the push when this branch carries commits no review has seen. Returns
-# when it may go.
+# Lines a push may carry past the last review before it is stopped again. A
+# CI fix fits; a new piece of work does not. 50 would have stopped a third of
+# recent PRs a second time.
+budget=100
+
+# Deny the push when the commits since the branch's last review point carry
+# more than the budget. The review point is the later of the mark and the tip
+# a stop was last pushed through; one that is no longer under HEAD (a reset, a
+# rebase) does not count. Returns when it may go.
 judge_branch() {
-  local dir=$1 branch=$2 now pushed sha="" range shown count
+  local dir=$1 branch=$2 now pushed sha="" stop="" base="" def range shown lines c
+  local -a not=()
   now=$(git -C "$dir" rev-parse -q --verify "refs/heads/$branch") || return 0
   pushed="$pushed_dir/$(repo_key "$dir" "$branch")"
-  # Moved along, so an amend and then a commit on top still read as one line.
-  if builds_on "$dir" "$(cat "$pushed" 2>/dev/null)" "$now"; then
-    printf '%s\n' "$now" >"$pushed"
-    return 0
-  fi
-
   [ -f "$(mark_file "$dir" "$branch")" ] && read -r sha _ _ <"$(mark_file "$dir" "$branch")"
-  # A reviewed push starts a line as a stop does, so a CI fix on top of it is
-  # not stopped where the same fix after a stop would go through.
-  if [ "$sha" = "$now" ]; then
-    mkdir -p "$pushed_dir" && printf '%s\n' "$now" >"$pushed"
+  stop=$(cat "$pushed" 2>/dev/null)
+  for c in "$sha" "$stop"; do
+    { [ -n "$c" ] && git -C "$dir" merge-base --is-ancestor "$c" "$now" 2>/dev/null; } || continue
+    if [ -z "$base" ] || git -C "$dir" merge-base --is-ancestor "$base" "$c" 2>/dev/null; then base=$c; fi
+  done
+
+  # Counted from the review point, less what came in through the default
+  # branch. With no review point, or on the default branch itself, where a
+  # pull brings in work already pushed, only what no remote has counts.
+  def=$(default_ref "$dir")
+  range=$now shown=$branch not=(--remotes)
+  if [ -n "$base" ]; then
+    range="$base..$now" shown="$base..$branch"
+    if [ -n "$def" ] && [ "refs/remotes/origin/$branch" != "$def" ]; then not=("$def"); fi
+  fi
+  # A merge counts what it adds beyond its parents (remerge, git 2.36+; an
+  # older git counts merges as nothing rather than letting the push go
+  # uncounted). A file numstat cannot count (binary, or marked -diff by an
+  # attributes file) is over the budget by itself. --no-renames: a file moved
+  # into place counts whole. With no review point, a first push to an empty
+  # remote reads no further than --max-count.
+  local -a cap=()
+  [ -n "$base" ] || cap=(--max-count=200)
+  lines=$({ git -C "$dir" log --diff-merges=remerge --no-renames --numstat --format= ${cap[@]+"${cap[@]}"} \
+    "$range" --not ${not[@]+"${not[@]}"} 2>/dev/null ||
+    git -C "$dir" log --no-merges --no-renames --numstat --format= ${cap[@]+"${cap[@]}"} \
+      "$range" --not ${not[@]+"${not[@]}"} 2>/dev/null; } |
+    awk -v over="$budget" '$1 ~ /^[0-9]+$/ { n += $1 + $2 } $1 == "-" { n += over + 1 } END { print n + 0 }') ||
     return 0
-  fi
-  # Commits a pull brought in are already on a remote; only new ones count.
-  range=$now shown=$branch
-  if [ -n "$sha" ] && git -C "$dir" merge-base --is-ancestor "$sha" "$now" 2>/dev/null; then
-    range="$sha..$now" shown="$sha..$branch"
-  fi
-  count=$(git -C "$dir" rev-list --count "$range" --not --remotes 2>/dev/null) || return 0
-  [ "$count" -gt 0 ] || return 0
+  [ "$lines" -gt "$budget" ] || return 0
+  [ "${#not[@]}" -eq 0 ] || shown="$shown --not ${not[*]}"
   mkdir -p "$pushed_dir" && printf '%s\n' "$now" >"$pushed"
   # %q: the agent pastes these commands; a fork can name a branch with shell
   # syntax, and a checkout path can hold a quote.
-  deny "This push publishes $count commit(s) on $branch that no review has seen (\`git -C $(printf '%q' "$dir") log $(printf '%q' "$shown") --not --remotes\`). Review them before they leave this machine, as $(skill_ref) says. Then run \`$(gate_cmd) mark $(printf '%q' "$dir") $session\` and push again. If these commits need no review (a revert), say why and push again." push_unreviewed
+  deny "This push publishes $lines changed lines on $branch that no review has seen, over the $budget-line budget (\`git -C $(printf '%q' "$dir") log -p --diff-merges=remerge $(printf '%q' "${shown%% *}")${shown#"${shown%% *}"}\`). Review them before they leave this machine, as $(skill_ref) says. Then run \`$(gate_cmd) mark $(printf '%q' "$dir") $session\` and push again. If these commits need no review (a revert), say why and push again." push_unreviewed
 }
 
 # git with any options (e.g. -C <dir>), then the push subcommand. A wrapper

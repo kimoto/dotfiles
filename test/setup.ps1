@@ -144,8 +144,11 @@ if ($null -eq $gate) {
     try {
         $ErrorActionPreference = 'Continue'
         git -C $scratch init --quiet -b check 2>&1 | Out-Null
+        # Past the gate's line budget, so the push is one it must stop.
+        [System.IO.File]::WriteAllLines((Join-Path $scratch 'check.txt'), [string[]](1..150))
+        git -C $scratch add check.txt 2>&1 | Out-Null
         git -C $scratch -c user.name=check -c user.email=check@example.invalid -c commit.gpgsign=false `
-            commit --quiet --allow-empty -m check 2>&1 | Out-Null
+            commit --quiet -m check 2>&1 | Out-Null
         # A file, not bash -c: Windows PowerShell 5.1 drops the quotes inside
         # a native argument, and the command is all quotes.
         $hookFile = Join-Path $scratch 'hook.sh'
