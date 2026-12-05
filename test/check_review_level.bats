@@ -73,3 +73,16 @@ optional_body() {
   run "$SCRIPT" "$BODY" <<<'.github/workflows/ci.yml'
   [ "$status" -eq 1 ]
 }
+
+@test "review: required counts only on the first-line field" {
+  optional_body
+  printf '%s\n' 'This is not [review: required](x) yet.' '- [ ] Owner read the diff' >>"$BODY"
+  run "$SCRIPT" "$BODY" <<<'.github/workflows/ci.yml'
+  [ "$status" -eq 1 ]
+}
+
+@test "a truncated file list is held" {
+  optional_body
+  run "$SCRIPT" "$BODY" <<<'.github/workflows/ (more than 3000 files changed; the list is incomplete)'
+  [ "$status" -eq 1 ]
+}

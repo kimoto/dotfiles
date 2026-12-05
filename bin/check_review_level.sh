@@ -31,8 +31,9 @@ sensitive+=')'
 hits=$(grep -E "$sensitive" || true)
 [ -z "$hits" ] && exit 0
 
-# Both halves: the level says it, the box makes require-checklist wait for the owner.
-if grep -qE '\[review: required\]' "$body_file" \
+# Both halves: the level, on the first line where docs/routine-prs.md puts it, and
+# the box that makes require-checklist wait for the owner.
+if grep -qE '^What changes for you: .*\[review: required\]\(' "$body_file" \
     && grep -qE '^[[:space:]]*[-*] \[[ xX]\] Owner read the diff' "$body_file"; then
     exit 0
 fi

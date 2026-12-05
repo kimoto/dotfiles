@@ -81,8 +81,13 @@ jobs:
 
           # Renovate bumps workflow pins every week and cannot carry the owner box.
           if [ "$AUTHOR" != 'renovate[bot]' ]; then
-            gh api "repos/$REPO/pulls/$PR" --jq .body >"$RUNNER_TEMP/body.md"
+            gh api "repos/$REPO/pulls/$PR" >"$RUNNER_TEMP/pr.json"
+            jq -r '.body // ""' "$RUNNER_TEMP/pr.json" >"$RUNNER_TEMP/body.md"
             : >"$RUNNER_TEMP/files"
+            # The files API lists at most 3000; past that, assume a sensitive path is in the rest.
+            if [ "$(jq .changed_files "$RUNNER_TEMP/pr.json")" -gt 3000 ]; then
+              echo '.github/workflows/ (more than 3000 files changed; the list is incomplete)' >"$RUNNER_TEMP/files"
+            fi
             # A moved file counts by its old path too; page by hand, --paginate can stop early.
             for page in $(seq 1 30); do
               names=$(gh api "repos/$REPO/pulls/$PR/files?per_page=100&page=$page" \
