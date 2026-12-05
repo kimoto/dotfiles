@@ -323,6 +323,36 @@ feat/x"
   [ "$(decision)" = deny ]
 }
 
+@test "lines hidden as binary, in a merge, or in a move still count" {
+  work=$(git -C "$REPO" rev-parse HEAD)
+  "$GATE" mark "$REPO" s1
+  printf '* -diff\n' >"$REPO/.gitattributes"
+  git -C "$REPO" add .gitattributes
+  big_commit hidden
+  pre_bash "git push"
+  [ "$(decision)" = deny ]
+
+  forget_stops
+  git -C "$REPO" reset -q --hard "$work"
+  git -C "$REPO" switch -q main
+  git -C "$REPO" commit -q --allow-empty -m "main moved"
+  git -C "$REPO" switch -q feat/x
+  git -C "$REPO" merge -q --no-commit main
+  seq 1 150 >"$REPO/in-merge.txt"
+  git -C "$REPO" add in-merge.txt
+  git -C "$REPO" commit -q -m merge
+  pre_bash "git push"
+  [ "$(decision)" = deny ]
+
+  forget_stops
+  git -C "$REPO" reset -q --hard "$work"
+  "$GATE" mark "$REPO" s1
+  git -C "$REPO" mv work.txt moved.txt
+  git -C "$REPO" commit -q -m move
+  pre_bash "git push"
+  [ "$(decision)" = deny ]
+}
+
 @test "a jq that ends its lines with CR LF, as jq.exe does, still gets a push denied" {
   mkdir "$TMP/shim"
   printf '#!/bin/sh\n"%s" "$@" | awk '"'"'{ printf "%%s\\r\\n", $0 }'"'"'\n' "$(command -v jq)" >"$TMP/shim/jq"
@@ -358,7 +388,7 @@ feat/x"
   [ "$(decision)" = deny ]
   r="$(reason)"
   [[ "$r" == *"150 changed lines on feat/x that no review has seen"* ]]
-  [[ "$r" == *"log -p $marked..feat/x\`"* ]]
+  [[ "$r" == *"log -p --diff-merges=remerge $marked..feat/x\`"* ]]
   [[ "$r" == *"\`$GATE mark $REPO s1\`"* ]]
   # How widely to look is the agent's call, and the skill says so.
   grep -q '最終的な差分を通しで' "$SKILL"
@@ -380,7 +410,7 @@ feat/x"
 @test "a branch name with shell syntax is quoted in the command to paste" {
   git -C "$REPO" switch -q -c 'x$(id)'
   pre_bash "git push"
-  [[ "$(reason)" == *'log -p x\$\(id\) --not --remotes'* ]]
+  [[ "$(reason)" == *'log -p --diff-merges=remerge x\$\(id\) --not --remotes'* ]]
 }
 
 @test "a mark without a session survives a mark made in another repo" {
@@ -400,7 +430,7 @@ feat/x"
   git -C "$q" -c user.name=t -c user.email=t@example.com commit -q -m init
   pre_bash "git push" "$q"
   r="$(reason)"
-  [[ "$r" == *"git -C $(printf '%q' "$q") log -p main"* ]]
+  [[ "$r" == *"git -C $(printf '%q' "$q") log -p --diff-merges=remerge main"* ]]
   [[ "$r" == *"mark $(printf '%q' "$q") s1"* ]]
 }
 

@@ -194,24 +194,32 @@ judge_branch() {
     if [ -z "$base" ] || git -C "$dir" merge-base --is-ancestor "$base" "$c" 2>/dev/null; then base=$c; fi
   done
 
-  # Work another branch brought in through the default branch is not this
-  # branch's to review. With no review point, only what no remote has counts.
+  # Counted from the review point, less what came in through the default
+  # branch. With no review point, or on the default branch itself, where a
+  # pull brings in work already pushed, only what no remote has counts.
   def=$(default_ref "$dir")
-  if [ -n "$def" ] && [ "refs/remotes/origin/$branch" != "$def" ]; then not=("$def"); fi
+  range=$now shown=$branch not=(--remotes)
   if [ -n "$base" ]; then
     range="$base..$now" shown="$base..$branch"
-  else
-    range=$now shown=$branch not=(--remotes)
+    if [ "refs/remotes/origin/$branch" != "$def" ]; then
+      not=()
+      [ -z "$def" ] || not=("$def")
+    fi
   fi
-  # Binary files count as nothing: numstat shows them as "-".
-  lines=$(git -C "$dir" log --no-merges --numstat --format= "$range" --not "${not[@]}" 2>/dev/null |
-    awk '$1 ~ /^[0-9]+$/ { n += $1 + $2 } END { print n + 0 }') || return 0
+  # A merge counts what it adds beyond its parents (remerge, git 2.36+). A
+  # file numstat cannot count (binary, or marked -diff by an attributes file)
+  # is over the budget by itself. --no-renames: a file moved into place counts
+  # whole. --max-count: a first push to an empty remote reads no further.
+  lines=$(git -C "$dir" log --diff-merges=remerge --no-renames --numstat --format= --max-count=200 \
+    "$range" --not ${not[@]+"${not[@]}"} 2>/dev/null |
+    awk -v over="$budget" '$1 ~ /^[0-9]+$/ { n += $1 + $2 } $1 == "-" { n += over + 1 } END { print n + 0 }') ||
+    return 0
   [ "$lines" -gt "$budget" ] || return 0
   [ "${#not[@]}" -eq 0 ] || shown="$shown --not ${not[*]}"
   mkdir -p "$pushed_dir" && printf '%s\n' "$now" >"$pushed"
   # %q: the agent pastes these commands; a fork can name a branch with shell
   # syntax, and a checkout path can hold a quote.
-  deny "This push publishes $lines changed lines on $branch that no review has seen, over the $budget-line budget (\`git -C $(printf '%q' "$dir") log -p $(printf '%q' "${shown%% *}")${shown#"${shown%% *}"}\`). Review them before they leave this machine, as $(skill_ref) says. Then run \`$(gate_cmd) mark $(printf '%q' "$dir") $session\` and push again. If these commits need no review (a revert), say why and push again." push_unreviewed
+  deny "This push publishes $lines changed lines on $branch that no review has seen, over the $budget-line budget (\`git -C $(printf '%q' "$dir") log -p --diff-merges=remerge $(printf '%q' "${shown%% *}")${shown#"${shown%% *}"}\`). Review them before they leave this machine, as $(skill_ref) says. Then run \`$(gate_cmd) mark $(printf '%q' "$dir") $session\` and push again. If these commits need no review (a revert), say why and push again." push_unreviewed
 }
 
 # git with any options (e.g. -C <dir>), then the push subcommand. A wrapper
