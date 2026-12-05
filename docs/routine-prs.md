@@ -75,6 +75,13 @@ ticking the box.
 Telling tighten from loosen is a judgement, not a machine check, so the routine
 states it, and writes `loosens` whenever it is unsure.
 
+One case is not left to judgement: a PR that changes what agents may do — the
+paths listed in `bin/check_review_level.sh` (workflows, agent settings and
+hooks, their installers, lefthook) — fails `require-checklist` unless it is
+`review: required` with the box. The opener fixes the body, not the check. The
+check runs from the base branch, so a PR cannot edit it away for itself.
+Renovate's PRs are exempt: they bump workflow pins and cannot carry the box.
+
 ## The first line of the body
 
 One short line in plain English, before the template:
