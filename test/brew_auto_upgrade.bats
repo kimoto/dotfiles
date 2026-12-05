@@ -28,7 +28,20 @@ esac
 [ "$1" = update ] && exit "${STUB_UPDATE_RC:-0}"
 exit 0
 STUBEOF
-  chmod +x "$STUB/brew"
+  # A stub bat too: the job refreshes bat's cache, and the real one is the
+  # machine's own.
+  cat >"$STUB/bat" <<'STUBEOF'
+#!/bin/bash
+case "$1" in
+  --config-dir) echo "$TMP/bat-config" ;;
+  --cache-dir) echo "$TMP/bat-cache" ;;
+  cache) echo "bat $*" >>"$CALLS" ;;
+esac
+STUBEOF
+  export TMP
+  mkdir -p "$TMP/bat-config" "$TMP/bat-cache"
+  touch "$TMP/bat-cache/metadata.yaml"
+  chmod +x "$STUB/brew" "$STUB/bat"
   PATH="$STUB:$PATH"
 }
 
@@ -52,6 +65,12 @@ teardown() {
   [ "$output" = 0 ]
   run grep -c -- '--cask' "$CALLS"
   [ "$output" = 0 ]
+}
+
+@test "refreshes bat's cache after the upgrade, which would break cat" {
+  STUB_FORMULAE="bat" run "$SCRIPT"
+  [ "$status" -eq 0 ]
+  [ "$(grep -n '^brew install' "$CALLS" | cut -d: -f1)" -lt "$(grep -n '^bat cache' "$CALLS" | cut -d: -f1)" ]
 }
 
 @test "stamps success, so the startup check can trust it" {
