@@ -16,10 +16,10 @@ HANDOFF=$(guarded claude_handoff.sh)
 # Its stock 200K minimum would summarize work the handoff notice has not yet
 # flagged, so it starts at that notice's first threshold (WARN_TOKENS in
 # claude_context_check.sh; a test keeps the two equal).
-IDLE_MIN=200000
+IDLE_MIN=300000
 # Minimums earlier installs wrote: still ours, so install moves them to
 # IDLE_MIN and --uninstall removes them, instead of keeping them as hand-set.
-IDLE_MIN_EARLIER="400000 250000"
+IDLE_MIN_EARLIER="400000 250000 200000"
 
 settings_open "$@"
 
