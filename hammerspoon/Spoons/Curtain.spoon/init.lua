@@ -810,7 +810,8 @@ function obj:doneEarly(fromKey)
    if s.deadline then
       self:finish()
    else
-      self:log("done", "paused " .. L.left(0, s.paused) .. (s.lifts and s.lifts > 0 and (" 延長" .. s.lifts .. "回") or ""))
+      local lifts = (s.lifts and s.lifts > 0) and (" 延長" .. s.lifts .. "回") or ""
+      self:log("done", "paused " .. L.left(0, s.paused) .. lifts)
       self:dropPause("done")
    end
    hs.alert.show("おつかれさまでした（終わりを消しました）")
