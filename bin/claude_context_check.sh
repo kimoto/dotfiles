@@ -20,12 +20,13 @@
 # ⚠️ Never fails a turn — every path exits 0.
 set -u
 
-# 200K: a project thread starts near 105-120K (system prompt and tools), and
-# calls past 200K were a quarter of the cost while the notice at 250K came too
-# late to cut it. 300K: stop starting new work, well before compact (~800K on a
-# 1M model in a cloud session) and the length where published long-context
-# results show clear losses (~800K).
-WARN_TOKENS="${CLAUDE_CONTEXT_WARN_TOKENS:-200000 300000}"
+# 300K: a project thread starts near 105-120K (system prompt and tools), so a
+# notice at 200K left only ~100K of work: threads reached it in minutes and
+# handed off in chains, each new thread paying its start-up again. Past 300K a
+# handoff pays for itself within 11-15 turns. 400K: stop starting new work, well
+# before compact (~800K on a 1M model in a cloud session) and the length where
+# published long-context results show clear losses (~800K).
+WARN_TOKENS="${CLAUDE_CONTEXT_WARN_TOKENS:-300000 400000}"
 STATE_DIR="${CLAUDE_CONTEXT_CHECK_STATE:-${XDG_STATE_HOME:-$HOME/.local/state}/claude-context}"
 
 command -v jq >/dev/null 2>&1 || exit 0
@@ -67,12 +68,14 @@ size="$(( used / 1000 ))k"
 if [ "$level" -eq 1 ]; then
   user="コンテキスト ${size}。区切りで次のセッションへの仕切り直しを検討"
   model="★コンテキストが ${size} トークンに達した。今の作業は止めずに続け、"
-  model="${model}次に区切りが付いた返答の末尾で一行、仕切り直しを提案する: "
+  model="${model}残りが短い作業はこのまま終える（新しいセッションは立ち上げに費用がかかる）。"
+  model="${model}長い作業が残る時だけ、次に区切りが付いた返答の末尾で一行、仕切り直しを提案する: "
   model="${model}handoff skill で次のセッションに貼る引き継ぎプロンプトを作る。"
 else
   user="コンテキスト ${size}。今の作業単位を閉じたら仕切り直し"
   model="★コンテキストが ${size} トークン。新しい大きな作業は始めない。"
-  model="${model}今の作業単位を閉じたら handoff skill を実行し、引き継ぎプロンプトを渡して仕切り直しを勧める。"
+  model="${model}残りが短い作業はこのまま終える。長い作業が残るなら、今の作業単位を閉じたら "
+  model="${model}handoff skill を実行し、引き継ぎプロンプトを渡して仕切り直しを勧める。"
   model="${model}自動 compact は会話を要約に置き換え、細部が黙って落ちる。"
 fi
 

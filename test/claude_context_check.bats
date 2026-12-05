@@ -37,34 +37,41 @@ check() {
 }
 
 @test "below the first threshold says nothing" {
-  turn 190000
+  turn 290000
   check
   [ "$status" -eq 0 ]
   [ -z "$output" ]
 }
 
-@test "crossing 200K tells both the person and the model, naming handoff" {
-  turn 210000
+@test "crossing 300K tells both the person and the model, naming handoff" {
+  turn 310000
   check
   [ "$status" -eq 0 ]
-  printf '%s' "$output" | jq -e '.systemMessage | contains("210k")' >/dev/null
+  printf '%s' "$output" | jq -e '.systemMessage | contains("310k")' >/dev/null
   printf '%s' "$output" | jq -e '.hookSpecificOutput.hookEventName == "UserPromptSubmit"' >/dev/null
   printf '%s' "$output" | jq -e '.hookSpecificOutput.additionalContext | contains("handoff")' >/dev/null
 }
 
 @test "each threshold speaks once per climb" {
-  turn 210000
+  turn 310000
   check
   [ -n "$output" ]
-  turn 230000
+  turn 330000
   check
   [ -z "$output" ]
 }
 
-@test "crossing 300K speaks again, with the firmer notice" {
-  turn 210000
-  check
+# Most of a thread's work fits before the notice; when little is left, finishing beats a new thread.
+@test "the notice lets short remaining work finish in place" {
   turn 310000
+  check
+  printf '%s' "$output" | jq -e '.hookSpecificOutput.additionalContext | contains("残りが短い作業")' >/dev/null
+}
+
+@test "crossing 400K speaks again, with the firmer notice" {
+  turn 310000
+  check
+  turn 410000
   check
   printf '%s' "$output" | jq -e '.hookSpecificOutput.additionalContext
     | contains("新しい大きな作業は始めない")' >/dev/null
@@ -72,12 +79,12 @@ check() {
 
 # After compact or /clear the size drops; the next climb must warn again.
 @test "a drop below the threshold re-arms it" {
-  turn 210000
+  turn 310000
   check
   turn 50000
   check
   [ -z "$output" ]
-  turn 210000
+  turn 310000
   check
   [ -n "$output" ]
 }
@@ -90,7 +97,7 @@ check() {
 }
 
 @test "a half-written last line does not hide the turn before it" {
-  turn 210000
+  turn 310000
   printf '{"type":"assistant","mess' >>"$TRANSCRIPT"
   check
   [ -n "$output" ]
@@ -100,7 +107,7 @@ check() {
 @test "the compact window does not move the thresholds" {
   mkdir -p "$HOME/.claude"
   printf '{"autoCompactWindow": 1000000}\n' >"$SETTINGS"
-  turn 210000
+  turn 310000
   CLAUDE_CODE_AUTO_COMPACT_WINDOW=900000 CLAUDE_AUTOCOMPACT_PCT_OVERRIDE=80 \
     run sh -c "printf '%s' '$PAYLOAD' | '$HANDLER'"
   [ -n "$output" ]
@@ -113,7 +120,7 @@ check() {
 }
 
 @test "each session keeps its own state" {
-  turn 210000
+  turn 310000
   check
   run sh -c "printf '%s' '{\"session_id\":\"s-2\",\"transcript_path\":\"$TRANSCRIPT\"}' | '$HANDLER'"
   [ -n "$output" ]
@@ -158,9 +165,9 @@ check() {
 
 @test "installer leaves a hand-set idle compaction minimum alone" {
   mkdir -p "$HOME/.claude"
-  printf '{"env": {"CLAUDE_CODE_IDLE_COMPACT_MIN_TOKENS": "300000"}}\n' >"$SETTINGS"
+  printf '{"env": {"CLAUDE_CODE_IDLE_COMPACT_MIN_TOKENS": "350000"}}\n' >"$SETTINGS"
   run "$INSTALLER"
-  [ "$(jq -r '.env.CLAUDE_CODE_IDLE_COMPACT_MIN_TOKENS' "$SETTINGS")" = 300000 ]
+  [ "$(jq -r '.env.CLAUDE_CODE_IDLE_COMPACT_MIN_TOKENS' "$SETTINGS")" = 350000 ]
 }
 
 @test "installer moves a minimum an earlier install wrote to the current threshold" {
@@ -195,9 +202,9 @@ check() {
   [ "$status" -eq 0 ]
   [ "$(jq 'has("env")' "$SETTINGS")" = false ]
 
-  printf '{"env": {"CLAUDE_CODE_IDLE_COMPACT_MIN_TOKENS": "300000", "FOO": "1"}}\n' >"$SETTINGS"
+  printf '{"env": {"CLAUDE_CODE_IDLE_COMPACT_MIN_TOKENS": "350000", "FOO": "1"}}\n' >"$SETTINGS"
   run "$INSTALLER" --uninstall
-  [ "$(jq -r '.env.CLAUDE_CODE_IDLE_COMPACT_MIN_TOKENS' "$SETTINGS")" = 300000 ]
+  [ "$(jq -r '.env.CLAUDE_CODE_IDLE_COMPACT_MIN_TOKENS' "$SETTINGS")" = 350000 ]
   [ "$(jq -r '.env.FOO' "$SETTINGS")" = 1 ]
 }
 
