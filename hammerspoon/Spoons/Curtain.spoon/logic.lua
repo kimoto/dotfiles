@@ -76,12 +76,24 @@ end
 M.DONE = "終わった"
 function M.can_finish(from) return not M.auto_from(from) end
 -- Enter and the number keys count only this long after the curtain came up, so a key that was
--- being typed as it appears neither removes the end nor extends it by accident.
+-- being typed as it appears neither removes the end nor extends it by accident. Hands that were
+-- already still (no input for KEY_IDLE_SECONDS before it came up) were typing nothing, so they wait
+-- only KEY_MIN_SECONDS, about a reflex, for a key meant for what was on screen. A longer stillness
+-- (GONE_SECONDS: away, or a Mac waking from sleep) gets the full wait, for the keys typed to get back in.
 M.KEY_GRACE_SECONDS = 3
-function M.keys_ready(shown_for) return shown_for >= M.KEY_GRACE_SECONDS end
+M.KEY_IDLE_SECONDS = 1
+M.KEY_MIN_SECONDS = 0.5
+function M.key_wait(idle_before)
+   idle_before = idle_before or 0
+   local still = idle_before >= M.KEY_IDLE_SECONDS and idle_before < M.GONE_SECONDS
+   return still and M.KEY_MIN_SECONDS or M.KEY_GRACE_SECONDS
+end
+function M.keys_ready(shown_for, idle_before) return shown_for >= M.key_wait(idle_before) end
 -- Whole seconds until the keys count, for the line a key pressed too early shows: without it the
 -- press does nothing visible, and the owner presses again and again until one lands.
-function M.grace_left(shown_for) return math.max(0, math.ceil(M.KEY_GRACE_SECONDS - shown_for)) end
+function M.grace_left(shown_for, idle_before)
+   return math.max(0, math.ceil(M.key_wait(idle_before) - shown_for))
+end
 
 -- Each lift for the same end makes the next hold longer: 5, 10, 15 … seconds, up to 30. The weight
 -- is on going on again and again, not on an answer, so an honest "side track" costs no more than

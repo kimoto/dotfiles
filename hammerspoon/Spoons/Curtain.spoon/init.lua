@@ -211,9 +211,9 @@ end
 
 -- A key that will act, pressed before the keys count, says when it will; then the hint comes back.
 function obj:tooSoon(shownFor, name)
-   self:setText("あと " .. L.grace_left(shownFor) .. " 秒で " .. name .. " が効きます")
+   self:setText("あと " .. L.grace_left(shownFor, self.idleAtShow) .. " 秒で " .. name .. " が効きます")
    if self.graceTimer then self.graceTimer:stop() end
-   self.graceTimer = hs.timer.doAfter(L.KEY_GRACE_SECONDS - shownFor, function()
+   self.graceTimer = hs.timer.doAfter(L.key_wait(self.idleAtShow) - shownFor, function()
       self.graceTimer = nil
       if self.s.shown and not self.holdTimer then self:setText(self:hint()) end
    end)
@@ -358,6 +358,7 @@ function obj:show(redraw)
    if not redraw then
       self.keysDown, self.escSpent, self.typed = {}, nil, 0
       self.shownAt = hs.timer.absoluteTime() / 1e9
+      self.idleAtShow = hs.host.idleTime()
    end
    -- A half-built curtain (an error on the second screen, or no screen at all just after wake)
    -- would swallow keys over a screen that is not covered.
@@ -444,7 +445,7 @@ function obj:makeEscTap()
          local isRepeat = e:getProperty(hs.eventtap.event.properties.keyboardEventAutorepeat) ~= 0
          -- Only a fresh press: Enter held from the app underneath when the curtain came up repeats.
          local shownFor = hs.timer.absoluteTime() / 1e9 - (self.shownAt or 0)
-         local ready = L.keys_ready(shownFor)
+         local ready = L.keys_ready(shownFor, self.idleAtShow)
          if isDown and not isRepeat and not ready then
             local name = (ENTER[code] and L.can_finish(self.s.from) and "Enter")
                or (DIGITS[code] and (self.asking or self:quick()) and "数字キー")
