@@ -16,7 +16,7 @@ apply = ['fzf-source']
 
 [plugins.evalcache]
 github = 'mroth/evalcache'
-rev = 'd6973f8c3ecde3eabd75c17b47e2222e24ab3e87' # master
+rev = '7479c02bb524801bb898f7447ea14fd4f5478fa9' # master
 apply = ['source']
 
 # Replace _evalcache with a no-fork variant (upstream forks md5 per call just
