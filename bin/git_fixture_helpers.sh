@@ -15,7 +15,7 @@
 
 # isolate_git_env: drop every repo-scoped git variable git hands to a hook, so
 # git commands fall back to discovery from the cwd, and turn off commit signing
-# and the machine-wide secret-scan hook for everything the suite runs.
+# and the machine-wide secret-scan and privacy hooks for everything the suite runs.
 #
 # Signing: this repo's own .gitconfig sets commit.gpgsign = true and
 # .gitconfig.default_user names a signing key, and mklink.sh symlinks both into
@@ -43,10 +43,12 @@ isolate_git_env() {
     GIT_QUARANTINE_PATH GIT_INTERNAL_SUPER_PREFIX \
     GIT_CONFIG_PARAMETERS GIT_AUTHOR_NAME GIT_AUTHOR_EMAIL GIT_AUTHOR_DATE \
     GIT_COMMITTER_NAME GIT_COMMITTER_EMAIL GIT_COMMITTER_DATE
-  export GIT_CONFIG_COUNT=3
+  export GIT_CONFIG_COUNT=5
   export GIT_CONFIG_KEY_0=commit.gpgsign GIT_CONFIG_VALUE_0=false
   export GIT_CONFIG_KEY_1=tag.gpgsign GIT_CONFIG_VALUE_1=false
   export GIT_CONFIG_KEY_2=hook.dotfiles-gitleaks.enabled GIT_CONFIG_VALUE_2=false
+  export GIT_CONFIG_KEY_3=hook.claude-privacy-commit.enabled GIT_CONFIG_VALUE_3=false
+  export GIT_CONFIG_KEY_4=hook.claude-privacy-push.enabled GIT_CONFIG_VALUE_4=false
 }
 
 # fixture_tmpdir: a throwaway directory whose path is already resolved. macOS
@@ -57,4 +59,18 @@ isolate_git_env() {
 # without one, which would leave the guard in the bats file unable to steer it.
 fixture_tmpdir() {
   (cd "$(mktemp -d "${TMPDIR:-/tmp}/fixture.XXXXXXXX")" && pwd -P)
+}
+
+# fake_git_version <x.y.z>: put a git on PATH that reports that version and
+# otherwise runs the real one, so both sides of the 2.54 cut (config-based
+# hooks) run anywhere. Writes under $TMP; prints the directory to prepend.
+fake_git_version() {
+  local real_git
+  real_git=$(command -v git)
+  mkdir -p "$TMP/shim-$1"
+  # shellcheck disable=SC2016 # $1 and $@ belong to the shim, not to this shell
+  printf '#!/bin/sh\n[ "$1" = --version ] && { echo "git version %s"; exit 0; }\nexec %s "$@"\n' \
+    "$1" "$real_git" >"$TMP/shim-$1/git"
+  chmod +x "$TMP/shim-$1/git"
+  echo "$TMP/shim-$1"
 }

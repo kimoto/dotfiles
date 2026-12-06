@@ -155,6 +155,81 @@ bash_hook() {
   [ ! -e "$ASKED" ]
 }
 
+# git_hooks_on <events...>: register git_hook_claude_privacy.sh in $REPO for
+# those events under the names .gitconfig ships, link it into ~/bin as
+# mklink.sh does, and undo isolate_git_env's switch-off of those names.
+git_hooks_on() {
+  local e name
+  for e in "$@"; do
+    name=commit
+    [ "$e" = pre-push ] && name=push
+    git -C "$REPO" config "hook.claude-privacy-$name.command" "git_hook_claude_privacy.sh $e"
+    git -C "$REPO" config "hook.claude-privacy-$name.event" "$e"
+  done
+  mkdir -p "$HOME/bin"
+  ln -sf "$REPO_ROOT/bin/git_hook_claude_privacy.sh" "$HOME/bin/git_hook_claude_privacy.sh"
+  export GIT_CONFIG_VALUE_3=true GIT_CONFIG_VALUE_4=true
+}
+
+# hook_on_git <version> <command>: bash_hook with git reporting that version.
+hook_on_git() {
+  PATH="$(fake_git_version "$1"):$PATH" bash_hook "$2"
+}
+
+@test "commit and push: left to git's own hook on Git 2.54+" {
+  mkrepo o/pub
+  visibility o pub public
+  printf 'secretword\n' >"$REPO/a.txt"
+  git -C "$REPO" add a.txt
+  git -C "$REPO" -c user.name=t -c user.email=t@example.com commit -q -m "add a"
+  git_hooks_on commit-msg pre-push
+  hook_on_git 2.54.0 "git commit -m \"about the secretword\" && git push"
+  [ "$status" -eq 0 ]
+  [ ! -e "$ASKED" ]
+  # A push's -n is a dry run, not a skipped hook.
+  hook_on_git 2.54.0 "git push -n"
+  [ "$status" -eq 0 ]
+  [ ! -e "$ASKED" ]
+}
+
+@test "commit and push: judged here when git will not run its hook" {
+  mkrepo o/pub
+  visibility o pub public
+  printf 'secretword\n' >"$REPO/a.txt"
+  git -C "$REPO" add a.txt
+  git -C "$REPO" -c user.name=t -c user.email=t@example.com commit -q -m "add a"
+  git_hooks_on commit-msg pre-push
+  for c in "git commit --no-verify -m \"the secretword\"" "git commit -nm \"the secretword\"" \
+    "git commit --no-verif -m \"the secretword\"" "git push --no-ver" \
+    "git commit -m x && git push --no-verify" \
+    "git -c hook.claude-privacy-push.enabled=false push" "CLAUDECODE= git push" \
+    "HOME=/tmp git push" "PRIVACY_JUDGE=true git push" "export GIT_CONFIG_GLOBAL=/dev/null; git push" \
+    "git push '--no-verify'"; do
+    hook_on_git 2.54.0 "$c"
+    [ "$status" -eq 2 ] || { echo "passed: $c"; false; }
+  done
+  hook_on_git 2.43.0 "git commit -m \"the secretword\""
+  [ "$status" -eq 2 ]
+}
+
+@test "push: judged here when only the commit hook is registered, or the push hook is off" {
+  mkrepo o/pub
+  visibility o pub public
+  printf 'secretword\n' >"$REPO/a.txt"
+  git -C "$REPO" add a.txt
+  git -C "$REPO" -c user.name=t -c user.email=t@example.com commit -q -m "add a"
+  git_hooks_on commit-msg
+  hook_on_git 2.54.0 "git push"
+  [ "$status" -eq 2 ]
+  git_hooks_on commit-msg pre-push
+  GIT_CONFIG_VALUE_4=false hook_on_git 2.54.0 "git push"
+  [ "$status" -eq 2 ]
+  # Registered and on, but ~/bin not linked: .gitconfig's command does nothing.
+  rm "$HOME/bin/git_hook_claude_privacy.sh"
+  hook_on_git 2.54.0 "git push"
+  [ "$status" -eq 2 ]
+}
+
 @test "a repo whose visibility GitHub does not answer counts as not public" {
   mkrepo o/unknown
   printf 'secretword\n' >"$REPO/a.txt"

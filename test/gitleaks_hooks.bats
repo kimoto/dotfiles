@@ -229,18 +229,6 @@ commit_scan() {
   [ "$status" -eq 0 ]
 }
 
-# fake_git_version <x.y.z>: put a git on PATH that reports that version and
-# otherwise runs the real one, so both sides of the 2.54 cut run anywhere.
-fake_git_version() {
-  local real_git
-  real_git=$(command -v git)
-  mkdir -p "$TMP/shim-$1"
-  printf '#!/bin/sh\n[ "$1" = --version ] && { echo "git version %s"; exit 0; }\nexec %s "$@"\n' \
-    "$1" "$real_git" >"$TMP/shim-$1/git"
-  chmod +x "$TMP/shim-$1/git"
-  echo "$TMP/shim-$1"
-}
-
 @test "commit: defers to git's own hook on Git 2.54+" {
   command -v gitleaks >/dev/null || skip "gitleaks not installed"
   mkrepo
