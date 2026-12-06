@@ -203,7 +203,7 @@ hook_on_git() {
     "git commit --no-verif -m \"the secretword\"" "git push --no-ver" \
     "git commit -m x && git push --no-verify" \
     "git -c hook.claude-privacy-push.enabled=false push" "CLAUDECODE= git push" \
-    "HOME=/tmp git push" "PRIVACY_JUDGE=true git push" "export GIT_CONFIG_GLOBAL=/dev/null; git push" \
+    "HOME=elsewhere git push" "PRIVACY_JUDGE=true git push" "export GIT_CONFIG_GLOBAL=/dev/null; git push" \
     "git push '--no-verify'"; do
     hook_on_git 2.54.0 "$c"
     [ "$status" -eq 2 ] || { echo "passed: $c"; false; }
