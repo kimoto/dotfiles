@@ -18,11 +18,13 @@
 # path at 104 bytes, and its $TMPDIR (/var/folders/...) already takes half.
 # Without a tmux there is no server to keep apart, and a test that will skip
 # leaves no directory behind; the sweep then has nothing to do.
+# _TMUX_PRIVATE_PARENT (default /tmp) moves the directory, for a test that must
+# look at where it is made without other tests' directories in the way.
 private_tmux_tmpdir() {
   _TMUX_PRIVATE_DIR=""
   command -v tmux >/dev/null 2>&1 || return 0
   _tmux_prune_fences
-  _TMUX_PRIVATE_DIR="$(mktemp -d /tmp/tmx.XXXXXX)" || {
+  _TMUX_PRIVATE_DIR="$(mktemp -d "${_TMUX_PRIVATE_PARENT:-/tmp}/tmx.XXXXXX")" || {
     echo "CI error: cannot create a private TMUX_TMPDIR" >&2
     return 1
   }

@@ -182,12 +182,13 @@ no_live_pid() {
 }
 
 @test "without a tmux on PATH, no private directory is made" {
-  local before after
-  before="$(find /tmp/ -maxdepth 1 -name 'tmx.*' | sort)"
-  PATH="$BATS_TEST_TMPDIR/empty" private_tmux_tmpdir
-  after="$(find /tmp/ -maxdepth 1 -name 'tmx.*' | sort)"
+  # Its own parent, not /tmp: tests running in parallel make and remove their
+  # own /tmp/tmx.* meanwhile, so a before/after listing of /tmp differs for
+  # reasons that have nothing to do with this call.
+  mkdir "$BATS_TEST_TMPDIR/parent"
+  _TMUX_PRIVATE_PARENT="$BATS_TEST_TMPDIR/parent" PATH="$BATS_TEST_TMPDIR/empty" private_tmux_tmpdir
   [ -z "$_TMUX_PRIVATE_DIR" ]
-  [ "$before" = "$after" ]
+  [ -z "$(ls -A "$BATS_TEST_TMPDIR/parent")" ]
   _TMUX_PRIVATE_DIR="$DIR"
 }
 
