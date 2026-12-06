@@ -201,9 +201,7 @@ collect() {
   fi
   [ -n "$kind" ] || exit 0
 
-  # The repo is where git runs: each cd before it, then its -C. Reading only
-  # the session's directory judged a private repo by the public one it sat in,
-  # and let a cd into a public repo through unread.
+  # The repo is where git runs: each cd before it, then its -C.
   dir=${cwd:-.}
   local before
   before=$(sed -E "s/${starts}(git|gh)[[:space:]].*//" <<<"$bare")
