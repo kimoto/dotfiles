@@ -20,7 +20,6 @@ setup() {
 }
 
 teardown() {
-  chmod -R u+w "$TMP" 2>/dev/null
   rm -rf "$TMP"
 }
 
@@ -31,10 +30,18 @@ call() {
     "$CHECK"
 }
 
-# mcp <tool> <body>: run the hook on one MCP call.
+# mcp <tool> <body>: run the hook on one MCP call in $REPO.
 mcp() {
-  jq -cn --arg t "$1" --arg b "$2" \
-    '{hook_event_name: "PreToolUse", session_id: "s1", tool_name: $t, tool_input: {owner: "o", repo: "r", body: $b}}' |
+  jq -cn --arg t "$1" --arg b "$2" --arg d "$REPO" \
+    '{hook_event_name: "PreToolUse", session_id: "s1", cwd: $d, tool_name: $t,
+      tool_input: {owner: "o", repo: "r", body: $b}}' |
+    "$CHECK"
+}
+
+# described <description>: run the hook on `git push` with that description.
+described() {
+  jq -cn --arg d "$REPO" --arg w "$1" \
+    '{session_id: "s1", cwd: $d, tool_name: "Bash", tool_input: {command: "git push", description: $w}}' |
     "$CHECK"
 }
 
@@ -67,6 +74,33 @@ each_stopped() {
   stopped
 }
 
+@test "a push after new commits on another branch is stopped again" {
+  git -C "$REPO" branch feat
+  run call Bash "git push origin feat"
+  stopped
+  git -C "$REPO" switch -q feat
+  git -C "$REPO" -c user.name=t -c user.email=t@example.com commit -q --allow-empty -m more
+  git -C "$REPO" switch -q -
+  run call Bash "git push origin feat"
+  stopped
+}
+
+@test "a retry with a reworded description passes" {
+  run described "Push"
+  stopped
+  run described "Push the branch"
+  passed
+}
+
+@test "outside a git repo the stop still happens once" {
+  REPO="$TMP/plain"
+  mkdir -p "$REPO"
+  run call Bash "git push"
+  stopped
+  run call Bash "git push"
+  passed
+}
+
 @test "a changed body is stopped again" {
   run call Bash 'gh pr create --title t --body "one"'
   stopped
@@ -83,7 +117,8 @@ each_stopped() {
 
 @test "pushes are stopped however the line ends" {
   each_stopped Bash "git push" "git push;echo ok" "git push&&echo ok" "(git push)" \
-    "git push>/dev/null" "git -C dir push origin main" 'git push && gh pr create --title t --body "b"'
+    "git push>/dev/null" "gh repo sync o/fork" "git -C dir push origin main" \
+    'git push && gh pr create --title t --body "b"'
 }
 
 @test "gh writes are stopped, flags anywhere" {
@@ -107,7 +142,8 @@ each_stopped() {
 @test "reads and local commands pass" {
   local c
   for c in "git status" "git commit -m x" "gh pr view 3" "gh pr list" "gh api repos/o/r/pulls" \
-    "git log --oneline" "echo github" "mygit push" "git pushy" 'gh pr list --search "create"'; do
+    "git log --oneline" "echo github" "mygit push" "git pushy" 'gh pr list --search "create"' \
+    "gh api repos/o/r/pulls | jq -f q.jq"; do
     run call Bash "$c"
     passed || { echo "stopped: $c"; return 1; }
   done
@@ -116,7 +152,7 @@ each_stopped() {
 @test "a GitHub MCP write is stopped, and again with a new body; a read passes" {
   local t
   for t in create_pull_request add_issue_comment issue_write update_pull_request merge_pull_request \
-    push_files delete_file; do
+    push_files delete_file resolve_review_thread create_thread; do
     run mcp "mcp__github__$t" one
     stopped || { echo "not stopped: $t"; return 1; }
   done
@@ -138,8 +174,8 @@ each_stopped() {
 }
 
 @test "with no place to record the stop, the call passes" {
-  mkdir -p "$XDG_STATE_HOME"
-  chmod a-w "$XDG_STATE_HOME"
+  # A file where the directory goes: mkdir fails even for root.
+  : >"$XDG_STATE_HOME"
   run call Bash "git push"
   passed
 }
@@ -154,4 +190,17 @@ each_stopped() {
   done
   run "$REPO_ROOT/bin/install_claude_secret_scan_hook.sh" --uninstall
   jq -e '.hooks.PreToolUse == null' "$HOME/.claude/settings.json" >/dev/null
+}
+
+@test "records older than a day are cleared, newer ones kept" {
+  run call Bash "git push"
+  stopped
+  local dir="$XDG_STATE_HOME/claude-privacy-bump"
+  : >"$dir/old"
+  touch -t 202001010000 "$dir/old"
+  : >"$dir/new"
+  run call Bash "gh pr create -t x -b y"
+  stopped
+  [ ! -e "$dir/old" ]
+  [ -e "$dir/new" ]
 }
