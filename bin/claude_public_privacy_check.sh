@@ -141,6 +141,19 @@ gh_write_targets() {
   done <<<"$calls"
 }
 
+# join_dir <from> <to>: where `cd <to>` lands from <from>, ~ and $HOME expanded.
+join_dir() {
+  local to=$2
+  # The patterns are the command's own unexpanded text, so they stay quoted.
+  # shellcheck disable=SC2088,SC2016
+  case "$to" in
+    "~" | "~/"*) to=$HOME${to#\~} ;;
+    '$HOME' | '$HOME/'*) to=$HOME${to#\$HOME} ;;
+    '${HOME}' | '${HOME}/'*) to=$HOME${to#\$\{HOME\}} ;;
+  esac
+  case "$to" in /* | [A-Za-z]:[/\\]*) printf '%s\n' "$to" ;; *) printf '%s/%s\n' "$1" "$to" ;; esac
+}
+
 # collect: print the text this call would publish; exit 0 when it publishes
 # nothing to a public repo.
 collect() {
@@ -188,8 +201,17 @@ collect() {
   fi
   [ -n "$kind" ] || exit 0
 
-  dir=$(grep -oE 'git[[:space:]]+-C[[:space:]]+[^[:space:];&|]+' <<<"$bare" | head -n 1 | awk '{print $3}')
-  case "$dir" in "") dir=${cwd:-.} ;; /* | [A-Za-z]:[/\\]*) ;; *) dir="${cwd:-.}/$dir" ;; esac
+  # The repo is where git runs: each cd before it, then its -C. Reading only
+  # the session's directory judged a private repo by the public one it sat in,
+  # and let a cd into a public repo through unread.
+  dir=${cwd:-.}
+  local before
+  before=$(sed -E "s/${starts}(git|gh)[[:space:]].*//" <<<"$bare")
+  while IFS= read -r f; do
+    [ -n "$f" ] && dir=$(join_dir "$dir" "$f")
+  done < <(grep -oE "${starts}cd[[:space:]]+[^[:space:];&|()]+" <<<"$before" | sed -E 's/.*cd[[:space:]]+//')
+  f=$(grep -oE 'git[[:space:]]+-C[[:space:]]+[^[:space:];&|]+' <<<"$bare" | head -n 1 | awk '{print $3}')
+  [ -z "$f" ] || dir=$(join_dir "$dir" "$f")
   root=$(git -C "$dir" rev-parse --show-toplevel 2>/dev/null)
   [ -n "$root" ] || [ "$kind" = gh ] || exit 0
   [ -z "$root" ] || target=$(owner_repo "$(git -C "$root" remote get-url origin 2>/dev/null)")

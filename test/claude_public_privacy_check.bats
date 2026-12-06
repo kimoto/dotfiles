@@ -30,9 +30,10 @@ visibility() {
   printf '%s\n' "$3" >"$XDG_STATE_HOME/public-privacy-check/$1%$2"
 }
 
-# mkrepo <owner/repo>: a repo whose origin is that GitHub repo, one commit in.
+# mkrepo <owner/repo> [dir]: a repo whose origin is that GitHub repo, one commit
+# in, at dir ($TMP/repo by default).
 mkrepo() {
-  REPO="$TMP/repo"
+  REPO="${2:-$TMP/repo}"
   mkdir -p "$REPO"
   git -C "$REPO" init -q
   git -C "$REPO" remote add origin "https://github.com/$1.git"
@@ -151,6 +152,24 @@ bash_hook() {
   [ "$status" -eq 0 ]
   [ ! -e "$ASKED" ]
   hook '{"tool_name":"mcp__github__create_pull_request","tool_input":{"owner":"o","repo":"priv","body":"secretword"}}'
+  [ "$status" -eq 0 ]
+  [ ! -e "$ASKED" ]
+}
+
+@test "commit: the repo a cd moves into decides, not the session's directory" {
+  mkrepo o/pub "$HOME/pub"
+  visibility o pub public
+  mkrepo o/priv "$HOME/priv"
+  visibility o priv private
+  bash_hook "cd $HOME/pub && git commit -m \"about the secretword\""
+  [ "$status" -eq 2 ]
+  bash_hook "cd ~/pub; git commit -m \"about the secretword\""
+  [ "$status" -eq 2 ]
+  bash_hook "git -C ~/pub commit -m \"about the secretword\""
+  [ "$status" -eq 2 ]
+  REPO="$HOME/pub"
+  rm -f "$ASKED"
+  bash_hook "cd $HOME/priv && git commit -m \"about the secretword\""
   [ "$status" -eq 0 ]
   [ ! -e "$ASKED" ]
 }
