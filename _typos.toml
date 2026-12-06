@@ -11,6 +11,6 @@ fpr = "fpr"
 ot = "ot"
 
 [files]
-# Base64 key data, not prose. The no-argument walk skips it only because it is
-# hidden, so a commit or `lefthook run --all-files` that names it went red.
-extend-exclude = [".public_key.asc"]
+# Key data, not prose. The no-argument walk skips .public_key.asc only because
+# it is hidden, so a commit or `lefthook run --all-files` that names it went red.
+extend-exclude = [".public_key.asc", "claudecode/transcript-recipient.txt"]
