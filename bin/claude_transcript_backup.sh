@@ -8,8 +8,8 @@
 #
 # Usage: claude_transcript_backup.sh [--final]   (hook JSON on stdin)
 #   From the Stop hook: sends when the transcript changed since the last
-#   good send and the last try was 30 minutes ago or more. --final
-#   (SessionEnd) skips the 30 minutes and waits for a send still running.
+#   good send and the last try was 5 minutes ago or more. --final
+#   (SessionEnd) skips the 5 minutes and waits for a send still running.
 #
 # Returns at once: the work runs detached with every descriptor closed, so
 # no turn waits on gzip, age or the network (latency.md: the transfer is the
@@ -21,11 +21,12 @@
 # ⚠️ The token goes to curl on stdin, never in argv (security.md).
 set -uo pipefail
 
-# 30 minutes: a reclaimed container loses at most that much, and a long
-# session uploads its whole transcript about 50 times a day, not per turn.
+# 5 minutes: close to live, as the owner asked, so a reclaimed container loses
+# at most that much; still not per turn, which a busy session would turn into
+# thousands of whole-transcript uploads a day. Each upload overwrites one key.
 # A failed send waits as long, so a receiver that is down is not sent the
 # whole transcript at every turn.
-INTERVAL_S=${CLAUDE_TRANSCRIPT_BACKUP_INTERVAL_S:-1800}
+INTERVAL_S=${CLAUDE_TRANSCRIPT_BACKUP_INTERVAL_S:-300}
 BASE_DIR=$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)
 RECIPIENT_FILE=${CLAUDE_TRANSCRIPT_RECIPIENT_FILE:-$BASE_DIR/claudecode/transcript-recipient.txt}
 STATE_DIR=${CLAUDE_TRANSCRIPT_STATE_DIR:-$HOME/.claude/transcript-backup}

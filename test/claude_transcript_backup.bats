@@ -3,7 +3,7 @@
 # Tests for bin/claude_transcript_backup.sh: a transcript leaves only as age
 # ciphertext that the owner's key turns back into the same bytes, with its
 # sha256 named and the token only on stdin; it is sent again only once it
-# changed and 30 minutes passed since the last try, and at session end
+# changed and 5 minutes passed since the last try, and at session end
 # without the wait, after a send still running.
 
 # WORK, not TMP: Git Bash on Windows exports TMP=/tmp, and a teardown after an
@@ -15,7 +15,8 @@ setup() {
   REPO_ROOT="$(cd "$BATS_TEST_DIRNAME/.." && pwd)"
   BACKUP="$REPO_ROOT/bin/claude_transcript_backup.sh"
   WORK="$(mktemp -d)"
-  age-keygen -o "$WORK/key" 2>/dev/null
+  # The real recipient is post-quantum (age1pq), which only age 1.3+ can make.
+  age-keygen -pq -o "$WORK/key" 2>/dev/null || skip "age-keygen has no -pq (age < 1.3)"
   age-keygen -y "$WORK/key" >"$WORK/recipient"
   # A curl that keeps its argv, stdin and the uploaded file instead of sending.
   mkdir -p "$WORK/bin"
@@ -72,7 +73,7 @@ backup() {
   grep -qx 'https://other.example/transcripts/local/abc-1' "$SENT.args"
 }
 
-@test "it is sent again only after it changed and 30 minutes passed, or at session end" {
+@test "it is sent again only after it changed and 5 minutes passed, or at session end" {
   backup
   [ -e "$SENT.args" ]
   backup
