@@ -62,7 +62,7 @@ environment: every child this script starts would see it there, and an
 exported ANTHROPIC_API_KEY also switches Claude Code to API billing.
 With no key in the Keychain, the sign-in `ant auth login` left on disk is used
 instead, for Anthropic's own API only: the sign-in's token never goes to a
-custom endpoint.
+custom endpoint. The gear's ブラウザでサインイン runs it (--sign-in).
 
 Optional: extra instructions (a glossary, a register) in
 ~/.local/share/desktop-translate/instructions.txt are appended to the system
@@ -88,6 +88,8 @@ import contextlib
 import json
 import os
 import re
+import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -260,7 +262,7 @@ def api_key(provider: str, sign_in_hint: bool = False) -> str:
     # it never lands in argv or the shell history.
     fail(f"API キーが未設定です。右上の歯車から入れるか、ターミナルで次を実行してキーを貼ってください。\n\n"
          f"security add-generic-password -s {KEYCHAIN_SERVICE} -a {provider} -w"
-         + ("\n\nキーを使わないなら: ant auth login" if sign_in_hint else ""))
+         + ("\n\nキーを使わないなら、歯車の「ブラウザでサインイン」か、ターミナルで: ant auth login" if sign_in_hint else ""))
 
 
 def signed_in() -> str | None:
@@ -453,6 +455,50 @@ def save_settings(form: dict) -> None:
         fail(f"設定ファイルを書けません（{CONFIG}）: {e}")
     finally:
         part.unlink(missing_ok=True)
+
+
+def ant_command() -> str:
+    """ant, searched for on PATH and then where Homebrew puts it: Hammerspoon
+    starts this with launchd's PATH, which has neither Homebrew directory."""
+    dirs = os.environ.get("DESKTOP_TRANSLATE_ANT_DIRS", "/opt/homebrew/bin:/usr/local/bin")  # the tests move it
+    # An empty entry would mean the current directory.
+    path = [d for d in f"{os.environ.get('PATH', '')}{os.pathsep}{dirs}".split(os.pathsep) if d]
+    found = shutil.which("ant", path=os.pathsep.join(path))
+    if not found:
+        fail("ant が見つかりません。ターミナルで入れてから、もう一度押してください。\n\n"
+             "brew install anthropics/tap/ant")
+    return found
+
+
+def sign_in() -> str:
+    """The form's sign-in button: `ant auth login`, which opens the browser
+    and waits there (its own limit is 5 minutes). Done only when the profile
+    it leaves is one connect() would use, whatever ant's exit code says.
+    Returns the line the form shows."""
+    settings = current_settings()
+    # The saved settings, not the form's: the form may hold changes not yet saved.
+    if not can_sign_in(settings):
+        fail("サインインは、保存済みの設定が Anthropic・endpoint 空欄のときだけ使えます。そう保存してから押してください。")
+    # Stopped with SIGTERM (Hammerspoon reloading, say), the signal becomes an
+    # exception inside subprocess.run, which then kills ant, so nothing is
+    # left listening for the browser's callback.
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(1))
+    # Its output is never relayed: the form shows only the reason it failed.
+    ant = ant_command()
+    try:
+        done = subprocess.run([ant, "auth", "login"], check=False, stdin=subprocess.DEVNULL,
+                              stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
+    except OSError as e:
+        fail(f"ant を起動できません（{ant}）: {e.strerror or e}")
+    if done.returncode != 0:
+        reason = (done.stderr.strip().splitlines() or [""])[-1][:200]
+        fail("サインインできませんでした。" + (f"\n{reason}" if reason else ""))
+    if signed_in() is None:
+        fail("ant はサインインを終えましたが、ここからは読めませんでした。ターミナルで ant auth status を確かめてください。")
+    if settings["keys"]["anthropic"]:
+        return ("サインインしました。ただし Keychain のキーが優先されます。サインインを使うなら、ターミナルで:\n"
+                f"security delete-generic-password -s {KEYCHAIN_SERVICE} -a anthropic")
+    return "サインインしました。PAT なしで使えます。"
 
 
 def is_mostly_japanese(text: str) -> bool:
@@ -844,8 +890,11 @@ def main() -> None:
     if args.settings:
         print(json.dumps(current_settings()))
         return
-    if args.save_settings:
+    if args.save_settings or args.sign_in:
         try:
+            if args.sign_in:
+                print(sign_in())
+                return
             try:
                 form = json.loads(sys.stdin.read())
             except json.JSONDecodeError as e:
@@ -898,6 +947,8 @@ def parser() -> argparse.ArgumentParser:
                    help="print provider, base_url and model as JSON, and whether each provider's key is stored")
     p.add_argument("--save-settings", action="store_true",
                    help="save the JSON on stdin: provider, base_url, model (empty: the default), key (empty: keep)")
+    p.add_argument("--sign-in", action="store_true",
+                   help="sign in with ant auth login in the browser, in place of a key")
     return p
 
 
