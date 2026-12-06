@@ -44,8 +44,9 @@ obj.onStep = nil
 -- function(what, detail), after each log line: an extension that sends events elsewhere goes here.
 -- Its errors are caught, so a sender that fails cannot stop the curtain.
 obj.onLog = nil
--- function() returning the one task to start now, or nil: { text, subText, minutes, url }. Shown first
--- in the time picker when nothing is typed; choosing it sets the end minutes on and opens url.
+-- function() returning the one task to start now, or nil: { text, subText, minutes, url, chosen }. Shown
+-- first in the time picker when nothing is typed; choosing it sets the end minutes on, calls chosen (so
+-- the extension can stop offering it) and opens url.
 -- Its errors are caught, so the picker still opens.
 obj.pickerTop = nil
 -- Automatic ends a later poll may replace with an earlier one; removing one by hand skips it
@@ -772,7 +773,7 @@ function obj:choicesFor(query)
    -- With nothing typed, the extension's one task comes first, so Enter alone decides what to do now.
    local top = query == "" and self.pickerTop and select(2, pcall(self.pickerTop)) or nil
    if type(top) == "table" and top.text and top.minutes then
-      out[1] = { text = top.text, subText = top.subText, min = top.minutes, url = top.url }
+      out[1] = { text = top.text, subText = top.subText, min = top.minutes, url = top.url, top = true }
    end
    for _, min in ipairs(L.minute_choices(query)) do
       out[#out + 1] = { text = "あと" .. L.left(0, min * 60) .. "（" .. self:clock(now + min * 60) .. "）",
@@ -797,7 +798,12 @@ function obj:makeChooser()
       if t <= os.time() then hs.alert.show(self:clock(t) .. " はもう過ぎました"); return end
       self:setDeadline(t)
       hs.alert.show("終わり " .. self:clock(t))
-      if choice.url then hs.urlevent.openURL(choice.url) end
+      if choice.top then
+         -- hs.chooser keeps only plain data in a choice, so the extension is asked again for its callback.
+         local ok, top = pcall(self.pickerTop)
+         if ok and type(top) == "table" and type(top.chosen) == "function" then pcall(top.chosen) end
+         if choice.url then hs.urlevent.openURL(choice.url) end
+      end
    end)
    c:placeholderText("あと何分（例 25）か、終わりの時刻（例 1230）")
    c:rows(8)
