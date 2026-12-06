@@ -9,6 +9,9 @@ setup() {
   # below into silence; the test that wants it sets it itself.
   unset DOTFILES_NO_MISE_CHECK
   REPO_ROOT="$(cd "$BATS_TEST_DIRNAME/.." && pwd)"
+  # shellcheck source=/dev/null
+  . "$REPO_ROOT/bin/git_fixture_helpers.sh"
+  isolate_git_env
   SCRIPT="$REPO_ROOT/bin/mise_missing_check.sh"
   TMP="$(mktemp -d)"
   export XDG_CACHE_HOME="$TMP/cache"
