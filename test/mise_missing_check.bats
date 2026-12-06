@@ -9,6 +9,9 @@ setup() {
   # below into silence; the test that wants it sets it itself.
   unset DOTFILES_NO_MISE_CHECK
   REPO_ROOT="$(cd "$BATS_TEST_DIRNAME/.." && pwd)"
+  # shellcheck source=/dev/null
+  . "$REPO_ROOT/bin/git_fixture_helpers.sh"
+  isolate_git_env
   SCRIPT="$REPO_ROOT/bin/mise_missing_check.sh"
   TMP="$(mktemp -d)"
   export XDG_CACHE_HOME="$TMP/cache"
@@ -102,20 +105,45 @@ node  26.8.2 (missing)  ~/.config/mise/config.toml  latest'
   [ -z "$output" ]
 }
 
-@test "a mise other than CI's pinned release warns, naming both" {
+# A checkout of its own: the pin warning reads git state next to the script.
+# $1 non-empty leaves mise.lock rewritten, as a workstation's `mise lock` does.
+fake_checkout() {
+  local repo="$TMP/repo"
+  mkdir -p "$repo/bin"
+  cp "$SCRIPT" "$REPO_ROOT/bin/install_check_tools.sh" "$repo/bin/"
+  printf 'version = 1\n' >"$repo/mise.lock"
+  git -C "$repo" init -q
+  git -C "$repo" add -A
+  GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t \
+    git -C "$repo" commit -q -m init
+  [ -n "${1:-}" ] && printf 'version = 2\n' >"$repo/mise.lock"
+  SCRIPT="$repo/bin/mise_missing_check.sh"
+}
+
+@test "a mise other than CI's pin that rewrote mise.lock warns, naming both" {
+  fake_checkout rewritten
   stub_mise '' 2026.9.1
   run "$SCRIPT"; wait_for '[ -s "$CACHE/mise_missing" ]'
   run "$SCRIPT"
   [ "$status" -eq 0 ]
-  [[ "$output" == *"2026.9.1 here, $PIN in CI"* ]]
+  [[ "$output" == *"rewritten by 2026.9.1, CI pins $PIN"* ]]
+}
+
+@test "a mise other than CI's pin is silent while mise.lock is untouched" {
+  fake_checkout
+  stub_mise '' 2026.9.1
+  run "$SCRIPT"; wait_for '[ -f "$CACHE/mise_missing" ]'
+  run "$SCRIPT"
+  [ -z "$output" ]
 }
 
 @test "missing tools and a version drift are both reported" {
+  fake_checkout rewritten
   stub_mise 'go 1.27.1 (missing) config latest' 2026.9.1
   run "$SCRIPT"; wait_for '[ -s "$CACHE/mise_missing" ]'
   run "$SCRIPT"
   [[ "$output" == *"1 tool"* ]]
-  [[ "$output" == *"2026.9.1 here"* ]]
+  [[ "$output" == *"rewritten by 2026.9.1"* ]]
 }
 
 @test "no pin to compare against is silent" {

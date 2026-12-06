@@ -87,7 +87,7 @@
       "semanticCommitScope": "deps"
     },
     {
-      "description": "mise itself: workstations get it from Homebrew, which follows each release within days, and a pin that lags shows the [mise pin] warning in every shell. So it gets its own weekly PR, merged by CI alone: the 7-day age and bin/install_check_tools.sh's signature check still apply, and a bump that changes how mise.lock is written fails `--locked` and stays open.",
+      "description": "mise itself: workstations get it from Homebrew, which follows each release within days, and a pin that lags warns ([mise pin]) once a workstation rewrites mise.lock. So it gets its own weekly PR, merged by CI alone: the 7-day age and bin/install_check_tools.sh's signature check still apply, and a bump that changes how mise.lock is written fails `--locked` and stays open.",
       "matchDepNames": [
         "jdx/mise"
       ],
