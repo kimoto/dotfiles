@@ -95,6 +95,9 @@ form .hint[hidden] { display: none; }
 form .actions { grid-column: 1 / -1; display: flex; justify-content: flex-end; gap: 8px; }
 form .actions button { width: auto; height: auto; padding: 5px 14px; border: 1px solid var(--line); color: var(--fg); }
 form .actions button[type=submit] { background: var(--fg); color: var(--bg); }
+form #s-signin { justify-self: start; width: auto; height: auto; padding: 5px 14px; border: 1px solid var(--line);
+  color: var(--fg); }
+form #s-signin[hidden], form label[hidden] { display: none; }
 </style></head><body><div class="card">
 <header>
   <span class="title">{{TITLE}}</span><span class="status busy" id="status"></span>
@@ -124,6 +127,8 @@ form .actions button[type=submit] { background: var(--fg); color: var(--bg); }
   <label for="s-model">モデル</label><input id="s-model">
   <p class="hint" id="s-model-env" hidden></p>
   <label for="s-key">PAT</label><input id="s-key" type="password">
+  <label for="s-signin" id="s-signin-label">OAuth</label>
+  <button type="button" id="s-signin">ブラウザでサインイン</button>
   <p class="note" id="s-note">PAT 以外は空欄で標準の値を使います。</p>
   <div class="actions"><button type="button" id="s-cancel">戻る</button><button type="submit">保存</button></div>
 </form>
@@ -247,7 +252,10 @@ function placeholders() {
   // translate.py refuses a moved endpoint without the key typed again.
   const moved = provider !== (current.provider || 'anthropic') || field('base').value.trim() !== current.base_url;
   // The ant sign-in stands in for the key at Anthropic's own address only, as translate.py's can_sign_in().
-  const signedIn = current.signed_in && !openai && !field('base').value.trim() && !envUrl;
+  const canSignIn = !openai && !field('base').value.trim() && !envUrl;
+  field('signin').hidden = field('signin-label').hidden = !canSignIn;
+  field('signin').textContent = current.signed_in ? 'サインインし直す' : 'ブラウザでサインイン';
+  const signedIn = current.signed_in && canSignIn;
   field('key').placeholder = signedIn ? '空欄で可（ant でサインイン済み）'
     : moved ? '必須（API か endpoint を変えたため）'
     : current.keys[provider] ? '保存済み（変えるときだけ入力）' : '必須';
@@ -284,9 +292,18 @@ function settingsNote(text, error) {
   save.disabled = false;
   fit();
 }
+// The form may have been left, or saved, while the browser was open.
+function signInDone(text, error) {
+  field('signin').disabled = false;
+  if (form.hidden) { showStatus(text.split('\n')[0], error ? 'error' : 'done'); return; }
+  // A stored key still wins over the sign-in, as in translate.py's connect().
+  if (!error) { current.signed_in = !current.keys.anthropic; placeholders(); }
+  settingsNote(text, error);
+}
 function hideSettings() {
   settingsWanted = false;
   save.disabled = false;
+  field('signin').disabled = false;
   form.hidden = true;
   t.hidden = false;
   document.getElementById('tabs').hidden = !tabs;
@@ -307,6 +324,11 @@ field('provider').onchange = placeholders;
 field('base').oninput = placeholders;
 document.getElementById('gear').onclick = () => { settingsWanted = true; post({ settings: true }); };
 field('cancel').onclick = () => { hideSettings(); post({ settingsClosed: true }); };
+field('signin').onclick = () => {
+  field('signin').disabled = true;
+  settingsNote('ブラウザでサインインを済ませてください（5 分まで待ちます）。', false);
+  post({ signIn: true });
+};
 form.onsubmit = (e) => {
   e.preventDefault();
   if (save.disabled) return;
@@ -478,6 +500,7 @@ local function settingsCall(args, input, done)
    if not task:start() then return done(-1, "", cannotStart) end
    translateSettingsTasks[task] = true
    if input then task:closeInput() end
+   return task
 end
 
 -- Only the status line: the answer under the form stays as it is, edits and all.
@@ -516,6 +539,28 @@ local function saveSettings(view, mode, form)
          setPopup("設定を保存しました。もう一度キーを押してください。", "保存しました", "info")
       elseif popup.kind ~= "busy" then  -- a run still streaming keeps its spinner
          settingsStatus(view, "設定を保存しました", "done")
+      end
+   end)
+end
+
+-- The sign-in waits on the browser for up to 5 minutes (ant's own limit), and
+-- outlives the form and the popup: Esc is caught everywhere, so one pressed in
+-- the browser closes the popup, and stopping ant then would fail a sign-in the
+-- browser is in the middle of. translate.py decides whether it took, and the
+-- line shown.
+translateSignInTask = nil
+local function signIn()
+   if translateSignInTask then return end  -- the first one's browser tab is the one being used
+   translateSignInTask = settingsCall({ SCRIPT, "--sign-in" }, nil, function(code, stdout, stderr)
+      translateSignInTask = nil
+      local failed = code ~= 0
+      local text = trim(failed and stderr or stdout)
+      if failed and text == "" then text = "サインインできませんでした（終了コード " .. code .. "）。" end
+      -- The popup open now, which may not be the one whose button started it.
+      if translatePopup then
+         translatePopup:evaluateJavaScript("signInDone(..." .. hs.json.encode({ text, failed }) .. ")")
+      else
+         hs.alert.show((text:match("[^\n]+")))
       end
    end)
 end
@@ -599,6 +644,8 @@ local function openPopup(mode, source, at)
          openSettings(view, mode)
       elseif body.settingsClosed then
          view:allowTextEntry(mode.editable)
+      elseif body.signIn then
+         signIn()
       elseif body.saveSettings then
          saveSettings(view, mode, body.saveSettings)
       elseif body.drag then

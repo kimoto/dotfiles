@@ -966,3 +966,104 @@ print(d["language"], *d["languages"][0][:2])')" = "ko ja 日本語" ]
   [ "$status" -eq 1 ]
   [[ "$output" == *"言語は"* ]]
 }
+
+# The form's sign-in button. `ant auth login`, stubbed: it logs its argv and,
+# unless STUB_ANT_FAIL is set, leaves the profile a real sign-in would.
+stub_ant() {
+  local dir="${1:-$TMP/bin}"
+  mkdir -p "$dir"
+  cat >"$dir/ant" <<'STUB'
+#!/bin/sh
+echo "$*" >>"$TMP/ant-argv"
+if [ -n "$STUB_ANT_FAIL" ]; then echo "error: $STUB_ANT_FAIL" >&2; exit 1; fi
+echo "token-like output"
+mkdir -p "$ANT_DIR/configs"
+printf '{"authentication": {"type": "user_oauth"}}' >"$ANT_DIR/configs/work.json"
+STUB
+  chmod +x "$dir/ant"
+  # The tests that narrow PATH to $TMP/bin keep out a Linux runner's
+  # /usr/bin/ant (Apache Ant); the stub still needs mkdir.
+  ln -sf "$(command -v mkdir)" "$TMP/bin/mkdir"
+  export TMP STUB_SIGNED_IN=work
+}
+
+@test "--sign-in runs ant auth login and says so once the sign-in is there" {
+  stateful_keychain
+  stub_ant
+  run python3 "$SCRIPT" --sign-in
+  [ "$status" -eq 0 ]
+  [ "$(cat "$TMP/ant-argv")" = "auth login" ]
+  [[ "$output" == *"サインインしました"* ]]
+  [[ "$output" != *"token-like"* ]]
+}
+
+@test "--sign-in finds ant where Homebrew puts it, with launchd's PATH" {
+  stateful_keychain
+  stub_ant "$TMP/brew"
+  run env PATH="$TMP/bin" DESKTOP_TRANSLATE_ANT_DIRS="$TMP/brew" \
+    "$(command -v python3)" "$SCRIPT" --sign-in
+  [ "$status" -eq 0 ]
+  [ -e "$TMP/ant-argv" ]
+}
+
+@test "--sign-in fails with ant's own reason, and when ant exits 0 without a sign-in" {
+  stateful_keychain
+  stub_ant
+  STUB_ANT_FAIL="callback timed out" run python3 "$SCRIPT" --sign-in
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"callback timed out"* ]]
+  printf '#!/bin/sh\nexit 0\n' >|"$TMP/bin/ant"
+  run python3 "$SCRIPT" --sign-in
+  [ "$status" -eq 1 ]
+}
+
+@test "--sign-in is refused where the sign-in would not be used, before ant runs" {
+  stateful_keychain
+  stub_ant
+  printf 'base_url = "https://llm.example/v1"\n' >"$CONFIG"
+  run python3 "$SCRIPT" --sign-in
+  [ "$status" -eq 1 ]
+  [ ! -e "$TMP/ant-argv" ]
+}
+
+@test "--sign-in with a key in the Keychain says the key still wins, and how to remove it" {
+  stateful_keychain
+  touch "$TMP/stored-anthropic"
+  stub_ant
+  run python3 "$SCRIPT" --sign-in
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"security delete-generic-password -s desktop-translate -a anthropic"* ]]
+}
+
+@test "--sign-in stopped while it waits on the browser stops ant too" {
+  stateful_keychain
+  printf '#!/bin/sh\necho $$ >"$TMP/ant-pid"\nexec sleep 30\n' >"$TMP/bin/ant"
+  chmod +x "$TMP/bin/ant"
+  python3 "$SCRIPT" --sign-in 2>/dev/null &
+  local script=$! tries=0
+  while [ ! -s "$TMP/ant-pid" ] && [ $((tries += 1)) -lt 100 ]; do sleep 0.05; done
+  [ -s "$TMP/ant-pid" ] || { kill "$script"; false; }
+  kill -TERM "$script"
+  wait "$script" || true
+  tries=0
+  while kill -0 "$(cat "$TMP/ant-pid")" 2>/dev/null && [ $((tries += 1)) -lt 40 ]; do sleep 0.05; done
+  ! kill -0 "$(cat "$TMP/ant-pid")" 2>/dev/null
+}
+
+@test "--sign-in never runs an ant in the current directory, even with an empty PATH entry" {
+  stateful_keychain
+  stub_ant "$TMP/here"
+  cd "$TMP/here"
+  run env PATH="$TMP/bin::" DESKTOP_TRANSLATE_ANT_DIRS="$TMP/none" \
+    "$(command -v python3)" "$SCRIPT" --sign-in
+  [ "$status" -eq 1 ]
+  [ ! -e "$TMP/ant-argv" ]
+}
+
+@test "--sign-in without ant says how to get it" {
+  stateful_keychain
+  run env PATH="$TMP/bin" DESKTOP_TRANSLATE_ANT_DIRS="$TMP/none" \
+    "$(command -v python3)" "$SCRIPT" --sign-in
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"brew install"* ]]
+}
