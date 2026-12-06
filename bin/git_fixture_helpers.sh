@@ -33,10 +33,16 @@
 # runs gitleaks — most of what made the suite slower on a linked machine than
 # on a pristine one, for commits that only ever hold test data. A test of that hook turns it back on with
 # `git -c hook.dotfiles-gitleaks.enabled=true`, which outranks GIT_CONFIG_*.
+#
+# A caller's `git -c` (GIT_CONFIG_PARAMETERS) and GIT_AUTHOR_*/GIT_COMMITTER_*
+# reach every fixture through the pre-commit hook, so an identity the caller
+# chose for its own commit would otherwise decide what a fixture commits as.
 isolate_git_env() {
   unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR GIT_PREFIX \
     GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_NAMESPACE \
-    GIT_QUARANTINE_PATH GIT_INTERNAL_SUPER_PREFIX
+    GIT_QUARANTINE_PATH GIT_INTERNAL_SUPER_PREFIX \
+    GIT_CONFIG_PARAMETERS GIT_AUTHOR_NAME GIT_AUTHOR_EMAIL GIT_AUTHOR_DATE \
+    GIT_COMMITTER_NAME GIT_COMMITTER_EMAIL GIT_COMMITTER_DATE
   export GIT_CONFIG_COUNT=3
   export GIT_CONFIG_KEY_0=commit.gpgsign GIT_CONFIG_VALUE_0=false
   export GIT_CONFIG_KEY_1=tag.gpgsign GIT_CONFIG_VALUE_1=false

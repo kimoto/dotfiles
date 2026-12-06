@@ -116,3 +116,20 @@ teardown() {
   case "$dir" in "$TMP/link"/*) false ;; esac
   [ "$dir" = "$(cd "$dir" && pwd -P)" ]
 }
+
+@test "isolate_git_env drops the identity a caller's git -c or GIT_AUTHOR_* would impose" {
+  # A commit made as `git -c author.email=… commit` or under GIT_AUTHOR_EMAIL
+  # hands both to its pre-commit hook, and from there to every fixture.
+  export GIT_CONFIG_PARAMETERS="'author.email'='caller@example.com'"
+  export GIT_AUTHOR_EMAIL=caller@example.com GIT_COMMITTER_EMAIL=caller@example.com
+  isolate_git_env
+
+  FIXTURE="$TMP/identity"
+  git init -q -b main "$FIXTURE"
+  git -C "$FIXTURE" config user.email t@t.test
+  git -C "$FIXTURE" config user.name test
+  git -C "$FIXTURE" commit -q --allow-empty -m "feat: fixture"
+
+  # Not t@t.test outright: a host's own [author] (a cloud container has one) still applies.
+  [[ "$(git -C "$FIXTURE" log -1 --format='%ae %ce')" != *caller@example.com* ]]
+}
