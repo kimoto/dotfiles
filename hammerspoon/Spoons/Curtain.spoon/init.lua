@@ -351,6 +351,7 @@ local RING_RADIUS = 48
 local RING_WIDTH = 8
 function obj:show(redraw)
    local s = self.s
+   self:dropHint()
    -- Under Secure Input the key tap sees nothing, so Esc would never reach it.
    if hs.eventtap.isSecureInputEnabled() then
       return self:cannotShow("secure input", "パスワード入力中などでキーを読めません（解ければ出ます）")
@@ -516,6 +517,47 @@ function obj:refreshMenu()
    else
       self.menu:setTitle("⏳ " .. self:clock(s.deadline) .. "過ぎ")
    end
+end
+
+-- How long the note beside the pointer stays: long enough to read at a glance, short enough not to
+-- cover what the owner is clicking.
+local HINT_SECONDS = 4
+
+-- Near the end, a small note with the time left beside the mouse pointer, where the eyes already are.
+-- It takes no clicks (no mouse callback, so they pass through) and goes by itself.
+function obj:pointerHint(now, deadline)
+   local s = self.s
+   if s.shown or s.paused then return end
+   if not self.hintMarks or self.hintMarks.deadline ~= deadline then self.hintMarks = { deadline = deadline } end
+   if self.hint then
+      self.hint[2].text = "あと " .. L.countdown(now, deadline)
+      return
+   end
+   local mark = L.hint_due(deadline - now, self.hintMarks)
+   if not mark then return end
+   self.hintMarks[mark] = true
+   local w, h = 120, 34
+   local p = hs.mouse.absolutePosition()
+   local scr = hs.mouse.getCurrentScreen() or hs.screen.mainScreen()
+   local f = scr:fullFrame()
+   local x = math.min(p.x + 18, f.x + f.w - w)
+   local y = math.min(p.y + 18, f.y + f.h - h)
+   local c = hs.canvas.new({ x = x, y = y, w = w, h = h })
+   c:level(hs.canvas.windowLevels.overlay)
+   c:behavior({ "canJoinAllSpaces", "stationary" })
+   c[1] = { type = "rectangle", action = "fill", fillColor = { white = 0, alpha = 0.7 },
+      roundedRectRadii = { xRadius = 8, yRadius = 8 } }
+   c[2] = { type = "text", text = "あと " .. L.countdown(now, deadline), textSize = 18,
+      textColor = { white = 1 }, textAlignment = "center", frame = { x = 0, y = 5, w = w, h = h - 5 } }
+   c:show(0.2)
+   self.hint = c
+   self:log("hint", tostring(mark))
+   self.hintTimer = hs.timer.doAfter(HINT_SECONDS, function() self:dropHint() end)
+end
+
+function obj:dropHint()
+   if self.hintTimer then self.hintTimer:stop(); self.hintTimer = nil end
+   if self.hint then self.hint:delete(0.3); self.hint = nil end
 end
 
 function obj:dropPause(why)
@@ -1001,7 +1043,7 @@ function obj:start()
    self.secondTimer = hs.timer.doEvery(0.5, function()
       local now, d = os.time(), self.s.deadline
       if not d or d - now > COUNTDOWN_SECONDS or now - d > 1 then return end
-      if now >= d then self:step() else self:refreshMenu() end
+      if now >= d then self:step() else self:refreshMenu(); self:pointerHint(now, d) end
    end)
    self:step()
    return self
@@ -1013,6 +1055,7 @@ end
 function obj:stop()
    self:stopFocus("stop")
    if self.s and self.s.shown then self:hide() end
+   self:dropHint()
    for _, k in ipairs({ "tick", "secondTimer", "holdTimer", "drainTimer", "clockTimer", "graceTimer" }) do
       if self[k] then self[k]:stop(); self[k] = nil end
    end

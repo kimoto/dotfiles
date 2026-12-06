@@ -176,6 +176,19 @@ function M.countdown(now, deadline)
    return string.format("%d:%02d", m, sec)
 end
 
+-- Seconds left at which a small note appears beside the pointer: the menu bar alone was missed while
+-- working. Two marks, not a running clock there, so it warns without sitting in the way.
+M.HINT_MARKS = { 120, 60 }
+-- A mark is still worth showing this late (a sleeping Mac, a slow timer), not later: by then the
+-- next mark or the curtain itself says it better.
+M.HINT_LATE_SECONDS = 15
+function M.hint_due(left, shown)
+   for _, mark in ipairs(M.HINT_MARKS) do
+      if left <= mark and left > mark - M.HINT_LATE_SECONDS and not shown[mark] then return mark end
+   end
+   return nil
+end
+
 -- Minutes from now, the way the owner sets nearly every end: the menu's rows, and the first rows of the
 -- picker. 2 and 5 on purpose (short focus blocks). The empty picker leads with the first
 -- MINUTES_PICKED, which covered all but one of the owner's own picks in two weeks of logs.
