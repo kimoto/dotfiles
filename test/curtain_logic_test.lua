@@ -216,6 +216,15 @@ eq("minutes: four digits are a time", mins("1230"), "")
 eq("minutes: a time with a colon is never minutes", mins("1:23"), "")
 eq("minutes: zero is not an end", mins("0"), "")
 
+-- the hint beside the pointer near the end
+eq("hint: not before the first mark", L.hint_due(121, {}), nil)
+eq("hint: two minutes left", L.hint_due(120, {}), 120)
+eq("hint: a few seconds late still shows", L.hint_due(110, {}), 120)
+eq("hint: once per mark", L.hint_due(110, { [120] = true }), nil)
+eq("hint: one minute left", L.hint_due(60, { [120] = true }), 60)
+eq("hint: a mark long past is skipped", L.hint_due(90, {}), nil)
+eq("hint: none at the end", L.hint_due(0, {}), nil)
+
 local N = dofile("hammerspoon/nudge.lua")
 local counts = N.parse("curtain.time\t3\nother\t12\n")
 eq("nudge: parse", counts["curtain.time"], 3)
