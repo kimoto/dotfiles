@@ -102,15 +102,6 @@
   event = pre-commit
   command = "[ ! -x \"$HOME/bin/git_hook_gitleaks.sh\" ] || \"$HOME/bin/git_hook_gitleaks.sh\""
 
-# Privacy review of what Claude Code commits or pushes to a public repo; a
-# no-op for anyone else. Why in git: bin/git_hook_claude_privacy.sh.
-[hook "claude-privacy-commit"]
-  event = commit-msg
-  command = "[ ! -x \"$HOME/bin/git_hook_claude_privacy.sh\" ] || \"$HOME/bin/git_hook_claude_privacy.sh\" commit-msg"
-[hook "claude-privacy-push"]
-  event = pre-push
-  command = "[ ! -x \"$HOME/bin/git_hook_claude_privacy.sh\" ] || \"$HOME/bin/git_hook_claude_privacy.sh\" pre-push"
-
 
 # --------
 # local

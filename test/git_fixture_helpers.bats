@@ -87,13 +87,6 @@ teardown() {
   unset GIT_CONFIG_COUNT GIT_CONFIG_KEY_2 GIT_CONFIG_VALUE_2
   run git -C "$FIXTURE" -c commit.gpgsign=false commit -q --allow-empty -m "feat: hooked"
   [ "$status" -ne 0 ]
-  # The same for [hook "claude-privacy-commit"], which runs at commit-msg.
-  git -C "$FIXTURE" config hook.dotfiles-gitleaks.enabled false
-  git -C "$FIXTURE" config hook.claude-privacy-commit.event commit-msg
-  git -C "$FIXTURE" config hook.claude-privacy-commit.command false
-  run git -C "$FIXTURE" -c commit.gpgsign=false commit -q --allow-empty -m "feat: hooked"
-  [ "$status" -ne 0 ]
-  git -C "$FIXTURE" config --unset hook.dotfiles-gitleaks.enabled
 
   isolate_git_env
   git -C "$FIXTURE" commit -q --allow-empty -m "feat: unhooked"

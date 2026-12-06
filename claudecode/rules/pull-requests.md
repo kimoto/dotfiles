@@ -28,8 +28,9 @@ ticked, so an empty one at merge cannot be told from an ignored one.
 ⚠️ **On a public repo, write nothing a stranger shouldn't read** — no repo they
 cannot open, no server layout, nothing on where secrets live, nothing on the
 owner's employer, home, health, family or hours. Check the visibility first: an
-edit does not unpublish. A second model reviews each public write
-(`bin/claude_public_privacy_check.sh`); it is a backstop, not the care itself.
+edit does not unpublish. A hook stops the first push or GitHub write once and
+asks for a fresh-context review (`bin/claude_public_privacy_check.sh`); it is
+a backstop, not the care itself.
 
 **One PR per change, ideally one commit.** Fill the repo's PR template, if it
 has one. An auto-created PR (web, remote) starts empty, so backfill it before

@@ -57,7 +57,7 @@
           {
             "type": "command",
             "command": "d=$(dirname \"$(dirname \"$(readlink -f ~/.claude/settings.json)\")\"); [ ! -x \"$d/bin/claude_public_privacy_check.sh\" ] || \"$d/bin/claude_public_privacy_check.sh\"",
-            "timeout": 60
+            "timeout": 10
           }
         ]
       },

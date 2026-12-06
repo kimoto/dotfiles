@@ -15,7 +15,7 @@
 
 # isolate_git_env: drop every repo-scoped git variable git hands to a hook, so
 # git commands fall back to discovery from the cwd, and turn off commit signing
-# and the machine-wide secret-scan and privacy hooks for everything the suite runs.
+# and the machine-wide secret-scan hook for everything the suite runs.
 #
 # Signing: this repo's own .gitconfig sets commit.gpgsign = true and
 # .gitconfig.default_user names a signing key, and mklink.sh symlinks both into
@@ -43,12 +43,10 @@ isolate_git_env() {
     GIT_QUARANTINE_PATH GIT_INTERNAL_SUPER_PREFIX \
     GIT_CONFIG_PARAMETERS GIT_AUTHOR_NAME GIT_AUTHOR_EMAIL GIT_AUTHOR_DATE \
     GIT_COMMITTER_NAME GIT_COMMITTER_EMAIL GIT_COMMITTER_DATE
-  export GIT_CONFIG_COUNT=5
+  export GIT_CONFIG_COUNT=3
   export GIT_CONFIG_KEY_0=commit.gpgsign GIT_CONFIG_VALUE_0=false
   export GIT_CONFIG_KEY_1=tag.gpgsign GIT_CONFIG_VALUE_1=false
   export GIT_CONFIG_KEY_2=hook.dotfiles-gitleaks.enabled GIT_CONFIG_VALUE_2=false
-  export GIT_CONFIG_KEY_3=hook.claude-privacy-commit.enabled GIT_CONFIG_VALUE_3=false
-  export GIT_CONFIG_KEY_4=hook.claude-privacy-push.enabled GIT_CONFIG_VALUE_4=false
 }
 
 # fixture_tmpdir: a throwaway directory whose path is already resolved. macOS

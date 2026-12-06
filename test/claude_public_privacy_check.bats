@@ -1,9 +1,8 @@
 #!/usr/bin/env bats
 
-# Tests for bin/claude_public_privacy_check.sh: what an agent is about to
-# publish to a public repo reaches the reviewer, its verdict blocks or passes
-# the call, and a private repo or an unrelated command never asks it. The
-# model is replaced by PRIVACY_JUDGE, which flags the word "secretword".
+# Tests for bin/claude_public_privacy_check.sh: a call that may publish to
+# GitHub is stopped once and the same call then passes; a read or a local
+# command is never stopped.
 
 setup() {
   REPO_ROOT="$(cd "$BATS_TEST_DIRNAME/.." && pwd)"
@@ -13,371 +12,75 @@ setup() {
   CHECK="$REPO_ROOT/bin/claude_public_privacy_check.sh"
   TMP="$(mktemp -d)"
   export HOME="$TMP/home" XDG_STATE_HOME="$TMP/state"
-  mkdir -p "$HOME" "$XDG_STATE_HOME/public-privacy-check"
-  # Records what it was asked, so a test can show the reviewer never ran.
-  export ASKED="$TMP/asked"
-  export PRIVACY_JUDGE='tee "$ASKED" | grep -q secretword &&
-    echo "{\"private\":true,\"quotes\":[\"secretword\"],\"why\":\"names a relative\"}" ||
-    echo "{\"private\":false}"'
+  unset TELEMETRY_INGEST_TOKEN OTEL_EXPORTER_OTLP_LOGS_ENDPOINT TELEMETRY_URL
+  mkdir -p "$HOME"
 }
 
 teardown() {
   rm -rf "$TMP"
 }
 
-# visibility <owner> <repo> public|private: answer for is_public without the network.
-visibility() {
-  printf '%s\n' "$3" >"$XDG_STATE_HOME/public-privacy-check/$1%$2"
+# call <tool> <command> [session]: run the hook on one call.
+call() {
+  jq -cn --arg t "$1" --arg c "$2" --arg s "${3:-s1}" \
+    '{hook_event_name: "PreToolUse", session_id: $s, tool_name: $t, tool_input: {command: $c}}' |
+    "$CHECK"
 }
 
-# mkrepo <owner/repo>: a repo whose origin is that GitHub repo, one commit in.
-mkrepo() {
-  REPO="$TMP/repo"
-  mkdir -p "$REPO"
-  git -C "$REPO" init -q
-  git -C "$REPO" remote add origin "https://github.com/$1.git"
-  git -C "$REPO" -c user.name=t -c user.email=t@example.com commit -q --allow-empty -m init
+stopped() { [ "$status" -eq 0 ] && grep -q '"permissionDecision":"deny"' <<<"$output"; }
+passed() { [ "$status" -eq 0 ] && [ -z "$output" ]; }
+
+@test "a push is stopped once, then the same push passes" {
+  run call Bash "git push -u origin HEAD"
+  stopped
+  grep -q 'fresh subagent' <<<"$output"
+  run call Bash "git push -u origin HEAD"
+  passed
 }
 
-hook() {
-  run bash -c 'printf "%s" "$1" | "$2"' _ "$1" "$CHECK"
+@test "a push and a PR in one line are stopped" {
+  run call Bash 'git push && gh pr create --title t --body "b"'
+  stopped
 }
 
-# bash_hook <command>: the hook on a Bash call run in $REPO.
-bash_hook() {
-  hook "$(jq -nc --arg d "$REPO" --arg c "$1" --arg t "${TOOL:-Bash}" \
-    '{tool_name: $t, cwd: $d, tool_input: {command: $c}}')"
+@test "a changed body is stopped again" {
+  run call Bash 'gh pr create --title t --body "one"'
+  stopped
+  run call Bash 'gh pr create --title t --body "two"'
+  stopped
 }
 
-@test "commit: an untracked file the command adds is reviewed and blocks" {
-  mkrepo o/pub
-  visibility o pub public
-  printf 'secretword\n' >"$REPO/a.txt"
-  bash_hook "git add a.txt && git commit -m x"
-  [ "$status" -eq 2 ]
-  [[ "$output" == *'"secretword"'* ]]
-  [[ "$output" == *"names a relative"* ]]
+@test "another session is stopped for the same call" {
+  run call Bash "git push" s1
+  stopped
+  run call Bash "git push" s2
+  stopped
 }
 
-@test "commit: a commit typed through the PowerShell tool is reviewed the same way" {
-  mkrepo o/pub
-  visibility o pub public
-  TOOL=PowerShell bash_hook "git commit -m \"about the secretword\""
-  [ "$status" -eq 2 ]
-  TOOL=PowerShell bash_hook "& \"git.exe\" commit -m 'about the secretword'"
-  [ "$status" -eq 2 ]
-}
-
-@test "commit: a staged change is reviewed" {
-  mkrepo o/pub
-  visibility o pub public
-  printf 'secretword\n' >"$REPO/a.txt"
-  git -C "$REPO" add a.txt
-  bash_hook "git commit -m x"
-  [ "$status" -eq 2 ]
-  grep -q "change to commit" "$ASKED"
-}
-
-@test "commit: the message in the command is reviewed, and a clean one passes" {
-  mkrepo o/pub
-  visibility o pub public
-  bash_hook "git commit -m \"about the secretword\""
-  [ "$status" -eq 2 ]
-  bash_hook "git commit -m \"fix: a typo\""
-  [ "$status" -eq 0 ]
-}
-
-@test "push: unpushed commits are reviewed" {
-  mkrepo o/pub
-  visibility o pub public
-  printf 'secretword\n' >"$REPO/a.txt"
-  git -C "$REPO" add a.txt
-  git -C "$REPO" -c user.name=t -c user.email=t@example.com commit -q -m "add a"
-  bash_hook "git push -u origin x"
-  [ "$status" -eq 2 ]
-  bash_hook "git push; echo done"
-  [ "$status" -eq 2 ]
-}
-
-@test "gh pr create --body-file: the file is reviewed" {
-  mkrepo o/pub
-  visibility o pub public
-  printf 'Summary\n\nsecretword\n' >"$TMP/body.md"
-  bash_hook "gh pr create --title t --body-file $TMP/body.md"
-  [ "$status" -eq 2 ]
-  grep -q "=== body.md ===" "$ASKED"
-}
-
-@test "GitHub MCP: a write to a public repo is reviewed, a read is not" {
-  visibility o pub public
-  hook '{"tool_name":"mcp__github__create_pull_request","tool_input":{"owner":"o","repo":"pub","body":"secretword"}}'
-  [ "$status" -eq 2 ]
-  rm -f "$ASKED"
-  hook '{"tool_name":"mcp__github__list_issues","tool_input":{"owner":"o","repo":"pub","query":"secretword"}}'
-  [ "$status" -eq 0 ]
-  [ ! -e "$ASKED" ]
-}
-
-@test "GitHub MCP: a merge without a message never asks the reviewer" {
-  visibility o pub public
-  hook '{"tool_name":"mcp__github__merge_pull_request","tool_input":{"owner":"o","repo":"pub","pullNumber":7,
-    "expectedHeadSha":"8f88e0717f337153e9ce154722859aee05b88a5a","merge_method":"squash"}}'
-  [ "$status" -eq 0 ]
-  [ ! -e "$ASKED" ]
-  hook '{"tool_name":"mcp__github__merge_pull_request","tool_input":{"owner":"o","repo":"pub","pullNumber":7,
-    "commit_message":"secretword"}}'
-  [ "$status" -eq 2 ]
-}
-
-@test "GitHub MCP: a merge's message is judged without its number, SHA and method" {
-  visibility o pub public
-  hook '{"tool_name":"mcp__github__merge_pull_request","tool_input":{"owner":"o","repo":"pub","pullNumber":7,
-    "expectedHeadSha":"8f88e0717f337153e9ce154722859aee05b88a5a","merge_method":"squash","commit_title":"Merge it"}}'
-  [ "$status" -eq 0 ]
-  grep -q "Merge it" "$ASKED"
-  ! grep -q 8f88e07 "$ASKED"
-  rm -f "$ASKED"
-  hook '{"tool_name":"mcp__github__merge_pull_request","tool_input":{"owner":"o","repo":"pub","pullNumber":7,
-    "commit_message":" "}}'
-  [ "$status" -eq 0 ]
-  [ ! -e "$ASKED" ]
-}
-
-@test "a private repo never asks the reviewer" {
-  rm -rf "$REPO" && mkrepo o/priv
-  visibility o priv private
-  printf 'secretword\n' >"$REPO/a.txt"
-  bash_hook "git add a.txt && git commit -m x"
-  [ "$status" -eq 0 ]
-  [ ! -e "$ASKED" ]
-  hook '{"tool_name":"mcp__github__create_pull_request","tool_input":{"owner":"o","repo":"priv","body":"secretword"}}'
-  [ "$status" -eq 0 ]
-  [ ! -e "$ASKED" ]
-}
-
-# git_hooks_on <events...>: register git_hook_claude_privacy.sh in $REPO for
-# those events under the names .gitconfig ships, link it into ~/bin as
-# mklink.sh does, and undo isolate_git_env's switch-off of those names.
-git_hooks_on() {
-  local e name
-  for e in "$@"; do
-    name=commit
-    [ "$e" = pre-push ] && name=push
-    git -C "$REPO" config "hook.claude-privacy-$name.command" "git_hook_claude_privacy.sh $e"
-    git -C "$REPO" config "hook.claude-privacy-$name.event" "$e"
-  done
-  mkdir -p "$HOME/bin"
-  ln -sf "$REPO_ROOT/bin/git_hook_claude_privacy.sh" "$HOME/bin/git_hook_claude_privacy.sh"
-  export GIT_CONFIG_VALUE_3=true GIT_CONFIG_VALUE_4=true
-}
-
-# hook_on_git <version> <command>: bash_hook with git reporting that version.
-hook_on_git() {
-  PATH="$(fake_git_version "$1"):$PATH" bash_hook "$2"
-}
-
-@test "commit and push: left to git's own hook on Git 2.54+" {
-  mkrepo o/pub
-  visibility o pub public
-  printf 'secretword\n' >"$REPO/a.txt"
-  git -C "$REPO" add a.txt
-  git -C "$REPO" -c user.name=t -c user.email=t@example.com commit -q -m "add a"
-  git_hooks_on commit-msg pre-push
-  hook_on_git 2.54.0 "git commit -m \"about the secretword\" && git push"
-  [ "$status" -eq 0 ]
-  [ ! -e "$ASKED" ]
-  # A push's -n is a dry run, not a skipped hook.
-  hook_on_git 2.54.0 "git push -n"
-  [ "$status" -eq 0 ]
-  [ ! -e "$ASKED" ]
-}
-
-@test "commit and push: judged here when git will not run its hook" {
-  mkrepo o/pub
-  visibility o pub public
-  printf 'secretword\n' >"$REPO/a.txt"
-  git -C "$REPO" add a.txt
-  git -C "$REPO" -c user.name=t -c user.email=t@example.com commit -q -m "add a"
-  git_hooks_on commit-msg pre-push
-  for c in "git commit --no-verify -m \"the secretword\"" "git commit -nm \"the secretword\"" \
-    "git commit --no-verif -m \"the secretword\"" "git push --no-ver" \
-    "git commit -m x && git push --no-verify" \
-    "git -c hook.claude-privacy-push.enabled=false push" "CLAUDECODE= git push" \
-    "HOME=elsewhere git push" "PRIVACY_JUDGE=true git push" "export GIT_CONFIG_GLOBAL=/dev/null; git push" \
-    "git push '--no-verify'"; do
-    hook_on_git 2.54.0 "$c"
-    [ "$status" -eq 2 ] || { echo "passed: $c"; false; }
-  done
-  hook_on_git 2.43.0 "git commit -m \"the secretword\""
-  [ "$status" -eq 2 ]
-}
-
-@test "push: judged here when only the commit hook is registered, or the push hook is off" {
-  mkrepo o/pub
-  visibility o pub public
-  printf 'secretword\n' >"$REPO/a.txt"
-  git -C "$REPO" add a.txt
-  git -C "$REPO" -c user.name=t -c user.email=t@example.com commit -q -m "add a"
-  git_hooks_on commit-msg
-  hook_on_git 2.54.0 "git push"
-  [ "$status" -eq 2 ]
-  git_hooks_on commit-msg pre-push
-  GIT_CONFIG_VALUE_4=false hook_on_git 2.54.0 "git push"
-  [ "$status" -eq 2 ]
-  # Registered and on, but ~/bin not linked: .gitconfig's command does nothing.
-  rm "$HOME/bin/git_hook_claude_privacy.sh"
-  hook_on_git 2.54.0 "git push"
-  [ "$status" -eq 2 ]
-}
-
-@test "a repo whose visibility GitHub does not answer counts as not public" {
-  mkrepo o/unknown
-  printf 'secretword\n' >"$REPO/a.txt"
-  mkdir -p "$TMP/bin"
-  # Unreachable (curl's own failure), then reached with an empty reply.
-  for reply in 'exit 22' 'exit 0'; do
-    rm -f "$TMP/curl-ran"
-    printf '#!/bin/sh\n: >"%s"\n%s\n' "$TMP/curl-ran" "$reply" >"$TMP/bin/curl"
-    chmod +x "$TMP/bin/curl"
-    PATH="$TMP/bin:$PATH" bash_hook "git add a.txt && git commit -m x"
-    [ "$status" -eq 0 ]
-    [ -e "$TMP/curl-ran" ]  # the lookup was tried, not skipped
-    [ ! -e "$ASKED" ]
-    # Not cached, so the next call asks GitHub again.
-    [ ! -e "$XDG_STATE_HOME/public-privacy-check/o%unknown" ]
+@test "gh writes are stopped" {
+  for c in "gh issue comment 3 --body x" "gh release create v1" "gh pr edit 4 --body x" \
+    "gh api repos/o/r/issues -f title=x" "gh api -X PATCH repos/o/r/issues/1"; do
+    run call Bash "$c"
+    stopped || { echo "not stopped: $c"; return 1; }
   done
 }
 
-@test "an unrelated command never asks the reviewer" {
-  mkrepo o/pub
-  visibility o pub public
-  bash_hook "grep secretword notes.txt"
-  [ "$status" -eq 0 ]
-  [ ! -e "$ASKED" ]
-}
-
-@test "a reply that is not a verdict fails open" {
-  mkrepo o/pub
-  visibility o pub public
-  export PRIVACY_JUDGE='cat >/dev/null; echo "I cannot help with that"'
-  bash_hook "git commit -m \"about the secretword\""
-  [ "$status" -eq 0 ]
-}
-
-@test "no here-document inside \$(...): macOS bash 3.2 parses its body as code" {
-  # An apostrophe in that body opened a quote that never closed. The parse
-  # error exits 2, and a PreToolUse hook exiting 2 blocks every Bash call.
-  run grep -nE '\$\([^)]*<<-?["'"'"']?[A-Za-z_]' "$CHECK"
-  [ "$status" -eq 1 ]
-}
-
-@test "install and cloud settings register the hook for shell and GitHub MCP calls" {
-  mkdir -p "$HOME/.claude"
-  printf '{}\n' >"$HOME/.claude/settings.json"
-  run "$REPO_ROOT/bin/install_claude_secret_scan_hook.sh"
-  [ "$status" -eq 0 ]
-  for f in "$HOME/.claude/settings.json" "$REPO_ROOT/claudecode/settings-cloud.json"; do
-    jq -e '.hooks.PreToolUse[] | select(.matcher == "Bash|PowerShell|mcp__.*github.*")
-      | .hooks[].command | contains("claude_public_privacy_check.sh")' "$f" >/dev/null
-  done
-  run "$REPO_ROOT/bin/install_claude_secret_scan_hook.sh" --uninstall
-  jq -e '.hooks.PreToolUse == null' "$HOME/.claude/settings.json" >/dev/null
-}
-
-@test "gh: a read never asks the reviewer, a write still does" {
-  mkrepo o/pub
-  visibility o pub public
-  for c in "gh pr view 3 --comments" "gh issue list --search secretword" \
-    "gh api repos/o/pub/pulls/3/comments" "gh api -X GET search/issues -f q=secretword" \
-    "gh pr checks 3 && gh pr diff 3"; do
-    bash_hook "$c"
-    [ "$status" -eq 0 ]
-    [ ! -e "$ASKED" ]
-  done
-  for c in "gh pr comment 3 --body secretword" "gh api repos/o/pub/issues -f title=secretword" \
-    "gh api -X PATCH repos/o/pub/issues/3" "gh pr view 3 && gh issue create --title secretword" \
-    "gh api repos/o/pub/issues -ftitle=secretword" "gh pr list -q .[].number | xargs -n1 gh pr comment -b secretword" \
-    "gh pr list; GH_REPO=o/pub gh issue create -t secretword"; do
-    rm -f "$ASKED"
-    bash_hook "$c"
-    [ -e "$ASKED" ]
+@test "reads and local commands pass" {
+  for c in "git status" "git commit -m x" "gh pr view 3" "gh pr list" "gh api repos/o/r/pulls" \
+    "git log --oneline" "echo github"; do
+    run call Bash "$c"
+    passed || { echo "stopped: $c"; return 1; }
   done
 }
 
-@test "gh api: the repo its path names decides, not the checkout" {
-  mkrepo o/pub
-  visibility o pub public
-  visibility o priv private
-  for c in "gh api repos/o/priv/issues -f title=secretword" \
-    "gh api -X POST '/repos/o/priv/pulls' -f body=secretword" \
-    "gh api repos/o/priv/pulls/3 && gh api repos/o/priv/issues -f title=secretword"; do
-    bash_hook "$c"
-    [ "$status" -eq 0 ]
-    [ ! -e "$ASKED" ]
-  done
-  # A read of the private repo does not hide a write to the public one.
-  for c in "gh api repos/o/priv/pulls/3 && gh pr comment 3 -b secretword" \
-    "gh api 'repos/{owner}/{repo}/issues' -f title=secretword"; do
-    rm -f "$ASKED"
-    bash_hook "$c"
-    [ -e "$ASKED" ]
-  done
-  # From a private checkout, a write the path sends to a public repo is judged.
-  rm -rf "$REPO" && mkrepo o/priv
-  rm -f "$ASKED"
-  bash_hook "gh api repos/o/pub/issues -f title=secretword"
-  [ -e "$ASKED" ]
+@test "a GitHub MCP write is stopped, a read passes" {
+  run call mcp__github__create_pull_request ""
+  stopped
+  run call mcp__github__get_pull_request ""
+  passed
 }
 
-@test "the body of a here-document is text, not a command" {
-  mkrepo o/pub
-  visibility o pub public
-  bash_hook "python3 - <<'EOF'
-print('see below')
-gh issue create -t secretword
-git commit -m secretword
-EOF
-echo done"
-  [ "$status" -eq 0 ]
-  [ ! -e "$ASKED" ]
-  # A command after the body is still read, and the body reaches the reviewer.
-  bash_hook "cat >notes.md <<EOF
-secretword
-EOF
-gh issue create --body-file notes.md"
-  [ -e "$ASKED" ]
-  grep -q secretword "$ASKED"
-}
-
-@test "gh: the repo of a write is read only where gh reads it" {
-  mkrepo o/pub
-  visibility o pub public
-  visibility o priv private
-  # Text that names a private repo does not move a comment off the public one.
-  bash_hook "gh pr comment 3 -b repos/o/priv/pulls/1"
-  [ -e "$ASKED" ]
-  rm -rf "$REPO" && mkrepo o/priv
-  # From a private checkout: a full API URL, a host before -R, and a call
-  # whose start cannot be seen still name the public repo.
-  for c in "gh api https://api.github.com/repos/o/pub/issues -f title=secretword" \
-    "gh issue create -R github.com/o/pub -t secretword" \
-    "gh issue list -R o/pub --json number | xargs -n1 gh issue close -R o/pub -c secretword"; do
-    rm -f "$ASKED"
-    bash_hook "$c"
-    [ -e "$ASKED" ]
-  done
-}
-
-@test "gh: a repo named in shell syntax, by env or by URL is still judged" {
-  mkrepo o/priv
-  visibility o priv private
-  visibility o pub public
-  for c in "gh issue list -R o/pub | xargs -n1 gh issue close -R o/pub -c secretword&&echo done" \
-    "GH_REPO=o/pub gh issue create -t secretword" \
-    "gh pr comment https://github.com/o/pub/pull/3 -b secretword" \
-    "gh issue create -R https://github.com/o/pub -t secretword"; do
-    rm -f "$ASKED"
-    bash_hook "$c"
-    [ -e "$ASKED" ]
-  done
+@test "another tool passes" {
+  run call Edit "git push"
+  passed
 }
