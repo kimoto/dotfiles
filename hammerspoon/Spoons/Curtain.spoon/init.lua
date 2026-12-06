@@ -44,6 +44,10 @@ obj.onStep = nil
 -- function(what, detail), after each log line: an extension that sends events elsewhere goes here.
 -- Its errors are caught, so a sender that fails cannot stop the curtain.
 obj.onLog = nil
+-- function() returning the one task to start now, or nil: { text, subText, minutes, url }. Shown first
+-- in the time picker when nothing is typed; choosing it sets the end minutes on and opens url.
+-- Its errors are caught, so the picker still opens.
+obj.pickerTop = nil
 -- Automatic ends a later poll may replace with an earlier one; removing one by hand skips it
 -- (stateDir/<from>-skip) so the same end is not set again. An extension with its own polled
 -- source adds it here, e.g. polled.calendar = true (daily is always polled). Such a
@@ -765,6 +769,11 @@ local NONE = { text = "当てはまる時刻がありません", subText = "例 
 
 function obj:choicesFor(query)
    local now, out = os.time(), {}
+   -- With nothing typed, the extension's one task comes first, so Enter alone decides what to do now.
+   local top = query == "" and self.pickerTop and select(2, pcall(self.pickerTop)) or nil
+   if type(top) == "table" and top.text and top.minutes then
+      out[1] = { text = top.text, subText = top.subText, min = top.minutes, url = top.url }
+   end
    for _, min in ipairs(L.minute_choices(query)) do
       out[#out + 1] = { text = "あと" .. L.left(0, min * 60) .. "（" .. self:clock(now + min * 60) .. "）",
                         subText = "今から" .. L.left(0, min * 60), min = min }
@@ -788,6 +797,7 @@ function obj:makeChooser()
       if t <= os.time() then hs.alert.show(self:clock(t) .. " はもう過ぎました"); return end
       self:setDeadline(t)
       hs.alert.show("終わり " .. self:clock(t))
+      if choice.url then hs.urlevent.openURL(choice.url) end
    end)
    c:placeholderText("あと何分（例 25）か、終わりの時刻（例 1230）")
    c:rows(8)
