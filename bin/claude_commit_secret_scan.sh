@@ -62,26 +62,11 @@ else
 fi
 root=$(git -C "$dir" rev-parse --show-toplevel 2>/dev/null) || exit 0
 
-skips_hooks=0
-grep -qE '(^|[[:space:]])(--no-verify|-[A-Za-z]*n[A-Za-z]*)([[:space:]]|$)' \
-  <<<"$(grep -oE 'commit([[:space:]]+[^;&|]*)?' <<<"$bare")" && skips_hooks=1
-
-# git_version_ge <major> <minor>
-git_version_ge() {
-  local v maj min
-  v=$(git --version 2>/dev/null | sed -nE 's/^git version ([0-9]+)\.([0-9]+).*/\1 \2/p')
-  read -r maj min <<<"$v"
-  [ -n "${maj:-}" ] && { [ "$maj" -gt "$1" ] || { [ "$maj" -eq "$1" ] && [ "$min" -ge "$2" ]; }; }
-}
-
-if [ "$skips_hooks" -eq 0 ]; then
+if ! git_skips_hooks "$bare" commit; then
   # Git 2.54+ with the .gitconfig hook: git itself scans at commit time, or the
   # repo opted out of it (hook.dotfiles-gitleaks.enabled=false). Either way it
   # is not this hook's call.
-  if git_version_ge 2 54 &&
-    git -C "$root" config --get-regexp '^hook\..*\.command$' 2>/dev/null | grep -q git_hook_gitleaks.sh; then
-    exit 0
-  fi
+  git_config_hook_runs "$root" git_hook_gitleaks.sh pre-commit && exit 0
   "$HERE/git_hook_gitleaks.sh" --repo-owns "$root" && exit 0
 fi
 

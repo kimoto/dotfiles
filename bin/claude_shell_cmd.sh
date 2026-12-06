@@ -89,3 +89,41 @@ shell_cmd_drop_heredocs() {
     END { printf "%s", body }
   '
 }
+
+# git_skips_hooks <bare> <commit|push>: the command's git commit (or push)
+# passes --no-verify, any prefix of it git accepts, or commit's -n, so no git
+# hook will see it and the Claude Code hook has to look instead.
+git_skips_hooks() {
+  local opts='(^|[[:space:]])(--no-v[a-z]*)([[:space:]=]|$)'
+  [ "$2" = commit ] && opts='(^|[[:space:]])(--no-v[a-z]*|-[A-Za-z]*n[A-Za-z]*)([[:space:]=]|$)'
+  grep -qE "$opts" <<<"$(grep -oE "$2([[:space:]]+[^;&|]*)?" <<<"$1")"
+}
+
+# git_hooks_tampered <bare>: the command may change, for itself, which hooks
+# git runs or what they see — an assignment before a command, env, export or
+# unset, or git's -c / --config-env — so a git hook is not to be counted on.
+git_hooks_tampered() {
+  local assigns='(^|[;&|(]|&&|\|\|)[[:space:]]*[A-Za-z_][A-Za-z0-9_]*='
+  grep -qE "$assigns|(^|[^A-Za-z0-9_./-])(env|export|unset)([[:space:]]|\$)" <<<"$1" && return 0
+  grep -qE '(^|[^A-Za-z0-9_./-])git([[:space:]]+[^;&|[:space:]]+)*[[:space:]]+(-c|--config-env)([[:space:]=]|$)' <<<"$1"
+}
+
+# git_config_hook_runs <dir> <script> <event> [enabled]: Git 2.54+ runs
+# config-based hooks, and one in <dir>'s config names <script> for <event>, so
+# git itself handles it. With `enabled`, a hook turned off does not count; the
+# secret scan leaves that out, since a repo that turned its scan off decided.
+git_config_hook_runs() {
+  local v maj min name
+  v=$(git --version 2>/dev/null | sed -nE 's/^git version ([0-9]+)\.([0-9]+).*/\1 \2/p')
+  read -r maj min <<<"$v"
+  [ -n "${maj:-}" ] && { [ "$maj" -gt 2 ] || { [ "$maj" -eq 2 ] && [ "$min" -ge 54 ]; }; } || return 1
+  while read -r name _; do
+    name=${name#hook.}
+    name=${name%.command}
+    git -C "$1" config --get-all "hook.$name.event" 2>/dev/null | grep -qxF "$3" || continue
+    [ "${4:-}" = enabled ] && [ "$(git -C "$1" config --type=bool "hook.$name.enabled" 2>/dev/null)" = false ] &&
+      continue
+    return 0
+  done < <(git -C "$1" config --get-regexp '^hook\..*\.command$' 2>/dev/null | grep -F "$2")
+  return 1
+}
