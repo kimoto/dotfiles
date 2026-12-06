@@ -74,17 +74,6 @@ each_stopped() {
   stopped
 }
 
-@test "a push after new commits on another branch is stopped again" {
-  git -C "$REPO" branch feat
-  run call Bash "git push origin feat"
-  stopped
-  git -C "$REPO" switch -q feat
-  git -C "$REPO" -c user.name=t -c user.email=t@example.com commit -q --allow-empty -m more
-  git -C "$REPO" switch -q -
-  run call Bash "git push origin feat"
-  stopped
-}
-
 @test "a retry with a reworded description passes" {
   run described "Push"
   stopped
@@ -132,7 +121,8 @@ each_stopped() {
     "gh api repos/o/r/issues -F title=x" "gh api repos/o/r/issues --field title=x" \
     "gh api repos/o/r/issues --raw-field title=x" "gh api repos/o/r/issues --input f.json" \
     "gh api -X PATCH repos/o/r/issues/1" "gh api -X post repos/o/r/issues" "gh api -X PUT x" \
-    "gh api -X DELETE x" "gh api --method=POST x"
+    "gh api -X DELETE x" "gh api --method=POST x" \
+    "gh api repos/o/r && gh api -X POST repos/o/r/issues" 'gh api "repos/o/r/issues?a=1&b=2" -f body=x'
 }
 
 @test "a PowerShell git.exe push and gh.exe write are stopped" {
@@ -142,8 +132,7 @@ each_stopped() {
 @test "reads and local commands pass" {
   local c
   for c in "git status" "git commit -m x" "gh pr view 3" "gh pr list" "gh api repos/o/r/pulls" \
-    "git log --oneline" "echo github" "mygit push" "git pushy" 'gh pr list --search "create"' \
-    "gh api repos/o/r/pulls | jq -f q.jq"; do
+    "git log --oneline" "echo github" "mygit push" "git pushy" 'gh pr list --search "create"'; do
     run call Bash "$c"
     passed || { echo "stopped: $c"; return 1; }
   done

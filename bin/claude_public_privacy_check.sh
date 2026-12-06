@@ -11,23 +11,14 @@
 # ★Matches loosely: a miss is a forgotten look, an extra stop costs one retry.
 # ⚠️ Help against a slip, not a wall. Not seen: a push inside a script the
 #    agent runs, a body file edited between the stop and the retry, new
-#    commits in a repo other than the session's (git -C, cd), curl to the
-#    API. An agent that wants past it just retries.
+#    commits on a branch other than the session's checkout, curl to the API.
+#    An agent that wants past it just retries.
 # ⚠️ Fails open — no jq, no place to record the stop: a guard that blocks
 #    every push on a machine where it cannot run gets removed.
 set -uo pipefail
 
 command -v jq >/dev/null 2>&1 || exit 0
 payload=$(cat)
-
-# Every Bash call passes through here; leave before jq unless it can be a
-# push, a gh call or a GitHub tool.
-shopt -s nocasematch
-case "${payload//\`/}" in
-  *push* | *gh* | *github*) ;;
-  *) exit 0 ;;
-esac
-shopt -u nocasematch
 
 # tr: a native jq.exe under Git Bash ends each line with CR LF.
 {
@@ -60,29 +51,30 @@ may_publish() {
   # Any gh call that names a writing verb, wherever its flags put it.
   local verb='(create|comment|edit|review|close|reopen|upload|merge|delete|fork|rename|archive|transfer|sync)'
   local gh_write="${start}gh[[:space:]][^;&|]*[[:space:]]$verb$end"
-  # gh api reads unless a method or a field in the same call says otherwise.
-  local gh_api="${start}gh[[:space:]][^;&|]*api[[:space:]][^;&|]*"
+  # gh api reads unless a method or a field says otherwise, anywhere on the
+  # line: a read that also pipes to jq -f costs one retry.
+  local gh_api="${start}gh[[:space:]][^;&|]*api[[:space:]]"
   local api_method='(-X|--method)[[:space:]=]*(post|patch|put|delete)'
   local api_field='[[:space:]](-f|-F|--field|--raw-field|--input)'
   [[ $c =~ $push || $c =~ $gh_write ]] && return 0
-  [[ $c =~ $gh_api ]] || return 1
-  local api=${BASH_REMATCH[0]}
-  [[ $api =~ $api_method || $api =~ $api_field ]]
+  [[ $c =~ $gh_api ]] && [[ $c =~ $api_method || $c =~ $api_field ]]
 }
 
 may_publish || exit 0
 
-# One file per session, call and the tips of the session repo's branches: the
-# retry of the same call passes; a changed body, or a push after new commits
-# on any branch, is stopped again. A shell call is its command alone: the
-# description beside it may be reworded on the retry.
+# One file per session, call and the session checkout's HEAD: the retry of
+# the same call passes; a changed body, or a push after new commits, is
+# stopped again. A shell call is its command alone: the description beside
+# it may be reworded on the retry. Not every branch's tip: other sessions
+# commit to those, and the retry would never pass.
 case $tool in Bash | PowerShell) input=$cmd ;; esac
-heads=$(git -C "${cwd:-.}" for-each-ref --format='%(objectname)' refs/heads 2>/dev/null)
+heads=$(git -C "${cwd:-.}" rev-parse -q --verify HEAD 2>/dev/null)
 dir="${XDG_STATE_HOME:-${HOME:-}/.local/state}/claude-privacy-bump"
 key=$(printf '%s\n%s\n%s\n%s' "$session" "$tool" "$input" "$heads" | cksum | cut -d' ' -f1)
 [ -f "$dir/$key" ] && exit 0
 { mkdir -p "$dir" && : >|"$dir/$key"; } 2>/dev/null || exit 0
-# A day is longer than any retry; older files are never read again.
+# Two days (what -mtime +1 means) is longer than any retry; older files are
+# never read again.
 find "$dir" -type f -mtime +1 -delete 2>/dev/null
 
 "${0%/*}/claude_hook_report.sh" privacy_bump publish "$session"
