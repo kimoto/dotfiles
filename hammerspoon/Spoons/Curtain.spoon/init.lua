@@ -529,8 +529,8 @@ function obj:pointerHint(now, deadline)
    local s = self.s
    if s.shown or s.paused then return end
    if not self.hintMarks or self.hintMarks.deadline ~= deadline then self.hintMarks = { deadline = deadline } end
-   if self.hint then
-      self.hint[2].text = "あと " .. L.countdown(now, deadline)
+   if self.hintCanvas then
+      self.hintCanvas[2].text = "あと " .. L.countdown(now, deadline)
       return
    end
    local mark = L.hint_due(deadline - now, self.hintMarks)
@@ -550,14 +550,14 @@ function obj:pointerHint(now, deadline)
    c[2] = { type = "text", text = "あと " .. L.countdown(now, deadline), textSize = 18,
       textColor = { white = 1 }, textAlignment = "center", frame = { x = 0, y = 5, w = w, h = h - 5 } }
    c:show(0.2)
-   self.hint = c
+   self.hintCanvas = c
    self:log("hint", tostring(mark))
    self.hintTimer = hs.timer.doAfter(HINT_SECONDS, function() self:dropHint() end)
 end
 
 function obj:dropHint()
    if self.hintTimer then self.hintTimer:stop(); self.hintTimer = nil end
-   if self.hint then self.hint:delete(0.3); self.hint = nil end
+   if self.hintCanvas then self.hintCanvas:delete(0.3); self.hintCanvas = nil end
 end
 
 function obj:dropPause(why)
