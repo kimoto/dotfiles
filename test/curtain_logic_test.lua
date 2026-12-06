@@ -22,7 +22,7 @@ eq("keys: soon when the hands were still", L.keys_ready(L.KEY_MIN_SECONDS, L.KEY
 eq("keys: away or asleep waits in full", L.keys_ready(L.KEY_MIN_SECONDS, L.GONE_SECONDS), false)
 eq("grace: what is left follows the shorter wait", L.grace_left(0.2, L.KEY_IDLE_SECONDS), 1)
 eq("keys: typing just before it came up waits", L.keys_ready(L.KEY_MIN_SECONDS, L.KEY_IDLE_SECONDS - 0.2), false)
-eq("grace: whole seconds left, rounded up", L.grace_left(0.2), 3)
+eq("grace: a key typed as it comes up waits one second", L.grace_left(0.2), 1)
 eq("grace: under a second left is 1", L.grace_left(L.KEY_GRACE_SECONDS - 0.5), 1)
 eq("grace: none left once ready", L.grace_left(L.KEY_GRACE_SECONDS + 1), 0)
 eq("extend 1", L.extend_of(1).minutes, 5)

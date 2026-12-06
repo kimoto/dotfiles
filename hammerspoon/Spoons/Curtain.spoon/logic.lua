@@ -80,7 +80,8 @@ function M.can_finish(from) return not M.auto_from(from) end
 -- already still (no input for KEY_IDLE_SECONDS before it came up) were typing nothing, so they wait
 -- only KEY_MIN_SECONDS, about a reflex, for a key meant for what was on screen. A longer stillness
 -- (GONE_SECONDS: away, or a Mac waking from sleep) gets the full wait, for the keys typed to get back in.
-M.KEY_GRACE_SECONDS = 3
+-- One second, not three: at three a press meant for the curtain was often swallowed and had to be repeated.
+M.KEY_GRACE_SECONDS = 1
 M.KEY_IDLE_SECONDS = 1
 M.KEY_MIN_SECONDS = 0.5
 function M.key_wait(idle_before)
