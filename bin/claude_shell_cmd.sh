@@ -99,19 +99,10 @@ git_skips_hooks() {
   grep -qE "$opts" <<<"$(grep -oE "$2([[:space:]]+[^;&|]*)?" <<<"$1")"
 }
 
-# git_hooks_tampered <bare>: the command may change, for itself, which hooks
-# git runs or what they see — an assignment before a command, env, export or
-# unset, or git's -c / --config-env — so a git hook is not to be counted on.
-git_hooks_tampered() {
-  local assigns='(^|[;&|(]|&&|\|\|)[[:space:]]*[A-Za-z_][A-Za-z0-9_]*='
-  grep -qE "$assigns|(^|[^A-Za-z0-9_./-])(env|export|unset)([[:space:]]|\$)" <<<"$1" && return 0
-  grep -qE '(^|[^A-Za-z0-9_./-])git([[:space:]]+[^;&|[:space:]]+)*[[:space:]]+(-c|--config-env)([[:space:]=]|$)' <<<"$1"
-}
-
-# git_config_hook_runs <dir> <script> <event> [enabled]: Git 2.54+ runs
-# config-based hooks, and one in <dir>'s config names <script> for <event>, so
-# git itself handles it. With `enabled`, a hook turned off does not count; the
-# secret scan leaves that out, since a repo that turned its scan off decided.
+# git_config_hook_runs <dir> <script> <event>: Git 2.54+ runs config-based
+# hooks, and one in <dir>'s config names <script> for <event>, so git itself
+# handles it. A hook turned off still counts: a repo that turned its scan off
+# decided.
 git_config_hook_runs() {
   local v maj min name
   v=$(git --version 2>/dev/null | sed -nE 's/^git version ([0-9]+)\.([0-9]+).*/\1 \2/p')
@@ -121,8 +112,6 @@ git_config_hook_runs() {
     name=${name#hook.}
     name=${name%.command}
     git -C "$1" config --get-all "hook.$name.event" 2>/dev/null | grep -qxF "$3" || continue
-    [ "${4:-}" = enabled ] && [ "$(git -C "$1" config --type=bool "hook.$name.enabled" 2>/dev/null)" = false ] &&
-      continue
     return 0
   done < <(git -C "$1" config --get-regexp '^hook\..*\.command$' 2>/dev/null | grep -F "$2")
   return 1

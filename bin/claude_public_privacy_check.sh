@@ -4,14 +4,16 @@
 # once and ask for the text to be read for the owner's private life by a
 # reviewer in a fresh context. The same call again goes through.
 #
-# ★The agent gathers what it publishes and judges it; this hook only makes it
-#  stop and look. A hook that worked out the target repo and the text from the
-#  command line kept missing cases (a push and a PR in one line, a quoted
-#  word read as a flag), and each fix grew it.
+# ★The agent gathers what it publishes and judges it, so this hook never
+#  works out the target repo or the text; it only makes the agent stop and
+#  look. Nor does it ask whether the repo is public — the agent knows, and
+#  skips the review for a private one.
 # ★Matches loosely: a miss is a forgotten look, an extra stop costs one retry.
-#  Nor does it ask whether the repo is public — the agent knows, and skips the
-#  review for a private one.
-# ⚠️ Help against a slip, not a wall: an agent that wants past it just retries.
+# ⚠️ Help against a slip, not a wall. Not seen: a push inside a script the
+#    agent runs, a body file edited between the stop and the retry, curl to
+#    the API. An agent that wants past it just retries.
+# ⚠️ Fails open — no jq, no place to record the stop: a guard that blocks
+#    every push on a machine where it cannot run gets removed.
 set -uo pipefail
 
 command -v jq >/dev/null 2>&1 || exit 0
@@ -21,8 +23,10 @@ payload=$(cat)
 {
   IFS= read -r session
   IFS= read -r tool
+  IFS= read -r cwd
+  IFS= read -r input
   IFS= read -r cmd
-} < <(jq -r '(.session_id // ""), (.tool_name // ""),
+} < <(jq -r '(.session_id // ""), (.tool_name // ""), (.cwd // ""), (.tool_input // {} | tojson),
   (.tool_input.command // "" | gsub("\n"; " "))' <<<"$payload" 2>/dev/null | tr -d '\r')
 
 # may_publish: the call can write to GitHub. Commits stay local until a push,
@@ -30,33 +34,39 @@ payload=$(cat)
 may_publish() {
   shopt -s nocasematch
   case $tool in
+    # Every GitHub MCP tool but a read: a new write tool is stopped too.
     mcp__*github*)
-      [[ $tool =~ (create|update|add|push|merge|comment|review) ]]
-      return
+      [[ ${tool##*__} =~ ^(get|list|search)_|read ]] && return 1
+      return 0
       ;;
     Bash | PowerShell) ;;
     *) return 1 ;;
   esac
-  local start='(^|[^a-z0-9_.-])'
-  local push="${start}git[[:space:]][^;&|]*push([[:space:]]|\$)"
-  local verb='(create|comment|edit|review|close|reopen|upload)'
-  local gh_write="${start}gh[[:space:]]+(pr|issue|release|gist)[[:space:]]+$verb"
+  # shellcheck source=bin/claude_shell_cmd.sh
+  . "${0%/*}/claude_shell_cmd.sh" || return 1
+  local c start='(^|[^a-z0-9_.-])' end='([^a-z0-9_-]|$)'
+  c=$(shell_cmd_plain "$tool" "$cmd")
+  local push="${start}git[[:space:]][^;&|]*push$end"
+  # Any gh call that names a writing verb, wherever its flags put it.
+  local verb='(create|comment|edit|review|close|reopen|upload|merge|delete|fork|rename|archive|transfer)'
+  local gh_write="${start}gh[[:space:]][^;&|]*[[:space:]]$verb$end"
   # gh api reads unless a method or a field says otherwise.
-  local gh_api="${start}gh[[:space:]]+api[[:space:]]"
+  local gh_api="${start}gh[[:space:]][^;&|]*api[[:space:]]"
   local api_method='(-X|--method)[[:space:]=]*(post|patch|put|delete)'
-  local api_field='[[:space:]](-f|-F|--field|--raw-field|--input)[[:space:]=]'
-  [[ $cmd =~ $push || $cmd =~ $gh_write ]] && return 0
-  [[ $cmd =~ $gh_api ]] && [[ $cmd =~ $api_method || $cmd =~ $api_field ]]
+  local api_field='[[:space:]](-f|-F|--field|--raw-field|--input)'
+  [[ $c =~ $push || $c =~ $gh_write ]] && return 0
+  [[ $c =~ $gh_api ]] && [[ $c =~ $api_method || $c =~ $api_field ]]
 }
 
 may_publish || exit 0
 
-# One file per session and call: the retry of the same call passes, and a
-# changed call (a body edited after the review) is stopped again.
-dir="${XDG_STATE_HOME:-$HOME/.local/state}/claude-privacy-bump"
-key=$(printf '%s\n%s\n%s' "$session" "$tool" "$cmd" | cksum | cut -d' ' -f1)
+# One file per session, call and HEAD: the retry of the same call passes; a
+# changed body, or a push after new commits, is stopped again.
+head=$(git -C "${cwd:-.}" rev-parse -q --verify HEAD 2>/dev/null)
+dir="${XDG_STATE_HOME:-${HOME:-}/.local/state}/claude-privacy-bump"
+key=$(printf '%s\n%s\n%s\n%s' "$session" "$tool" "$input" "$head" | cksum | cut -d' ' -f1)
 [ -f "$dir/$key" ] && exit 0
-mkdir -p "$dir" && : >|"$dir/$key"
+{ mkdir -p "$dir" && : >|"$dir/$key"; } 2>/dev/null || exit 0
 # A day is longer than any retry; older files are never read again.
 find "$dir" -type f -mtime +1 -delete 2>/dev/null
 
