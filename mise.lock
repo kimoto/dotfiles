@@ -299,6 +299,7 @@ provenance = "github-attestations"
 version = "0.40.0"
 backend = "pipx:check-jsonschema"
 specifiers = ["0.40.0"]
+uv = { path = ".mise/locks/pipx-check-jsonschema/0.40.0~968c247e", digest = "sha256:936df203fb19093cf5ed42b19b5fa9a69c4681a48fb6b0f135f294ce74efb3e1" }
 
 [tools."pipx:check-jsonschema".options]
 python = "3.14"
