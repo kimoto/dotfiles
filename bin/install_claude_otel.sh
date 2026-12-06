@@ -1,5 +1,5 @@
 #!/bin/bash
-# Point a cloud container's Claude Code logs at the owner's telemetry receiver,
+# Point a cloud container's Claude Code logs and metrics at the owner's telemetry receiver,
 # but only where the setup script names one (TELEMETRY_URL). The session env
 # drops OTEL_* variables, so they go in managed settings; the token stays in the
 # environment and is read at send time, never written to a file.
@@ -42,11 +42,13 @@ printf '{"Authorization":"Bearer %s"}\n' "$TELEMETRY_INGEST_TOKEN"
 EOF
 chmod 755 "$DIR/otel-headers.sh"
 
-# 60 s between sends keeps many sessions inside the receiver's free tier.
+# 60 s between sends keeps many sessions inside the receiver's free tier; metrics
+# already export every 60 s by default, and carry PRs opened and active time.
 cat >"$DIR/managed-settings.json" <<EOF
 {"env":{"CLAUDE_CODE_ENABLE_TELEMETRY":"1","OTEL_LOGS_EXPORTER":"otlp",
 "OTEL_EXPORTER_OTLP_LOGS_PROTOCOL":"http/json","OTEL_LOGS_EXPORT_INTERVAL":"60000","OTEL_LOG_TOOL_DETAILS":"1",
-"OTEL_EXPORTER_OTLP_LOGS_ENDPOINT":"$URL/v1/logs"},
+"OTEL_EXPORTER_OTLP_LOGS_ENDPOINT":"$URL/v1/logs","OTEL_METRICS_EXPORTER":"otlp",
+"OTEL_EXPORTER_OTLP_METRICS_PROTOCOL":"http/json","OTEL_EXPORTER_OTLP_METRICS_ENDPOINT":"$URL/v1/metrics"},
 "otelHeadersHelper":"$DIR/otel-headers.sh"}
 EOF
 

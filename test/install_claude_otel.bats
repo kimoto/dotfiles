@@ -24,7 +24,7 @@ run_otel() {
   grep -q "skip telemetry" "$TMP/etc/otel-setup.status"
 }
 
-@test "TELEMETRY_URL turns logs on toward that receiver" {
+@test "TELEMETRY_URL turns logs and metrics on toward that receiver" {
   run_otel TELEMETRY_URL=https://telemetry.example.test/ TELEMETRY_INGEST_TOKEN=t0ken
   [ "$status" -eq 0 ]
   [[ "$output" == *"ok   telemetry"* ]]
@@ -33,6 +33,10 @@ import json, sys
 d = json.load(open(sys.argv[1]))
 assert d["env"]["OTEL_EXPORTER_OTLP_LOGS_ENDPOINT"] == "https://telemetry.example.test/v1/logs", d
 assert d["env"]["OTEL_LOG_TOOL_DETAILS"] == "1", d
+# metrics carry PRs opened and active time, the receiver's measure of a person's hands
+assert d["env"]["OTEL_METRICS_EXPORTER"] == "otlp", d
+assert d["env"]["OTEL_EXPORTER_OTLP_METRICS_PROTOCOL"] == "http/json", d
+assert d["env"]["OTEL_EXPORTER_OTLP_METRICS_ENDPOINT"] == "https://telemetry.example.test/v1/metrics", d
 assert d["otelHeadersHelper"] == sys.argv[2], d
 PY
 }
