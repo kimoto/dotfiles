@@ -142,6 +142,9 @@ gh_write_targets() {
 }
 
 # join_dir <from> <to>: where `cd <to>` lands from <from>, ~ and $HOME expanded.
+# Fails on a target only the shell can resolve (cd -, another variable, ~user,
+# a quoted path), so the caller falls back to the session's directory rather
+# than to a path that is no repo, which would skip the review.
 join_dir() {
   local to=$2
   # The patterns are the command's own unexpanded text, so they stay quoted.
@@ -151,6 +154,7 @@ join_dir() {
     '$HOME' | '$HOME/'*) to=$HOME${to#\$HOME} ;;
     '${HOME}' | '${HOME}/'*) to=$HOME${to#\$\{HOME\}} ;;
   esac
+  case "$to" in "" | - | *'$'* | '~'* | *'`'*) return 1 ;; esac
   case "$to" in /* | [A-Za-z]:[/\\]*) printf '%s\n' "$to" ;; *) printf '%s/%s\n' "$1" "$to" ;; esac
 }
 
@@ -201,15 +205,28 @@ collect() {
   fi
   [ -n "$kind" ] || exit 0
 
-  # The repo is where git runs: each cd before it, then its -C.
+  # The repo is where git runs: each cd before it, then its -C. A cd inside
+  # ( ) leaves the outer shell where it was. Anything it cannot follow means
+  # the session's directory, as before cd was read at all.
   dir=${cwd:-.}
-  local before
+  local before lost=""
   before=$(sed -E "s/${starts}(git|gh)[[:space:]].*//" <<<"$bare")
+  while grep -q '([^()]*)' <<<"$before"; do before=$(sed -E 's/\([^()]*\)//g' <<<"$before"); done
   while IFS= read -r f; do
-    [ -n "$f" ] && dir=$(join_dir "$dir" "$f")
-  done < <(grep -oE "${starts}cd[[:space:]]+[^[:space:];&|()]+" <<<"$before" | sed -E 's/.*cd[[:space:]]+//')
+    dir=$(join_dir "$dir" "$f") || { lost=1; break; }
+  done < <(grep -oE "${starts}cd([[:space:]]+[^[:space:];&|()]+)?([[:space:];&|)]|\$)" <<<"$before" |
+    sed -E 's/.*cd[[:space:]]*//; s/[[:space:];&|)]+$//')
   f=$(grep -oE 'git[[:space:]]+-C[[:space:]]+[^[:space:];&|]+' <<<"$bare" | head -n 1 | awk '{print $3}')
-  [ -z "$f" ] || dir=$(join_dir "$dir" "$f")
+  # An absolute -C stands on its own, even after a cd that could not be followed.
+  if [ -n "$f" ]; then
+    if dir=$(join_dir "$dir" "$f"); then
+      # shellcheck disable=SC2016
+      case "$f" in /* | [A-Za-z]:[/\\]* | "~"* | '$HOME'* | '${HOME}'*) lost="" ;; esac
+    else
+      lost=1
+    fi
+  fi
+  [ -z "$lost" ] && [ -d "$dir" ] || dir=${cwd:-.}
   root=$(git -C "$dir" rev-parse --show-toplevel 2>/dev/null)
   [ -n "$root" ] || [ "$kind" = gh ] || exit 0
   [ -z "$root" ] || target=$(owner_repo "$(git -C "$root" remote get-url origin 2>/dev/null)")

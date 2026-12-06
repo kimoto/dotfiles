@@ -174,6 +174,25 @@ bash_hook() {
   [ ! -e "$ASKED" ]
 }
 
+@test "commit: a cd the hook cannot follow falls back to the session's directory" {
+  mkrepo o/pub "$HOME/pub"
+  visibility o pub public
+  mkrepo o/priv "$HOME/priv"
+  visibility o priv private
+  REPO="$HOME/pub"
+  bash_hook "cd \$SOMEWHERE && git commit -m \"about the secretword\""
+  [ "$status" -eq 2 ]
+  bash_hook "cd - && git commit -m \"about the secretword\""
+  [ "$status" -eq 2 ]
+  bash_hook "cd \"$HOME/priv\" && git commit -m \"about the secretword\""
+  [ "$status" -eq 2 ]
+  REPO="$HOME/priv"
+  rm -f "$ASKED"
+  bash_hook "(cd $HOME/pub && make) && git commit -m \"about the secretword\""
+  [ "$status" -eq 0 ]
+  [ ! -e "$ASKED" ]
+}
+
 @test "a repo whose visibility GitHub does not answer counts as not public" {
   mkrepo o/unknown
   printf 'secretword\n' >"$REPO/a.txt"
