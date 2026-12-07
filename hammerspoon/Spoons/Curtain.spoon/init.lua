@@ -227,31 +227,36 @@ end
 -- Whether a number key alone goes on now, with no Esc hold first.
 function obj:quick() return not L.needs_hold(self.s.lifts, L.auto_from(self.s.from), self.holdAuto) end
 
--- The hint line when Esc is not held: how to go on, or how to choose after the hold.
+-- The line under the end: the choices, or the Esc hold that comes first (logic.hint_line).
 function obj:hint()
-   local secs = L.hold_seconds(self.s.lifts)
-   if self.asking then return "数字キーで選ぶ（選ばずに上げるなら、Esc を一度離してもう" .. secs .. "秒）" end
-   local nth = (self.s.lifts or 0) > 0 and ("（この終わりで " .. self.s.lifts + 1 .. "回目）") or ""
-   local done = L.can_finish(self.s.from) and (L.DONE .. "なら Enter　・　") or ""
-   if self:quick() then return done .. "続けるなら、あと何分かを数字キーで" .. nth end
-   return done .. "続ける時だけ Esc を" .. secs .. "秒押し続ける" .. nth
+   return L.hint_line(self:quick(), self.asking, L.can_finish(self.s.from), L.hold_seconds(self.s.lifts))
 end
 
--- The line under the clock: the end and how long ago it was, and the number keys when they work.
+-- The line under the clock: the end and how long ago it was.
 function obj:subLine()
-   if self.asking then return L.extend_line() end
    local d = self.s.deadline
    if not d then return "" end
-   local line = self:clock(d) .. " に終わり・" .. L.past(os.time(), d)
-   return self:quick() and (line .. "\n" .. L.extend_line()) or line
+   return L.sub_line(self:clock(d), L.past(os.time(), d))
 end
+
+local HIDDEN = { alpha = 0 }
+-- Main-task chips are blue, the side track amber: told apart by colour before the label is read.
+local CHIP_COLORS = {
+   [L.MAIN] = { red = 0.25, green = 0.45, blue = 0.85, alpha = 0.9 },
+   [L.SIDE] = { red = 0.85, green = 0.6, blue = 0.15, alpha = 0.9 },
+}
 
 -- The big clock is the time now, so a curtain left up still tells the time.
 function obj:refreshClock()
    local now, sub = self:clock(os.time()), self:subLine()
+   local chips = L.chips_shown(self:quick(), self.asking)
    for _, c in ipairs(self.canvases) do
       if c[2].text ~= now then c[2].text = now end
       if c[6].text ~= sub then c[6].text = sub end
+      for i = 1, #L.EXTENDS do
+         c[7 + 2 * i - 1].fillColor = chips and CHIP_COLORS[L.EXTENDS[i].track] or HIDDEN
+         c[7 + 2 * i].textColor = chips and { white = 1 } or HIDDEN
+      end
    end
 end
 
@@ -259,7 +264,6 @@ end
 -- press that empties until the lift. nil hides it (Esc released, or not held yet).
 local RING_COLOR = { white = 0.9, alpha = 0.9 }
 local RING_TRACK = { white = 0.3, alpha = 0.6 }
-local HIDDEN = { alpha = 0 }
 function obj:setRing(share)
    for _, c in ipairs(self.canvases) do
       c[4].strokeColor = share and RING_TRACK or HIDDEN
@@ -344,9 +348,10 @@ function obj:cannotShow(why, msg, after)
    hs.alert.show("幕を出せません: " .. msg, 6)
 end
 
--- Rows under the clock, from its top: the end or the question (two lines high), then the hint.
+-- Rows under the clock, from its top: the end, then the choices (one line each).
 local SUB_Y = 190
-local HINT_Y = 290
+local HINT_Y = 245
+local CHIP_R = 34
 local RING_RADIUS = 48
 local RING_WIDTH = 8
 function obj:show(redraw)
@@ -388,20 +393,20 @@ function obj:show(redraw)
          }
          c[3] = {
             type = "text", text = self:hint(),
-            textSize = 22, textColor = { white = 0.6 }, textAlignment = "center",
+            textSize = 26, textColor = { white = 0.75 }, textAlignment = "center",
             frame = { x = 0, y = top + HINT_Y, w = f.w, h = 40 },
          }
          -- The hold ring: a dim track and the arc left on it, hidden until Esc is held (setRing).
-         local ring = { x = f.w / 2, y = top + HINT_Y + 40 + 30 + RING_RADIUS }
+         local chipY = top + HINT_Y + 50 + CHIP_R
+         local ring = { x = f.w / 2, y = chipY + CHIP_R + 30 + RING_RADIUS }
          c[4] = { type = "circle", action = "stroke", center = ring, radius = RING_RADIUS,
                   strokeWidth = RING_WIDTH, strokeColor = HIDDEN }
          c[5] = { type = "arc", action = "stroke", arcRadii = false, center = ring, radius = RING_RADIUS,
                   startAngle = 0, endAngle = 359.9, strokeWidth = RING_WIDTH, strokeColor = HIDDEN }
          c[6] = {
             type = "text", text = self:subLine(),
-            -- Two lines high: the end, and under it the number keys and what each one does.
             textSize = 28, textColor = { white = 0.75 }, textAlignment = "center",
-            frame = { x = 0, y = top + SUB_Y, w = f.w, h = 90 },
+            frame = { x = 0, y = top + SUB_Y, w = f.w, h = 45 },
          }
          -- Small and dim at the bottom, so the way out is not forgotten on a machine that rarely needs it.
          c[7] = {
@@ -409,6 +414,17 @@ function obj:show(redraw)
             textSize = 14, textColor = { white = 0.35 }, textAlignment = "center",
             frame = { x = 0, y = f.h - 60, w = f.w, h = 24 },
          }
+         -- The choices as chips: a coloured circle with the number key, and the minutes in it.
+         local n = #L.EXTENDS
+         local gap = CHIP_R * 2 + 36
+         for i, e in ipairs(L.EXTENDS) do
+            local cx = f.w / 2 + (i - (n + 1) / 2) * gap
+            c[7 + 2 * i - 1] = { type = "circle", action = "fill", fillColor = HIDDEN,
+                                 center = { x = cx, y = chipY }, radius = CHIP_R }
+            c[7 + 2 * i] = { type = "text", text = i .. "\n" .. e.minutes .. "分", textSize = 22,
+                             textColor = HIDDEN, textAlignment = "center",
+                             frame = { x = cx - CHIP_R, y = chipY - CHIP_R + 4, w = CHIP_R * 2, h = CHIP_R * 2 } }
+         end
          c:show()
          table.insert(self.canvases, c)
       end
@@ -441,6 +457,12 @@ function obj:makeEscTap()
       end
       if e:getType() == T.scrollWheel or e:getType() == T.flagsChanged then return true end
       local code, isDown = e:getKeyCode(), e:getType() == T.keyDown
+      -- The system's screenshot keys reach the system (a picture of the curtain is a fair thing to want);
+      -- the release of a key let through goes too, or the system would see it held.
+      if not isDown and self.passing[code] then self.passing[code] = nil; return false end
+      if isDown and L.is_screenshot_key(hs.keycodes.map[code], e:getFlags()) then
+         self.passing[code] = true; return false
+      end
       -- Every key held under the curtain, so a lift can eat the releases still to come.
       self.keysDown[code] = isDown or nil
       if isDown and code ~= ESC then
@@ -457,12 +479,14 @@ function obj:makeEscTap()
                or (DIGITS[code] and (self.asking or self:quick()) and "数字キー")
             if name then self:tooSoon(shownFor, name) end
          end
-         if isDown and not isRepeat and ENTER[code] and L.can_finish(self.s.from) and ready then
+         if isDown and not isRepeat and ENTER[code] and L.can_finish(self.s.from) and ready
+            and L.is_answer(e:getFlags()) then
             self:finish(); return true
          end
          -- Only a fresh press: a number key held from the app underneath repeats.
-         local e = isDown and not isRepeat and DIGITS[code] and L.extend_of(DIGITS[code])
-         if e and (self.asking or (ready and self:quick())) then self:lift(e) end
+         local ext = isDown and not isRepeat and L.is_answer(e:getFlags())
+            and DIGITS[code] and L.extend_of(DIGITS[code])
+         if ext and (self.asking or (ready and self:quick())) then self:lift(ext) end
          return true
       end
       if not isDown then
@@ -1012,6 +1036,7 @@ function obj:start()
    self:refreshOffset()
    self.s = { deadline = nil, snooze_until = nil, shown = false, from = nil, paused = nil, paused_at = nil }
    self.canvases = {}
+   self.passing = {}
    self.escTap = self:makeEscTap()
    self.chooser = self:makeChooser()
    self.menu = hs.menubar.new()
