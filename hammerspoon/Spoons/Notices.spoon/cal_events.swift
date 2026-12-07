@@ -76,6 +76,7 @@ for e in store.events(matching: predicate) {
 let result: [String: Any] = [
    "events": out,
    "calendars": store.calendars(for: .event).count,
+   "calendarNames": store.calendars(for: .event).map { $0.title },
    "auth": EKEventStore.authorizationStatus(for: .event).rawValue,
 ]
 let data = try JSONSerialization.data(withJSONObject: result)
