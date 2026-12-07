@@ -621,6 +621,7 @@ end
 -- How long the flash at the first mark stays: long enough to see, short enough not to cover a click.
 local HINT_SECONDS = 4
 local METER_W, METER_H = 110, 16
+local METER_TEXT_W = 46
 -- How the meter is shown: "marks" (a flash at two minutes, then it stays for the last minute) or "always".
 -- Kept in a file so a reload keeps the owner's choice.
 function obj:pointerMode()
@@ -694,17 +695,20 @@ end
 function obj:drawMeter(left, note)
    if self.hintCanvas and self.hintNote ~= note then self:dropHint(0) end
    if not self.hintCanvas then
-      local w, h = note and 230 or METER_W, note and (METER_H + 24) or METER_H
+      local w, h = (note and 230 or METER_W) + METER_TEXT_W, note and (METER_H + 24) or METER_H
       local c = hs.canvas.new({ x = 0, y = 0, w = w, h = h })
       c:level(hs.canvas.windowLevels.overlay)
       c:behavior({ "canJoinAllSpaces", "stationary" })
       c[1] = { type = "rectangle", action = "fill", fillColor = { white = 0, alpha = 0.7 },
          roundedRectRadii = { xRadius = 8, yRadius = 8 } }
       c[2] = { type = "rectangle", action = "fill", fillColor = { white = 1 },
-         frame = { x = 3, y = h - METER_H + 3, w = w - 6, h = METER_H - 6 },
+         frame = { x = 3, y = h - METER_H + 3, w = w - 6 - METER_TEXT_W, h = METER_H - 6 },
          roundedRectRadii = { xRadius = 5, yRadius = 5 } }
+      -- The seconds left, to the right of the bar.
+      c[3] = { type = "text", text = "", textSize = 13, textColor = { white = 1 }, textAlignment = "right",
+               frame = { x = w - METER_TEXT_W - 2, y = h - METER_H, w = METER_TEXT_W, h = METER_H } }
       if note then
-         c[3] = { type = "text", text = L.clip_note(note), textSize = 15, textColor = { white = 1 },
+         c[4] = { type = "text", text = L.clip_note(note), textSize = 15, textColor = { white = 1 },
                   textAlignment = "center", frame = { x = 4, y = 3, w = w - 8, h = 22 } }
       end
       self.hintCanvas, self.hintNote, self.hintSize, self.meterAt = c, note, { w = w, h = h }, nil
@@ -713,11 +717,15 @@ function obj:drawMeter(left, note)
       self.hintFollow = hs.timer.doEvery(0.1, function() self:placeMeter() end)
    end
    local sz = self.hintSize
-   local px = math.floor((sz.w - 6) * L.meter_share(left))
+   local barW = sz.w - 6 - METER_TEXT_W
+   local px = math.floor(barW * L.meter_share(left))
    local tier = left <= 60 and 3 or left <= 120 and 2 or 1
-   if self.meterDrawn and self.meterDrawn.px == px and self.meterDrawn.tier == tier then return end
-   self.meterDrawn = { px = px, tier = tier }
-   self.hintCanvas[2].frame = { x = 3, y = sz.h - METER_H + 3, w = math.max(1, (sz.w - 6) * L.meter_share(left)),
+   local secs = math.floor(left)
+   if self.meterDrawn and self.meterDrawn.px == px and self.meterDrawn.tier == tier
+      and self.meterDrawn.secs == secs then return end
+   self.meterDrawn = { px = px, tier = tier, secs = secs }
+   self.hintCanvas[3].text = L.countdown(0, secs)
+   self.hintCanvas[2].frame = { x = 3, y = sz.h - METER_H + 3, w = math.max(1, barW * L.meter_share(left)),
                                 h = METER_H - 6 }
    self.hintCanvas[2].fillColor = L.meter_color(left)
 end
