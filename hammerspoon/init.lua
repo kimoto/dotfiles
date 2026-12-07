@@ -89,4 +89,30 @@ configWatcher:start()
 -- `open -g hammerspoon://reload` reloads this config from a shell or an agent. It is the only URL bound:
 -- no ipc and no AppleScript, so nothing can run code here. A stray link can only cause a reload.
 hs.urlevent.bind("reload", function() hs.timer.doAfter(0.2, hs.reload) end)
+
+-- A failed config load leaves its error only in the on-screen console. Every 30 s (and once at load) the
+-- last error lines go to a 0600 file a script can read; nothing else of the console is copied.
+local errorFile = os.getenv("HOME") .. "/.local/state/hammerspoon/console-errors.txt"
+local function dumpConsoleErrors()
+   local ok, text = pcall(hs.console.getConsole)
+   if not ok then return end
+   if type(text) ~= "string" then
+      local okString, plain = pcall(function() return text:getString() end)
+      if not okString then return end
+      text = plain
+   end
+   local lines = {}
+   for line in tostring(text):gmatch("[^\r\n]+") do
+      if line:find("rror") or line:find("traceback") or line:find("%.lua:%d+") then lines[#lines + 1] = line end
+   end
+   local from = math.max(1, #lines - 39)
+   hs.execute("/bin/mkdir -p '" .. errorFile:match("^(.*)/[^/]+$") .. "'")
+   local f = io.open(errorFile, "w")
+   if not f then return end
+   f:write(os.date("%Y-%m-%dT%H:%M:%S"), "\n", table.concat(lines, "\n", from), "\n")
+   f:close()
+   hs.execute("/bin/chmod 600 '" .. errorFile .. "'")
+end
+dumpConsoleErrors()
+consoleErrorTimer = hs.timer.doEvery(30, dumpConsoleErrors)
 hs.alert.show("Hammerspoon config loaded")
