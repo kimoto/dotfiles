@@ -44,7 +44,7 @@ obj.urgentSound = nil
 -- Shown over app windows and full-screen apps, under the menu bar's own alerts. The Curtain spoon
 -- (screenSaver level) stays above this: a notice must never hide the break it exists to protect.
 local LEVEL = hs.canvas.windowLevels.overlay
-local EDGE_COLOR = { red = 0.30, green = 0.65, blue = 1.0 }
+local EDGE_COLOR = { red = 1.0, green = 0.55, blue = 0.0 }
 local URGENT_COLOR = { red = 0.75, green = 0.08, blue = 0.08, alpha = 0.93 }
 -- An urgent cover that nobody clicks must not stay forever (the owner may be away): a minute and a half.
 local URGENT_SECONDS = 90
@@ -154,7 +154,7 @@ function obj:showEdge()
          local inset = i * EDGE_RING_WIDTH
          c[#c + 1] = { type = "rectangle", action = "stroke", strokeWidth = EDGE_RING_WIDTH,
                        strokeColor = { red = EDGE_COLOR.red, green = EDGE_COLOR.green, blue = EDGE_COLOR.blue,
-                                       alpha = 0.6 * (1 - i / EDGE_RINGS) ^ 1.5 },
+                                       alpha = 0.8 * (1 - i / EDGE_RINGS) ^ 1.5 },
                        frame = { x = inset + EDGE_RING_WIDTH / 2, y = inset + EDGE_RING_WIDTH / 2,
                                  w = f.w - inset * 2 - EDGE_RING_WIDTH, h = f.h - inset * 2 - EDGE_RING_WIDTH } }
       end
