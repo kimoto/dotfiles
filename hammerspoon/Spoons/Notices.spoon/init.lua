@@ -203,8 +203,17 @@ local PRIVACY_PANE = "x-apple.systempreferences:com.apple.preference.security?Pr
 
 -- Runs the helper app (open -W waits for it) and reads the file it wrote. It is launched with `open` so
 -- it is its own process in macOS's eyes: only then does the calendar permission prompt appear.
+-- A read that has not finished by now is stuck (the helper's own wait is 20 s): `open -W` never returns
+-- then, and without this every later poll would return at once and the spoon would go quiet for good.
+local POLL_STUCK_SECONDS = 60
+
 function obj:poll()
-   if self.task and self.task:isRunning() then return end
+   if self.task and self.task:isRunning() then
+      if os.time() - (self.taskStarted or os.time()) < POLL_STUCK_SECONDS then return end
+      self:status("poll stuck, restarting")
+      self.task:terminate()
+      hs.execute("/usr/bin/pkill -f NoticesCal.app/Contents/MacOS/cal_events")
+   end
    if not hs.fs.attributes(self:appPath()) then return end
    mkdirs(self.stateDir)
    -- `open -W` exits 0 whatever the helper did, so an old result must not survive to be read as new.
@@ -227,6 +236,7 @@ function obj:poll()
       self:handleEvents(events)
    end, { "-g", "-j", "-W", "-n", "-a", self:appPath(), "--args", self:eventsFile(),
           tostring(self.lookBack), tostring(self.lookAhead) })
+   self.taskStarted = os.time()
    self.task:start()
 end
 
@@ -394,6 +404,16 @@ function obj:trialMenu()
    local function said(ok, what)
       if not ok then hs.alert.show(what .. ": 何も出ませんでした（Guide が消音中か、元のファイルが無い／古い）") end
    end
+   -- A trial that fails says so on screen and in the status file: the console is not where an error is read.
+   local function guarded(what, fn)
+      return function()
+         local ok, err = xpcall(fn, debug.traceback)
+         if ok then return end
+         local first = tostring(err):match("^[^\n]*")
+         self:status("trial " .. what .. " error: " .. first)
+         hs.alert.show("試す「" .. what .. "」でエラー: " .. first, 8)
+      end
+   end
    local items = {
       { title = "縁の光（1分前の知らせ）", fn = function() self:showEdge() end },
       { title = "赤い全画面（緊急の予定）", fn = function()
@@ -415,6 +435,7 @@ function obj:trialMenu()
               "朝の1枚")
       end }
    end
+   for _, item in ipairs(items) do item.fn = guarded(item.title, item.fn) end
    return items
 end
 
