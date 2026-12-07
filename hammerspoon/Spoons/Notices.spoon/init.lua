@@ -290,17 +290,20 @@ function obj:afterCurtain(curtain, guide)
       if not step then return end
       self.lastNext = now
       -- A beat after the curtain is gone, so the pointer is drawn on the real screen.
-      self:after(1, function()
-         local ok = false
-         if step.app then
-            ok = self:guideRun(guide, "arrow", { target = { app = step.app }, label = step.text, seconds = 60 })
-         end
-         if not ok then
-            self:guideRun(guide, "message", { text = "次: " .. step.text, position = "center", seconds = 60 })
-         end
-      end)
+      self:after(1, function() self:pointAt(guide, step) end)
    end
+   self.guide = guide
    return self
+end
+
+function obj:pointAt(guide, step)
+   local ok = false
+   if step.app then
+      ok = self:guideRun(guide, "arrow", { target = { app = step.app }, label = step.text, seconds = 60 })
+   end
+   if not ok then
+      self:guideRun(guide, "message", { text = "次: " .. step.text, position = "center", seconds = 60 })
+   end
 end
 
 function obj:readState(name)
@@ -359,7 +362,29 @@ function obj:menu()
       { title = "-" },
       { title = "カレンダーの許可を開く", fn = function() hs.execute("/usr/bin/open '" .. PRIVACY_PANE .. "'") end },
       { title = "いま予定を読む", fn = function() self:poll() end },
+      { title = "-" },
+      -- Each shows the real thing now, so a look at it never waits for a calendar event.
+      { title = "試す", menu = self:trialMenu() },
    }
+end
+
+function obj:trialMenu()
+   local guide = self.guide
+   local items = {
+      { title = "縁の光（1分前の知らせ）", fn = function() self:showEdge() end },
+      { title = "赤い全画面（緊急の予定）", fn = function()
+         self:showUrgent({ title = "試し", start = os.time() + 60 })
+      end },
+   }
+   if guide then
+      items[#items + 1] = { title = "次の一手（幕のあと）", fn = function()
+         self:pointAt(guide, self:nextStep() or { text = "試しの次の一手" })
+      end }
+      items[#items + 1] = { title = "朝の1枚", fn = function()
+         self:guideRun(guide, "message", { text = "今日: 試しの朝の1枚", position = "center", seconds = 60 })
+      end }
+   end
+   return items
 end
 
 function obj:start()
