@@ -20,3 +20,5 @@
 -- notices:start()
 -- notices:afterCurtain(curtain, guide)
 -- notices:morning(guide)
+-- Without this block, a 📅 off button in the menu bar turns Notices on (no curtain or guide links). A block
+-- here starts it itself and the button never shows.

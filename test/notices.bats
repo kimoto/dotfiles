@@ -12,3 +12,9 @@ setup() {
     [ "$status" -eq 0 ]
     [ "$output" = "ok" ]
 }
+
+@test "notices toggle: the start/offer decision holds" {
+    run luajit test/notices_toggle_test.lua
+    [ "$status" -eq 0 ]
+    [ "$output" = "ok" ]
+}

@@ -82,6 +82,11 @@ if hs.fs.attributes(localConfig) then
    if not ok then hs.alert.show("~/.hammerspoon.local: " .. tostring(err)) end
 end
 
+-- Notices stays off until its menu-bar button is pressed (or ~/.hammerspoon.local starts it).
+-- An error here is shown, not raised, so the reload watcher below still starts.
+local okToggle, errToggle = pcall(function() require("notices_toggle").setup() end)
+if not okToggle then hs.alert.show("notices_toggle: " .. tostring(errToggle)) end
+
 -- Auto-reload this config whenever a file in ~/.hammerspoon changes.
 configWatcher = hs.pathwatcher.new(hs.configdir, hs.reload)
 configWatcher:start()
