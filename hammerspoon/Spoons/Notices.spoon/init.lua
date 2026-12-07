@@ -48,9 +48,9 @@ local EDGE_COLOR = { red = 1.0, green = 0.55, blue = 0.0 }
 local URGENT_COLOR = { red = 0.75, green = 0.08, blue = 0.08, alpha = 0.93 }
 -- An urgent cover that nobody clicks must not stay forever (the owner may be away): a minute and a half.
 local URGENT_SECONDS = 90
--- Three breaths: a shorter, still flash went unnoticed on the owner's screen.
+-- About seven blinks, dimming almost to nothing between them: a gentle pulse went unnoticed on the owner's screen.
 local EDGE_SECONDS = 8
-local EDGE_PULSE_SECONDS = 2.5
+local EDGE_PULSE_SECONDS = 1.2
 local EDGE_RINGS = 20
 -- The band is 12% of the shorter screen side: the owner asked for a share, not pixels, so it fits any display.
 local EDGE_BAND_RATIO = 0.12
@@ -172,7 +172,7 @@ function obj:showEdge()
    local pulse
    pulse = hs.timer.doEvery(0.05, function()
       local t = hs.timer.secondsSinceEpoch() - started
-      local level = 0.55 + 0.45 * math.sin(t * 2 * math.pi / EDGE_PULSE_SECONDS)
+      local level = 0.1 + 0.9 * (0.5 + 0.5 * math.sin(t * 2 * math.pi / EDGE_PULSE_SECONDS))
       for _, c in ipairs(canvases) do c:alpha(level) end
    end)
    self.pulses[pulse] = canvases
