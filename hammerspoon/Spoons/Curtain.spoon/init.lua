@@ -250,9 +250,12 @@ local CHIP_COLORS = {
 function obj:refreshClock()
    local now, sub = self:clock(os.time()), self:subLine()
    local chips = L.chips_shown(self:quick(), self.asking)
+   local d = self.s.deadline
+   local tint = d and L.clock_color(os.time(), d) or nil
    for _, c in ipairs(self.canvases) do
       if c[2].text ~= now then c[2].text = now end
       if c[6].text ~= sub then c[6].text = sub end
+      if tint then c[2].textColor = tint end
       for i = 1, #L.EXTENDS do
          c[7 + 2 * i - 1].fillColor = chips and CHIP_COLORS[L.EXTENDS[i].track] or HIDDEN
          c[7 + 2 * i].textColor = chips and { white = 1 } or HIDDEN

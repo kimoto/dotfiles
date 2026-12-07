@@ -54,6 +54,18 @@ end
 
 function M.chips_shown(quick, asking) return quick or asking == true end
 
+-- The clock goes from white to amber (15 minutes past the end) to red (30): lateness seen as colour, with
+-- no shape to decode. Before the end it stays white.
+local WHITE, AMBER, RED = { 0.95, 0.95, 0.95 }, { 1, 0.65, 0.3 }, { 0.95, 0.3, 0.3 }
+local function mix(a, b, t)
+   return { red = a[1] + (b[1] - a[1]) * t, green = a[2] + (b[2] - a[2]) * t, blue = a[3] + (b[3] - a[3]) * t }
+end
+function M.clock_color(now, deadline)
+   local over = math.max(0, now - deadline) / 60
+   if over <= 15 then return mix(WHITE, AMBER, over / 15) end
+   return mix(AMBER, RED, math.min(1, (over - 15) / 15))
+end
+
 -- The end time and how it stands, "17:20 に終わり・過ぎて 3分".
 function M.sub_line(clock, past) return clock .. " に終わり・" .. past end
 

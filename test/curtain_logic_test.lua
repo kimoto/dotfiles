@@ -39,6 +39,13 @@ eq("hint: asking shows only the chips", L.hint_line(false, true, true, 10), "")
 eq("chips: shown when a number key answers", L.chips_shown(true, false), true)
 eq("chips: shown while asking", L.chips_shown(false, true), true)
 eq("chips: hidden before the hold", L.chips_shown(false, false), false)
+local function rgb(c) return string.format("%.2f %.2f %.2f", c.red, c.green, c.blue) end
+eq("clock: white before the end", rgb(L.clock_color(100, 200)), "0.95 0.95 0.95")
+eq("clock: white at the end", rgb(L.clock_color(200, 200)), "0.95 0.95 0.95")
+eq("clock: amber after 15 minutes", rgb(L.clock_color(200 + 900, 200)), "1.00 0.65 0.30")
+eq("clock: red after 30 minutes", rgb(L.clock_color(200 + 1800, 200)), "0.95 0.30 0.30")
+eq("clock: no redder after that", rgb(L.clock_color(200 + 9000, 200)), "0.95 0.30 0.30")
+eq("clock: half way to amber", rgb(L.clock_color(200 + 450, 200)), "0.97 0.80 0.62")
 eq("sub: the end and how it stands", L.sub_line("17:20", "過ぎて 3分"), "17:20 に終わり・過ぎて 3分")
 -- A shortcut for the system screenshot must not answer the curtain, and must reach the system.
 local function keys(c, s, a, ctl) return { cmd = c, shift = s, alt = a, ctrl = ctl } end
