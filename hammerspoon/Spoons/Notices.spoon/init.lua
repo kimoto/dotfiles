@@ -203,8 +203,17 @@ local PRIVACY_PANE = "x-apple.systempreferences:com.apple.preference.security?Pr
 
 -- Runs the helper app (open -W waits for it) and reads the file it wrote. It is launched with `open` so
 -- it is its own process in macOS's eyes: only then does the calendar permission prompt appear.
+-- A read that has not finished by now is stuck (the helper's own wait is 20 s): `open -W` never returns
+-- then, and without this every later poll would return at once and the spoon would go quiet for good.
+local POLL_STUCK_SECONDS = 60
+
 function obj:poll()
-   if self.task and self.task:isRunning() then return end
+   if self.task and self.task:isRunning() then
+      if os.time() - (self.taskStarted or os.time()) < POLL_STUCK_SECONDS then return end
+      self:status("poll stuck, restarting")
+      self.task:terminate()
+      hs.execute("/usr/bin/pkill -f NoticesCal.app/Contents/MacOS/cal_events")
+   end
    if not hs.fs.attributes(self:appPath()) then return end
    mkdirs(self.stateDir)
    -- `open -W` exits 0 whatever the helper did, so an old result must not survive to be read as new.
@@ -227,6 +236,7 @@ function obj:poll()
       self:handleEvents(events)
    end, { "-g", "-j", "-W", "-n", "-a", self:appPath(), "--args", self:eventsFile(),
           tostring(self.lookBack), tostring(self.lookAhead) })
+   self.taskStarted = os.time()
    self.task:start()
 end
 
