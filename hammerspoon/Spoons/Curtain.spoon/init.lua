@@ -1052,8 +1052,10 @@ function obj:menuItems()
                                       if self:focus({}) then self:nudgeKey(NUDGE_FOCUS, FOCUS_KEY) end end,
                                    disabled = not (s.deadline and s.deadline > now) }))
    end
-   table.insert(m, { title = "幕を試す（過ぎて11分）", fn = function() self:preview(11, 0) end })
-   table.insert(m, { title = "幕を試す（延長3回目・過ぎて31分）", fn = function() self:preview(31, 2) end })
+   table.insert(m, { title = "試す", menu = {
+      { title = "幕（過ぎて11分）", fn = function() self:preview(11, 0) end },
+      { title = "幕（延長3回目・過ぎて31分）", fn = function() self:preview(31, 2) end },
+   } })
    table.insert(m, { title = "今すぐ暗くする", fn = function() self:setDeadline(os.time()); self:step() end })
    table.insert(m, self:keyItem("終わった", DONE_KEY, { fn = function() self:doneEarly(false) end,
                                 disabled = not ((s.deadline and L.can_finish(s.from)) or s.paused) }))
