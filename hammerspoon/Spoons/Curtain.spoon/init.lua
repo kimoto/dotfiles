@@ -252,16 +252,22 @@ function obj:refreshClock()
    local now, sub = self:clock(os.time()), self:subLine()
    local chips = L.chips_shown(self:quick(), self.asking)
    local d = self.s.deadline
-   local tint = d and L.clock_color(os.time(), d) or nil
+   -- Whole seconds of lateness only matter by the minute, so the tint is rounded: a canvas redraws on every
+   -- assignment, and a clock written every second on every screen was a cost for no change.
+   local tint = d and L.clock_color(os.time() - (os.time() - d) % 30, d) or nil
+   local tintKey = tint and string.format("%.2f %.2f %.2f", tint.red, tint.green, tint.blue) or ""
    for _, c in ipairs(self.canvases) do
       if c[2].text ~= now then c[2].text = now end
       if c[6].text ~= sub then c[6].text = sub end
-      if tint then c[2].textColor = tint end
-      for i = 1, #L.EXTENDS do
-         c[7 + 2 * i - 1].fillColor = chips and CHIP_COLORS[L.EXTENDS[i].track] or HIDDEN
-         c[7 + 2 * i].textColor = chips and { white = 1 } or HIDDEN
+      if tint and self.tintKey ~= tintKey then c[2].textColor = tint end
+      if self.chipsOn ~= chips then
+         for i = 1, #L.EXTENDS do
+            c[7 + 2 * i - 1].fillColor = chips and CHIP_COLORS[L.EXTENDS[i].track] or HIDDEN
+            c[7 + 2 * i].textColor = chips and { white = 1 } or HIDDEN
+         end
       end
    end
+   self.tintKey, self.chipsOn = tintKey, chips
 end
 
 -- The ring under the hint shows how much of the Esc hold is still to go: a full circle at the
@@ -447,6 +453,7 @@ function obj:show(redraw)
       return self:cannotShow(ok and "no screen" or ("canvas: " .. tostring(err)), "画面を覆えませんでした", 15)
    end
    self.notShownWhy = nil
+   self.tintKey, self.chipsOn = nil, false
    -- Every second, so the clock turns over on the minute rather than up to a tick late.
    if not self.clockTimer then self.clockTimer = hs.timer.doEvery(1, function() self:refreshClock() end) end
    if not redraw and not self.previewing then self:log("show", s.deadline and self:clock(s.deadline) or "") end
@@ -638,6 +645,7 @@ end
 -- cannot outlive its task.
 function obj:saveTask(deadline, note)
    self:ensureState()
+   self.taskCache = { deadline = deadline, note = note ~= "" and note or nil }
    if note == "" then os.remove(path(self, "task")); return end
    local f = io.open(path(self, "task"), "w")
    if f then f:write(tostring(deadline) .. "\t" .. note .. "\n"); f:close() end
@@ -647,6 +655,15 @@ end
 function obj:taskNote()
    local d = self.s.deadline
    if not d then return nil end
+   -- Read from the file once per end, not twice a second: the meter asks on every tick.
+   local cached = self.taskCache
+   if cached and cached.deadline == d then return cached.note end
+   local note = self:readTask(d)
+   self.taskCache = { deadline = d, note = note }
+   return note
+end
+
+function obj:readTask(d)
    local f = io.open(path(self, "task"), "r")
    local line = f and f:read("*l") or nil
    if f then f:close() end
@@ -690,12 +707,16 @@ function obj:drawMeter(left, note)
          c[3] = { type = "text", text = L.clip_note(note), textSize = 15, textColor = { white = 1 },
                   textAlignment = "center", frame = { x = 4, y = 3, w = w - 8, h = 22 } }
       end
-      self.hintCanvas, self.hintNote, self.hintSize = c, note, { w = w, h = h }
+      self.hintCanvas, self.hintNote, self.hintSize, self.meterAt = c, note, { w = w, h = h }, nil
       self:placeMeter()
       c:show(0.2)
       self.hintFollow = hs.timer.doEvery(0.1, function() self:placeMeter() end)
    end
    local sz = self.hintSize
+   local px = math.floor((sz.w - 6) * L.meter_share(left))
+   local tier = left <= 60 and 3 or left <= 120 and 2 or 1
+   if self.meterDrawn and self.meterDrawn.px == px and self.meterDrawn.tier == tier then return end
+   self.meterDrawn = { px = px, tier = tier }
    self.hintCanvas[2].frame = { x = 3, y = sz.h - METER_H + 3, w = math.max(1, (sz.w - 6) * L.meter_share(left)),
                                 h = METER_H - 6 }
    self.hintCanvas[2].fillColor = L.meter_color(left)
@@ -704,6 +725,9 @@ end
 function obj:placeMeter()
    if not self.hintCanvas then return end
    local p = hs.mouse.absolutePosition()
+   -- Only when the pointer moved: a window move is a redraw too.
+   if self.meterAt and self.meterAt.x == p.x and self.meterAt.y == p.y then return end
+   self.meterAt = { x = p.x, y = p.y }
    local scr = hs.mouse.getCurrentScreen() or hs.screen.mainScreen()
    local f, sz = scr:fullFrame(), self.hintSize
    self.hintCanvas:topLeft({ x = math.min(p.x + 18, f.x + f.w - sz.w), y = math.min(p.y + 18, f.y + f.h - sz.h) })
@@ -784,7 +808,8 @@ end
 
 function obj:dropHint(fade)
    if self.hintFollow then self.hintFollow:stop(); self.hintFollow = nil end
-   if self.hintCanvas then self.hintCanvas:delete(fade or 0.3); self.hintCanvas = nil; self.hintNote = nil end
+   if self.hintCanvas then self.hintCanvas:delete(fade or 0.3); self.hintCanvas = nil; self.hintNote = nil
+      self.meterDrawn = nil end
 end
 
 -- A trial of the meter: from left0 seconds, draining rate times faster than real time (0 holds still).
