@@ -153,6 +153,7 @@ local function readLine(p)
 end
 
 function obj:saveDeadline()
+   if self.previewing then return end -- a preview's made-up end must never reach the file
    self:ensureState()
    local s = self.s
    if s.deadline then
@@ -439,7 +440,28 @@ function obj:show(redraw)
    self.notShownWhy = nil
    -- Every second, so the clock turns over on the minute rather than up to a tick late.
    if not self.clockTimer then self.clockTimer = hs.timer.doEvery(1, function() self:refreshClock() end) end
-   if not redraw then self:log("show", s.deadline and self:clock(s.deadline) or "") end
+   if not redraw and not self.previewing then self:log("show", s.deadline and self:clock(s.deadline) or "") end
+end
+
+-- A trial of the curtain as it looks now, for trying a design without waiting for an end: a made-up end
+-- `late` minutes ago, after `lifts` lifts. Any key ends it (a screenshot shortcut excepted), and so does
+-- the timeout. It changes no state, writes nothing and logs nothing: the real state is put back as it was.
+local PREVIEW_SECONDS = 10
+function obj:endPreview()
+   if not self.previewing then return end
+   if self.previewTimer then self.previewTimer:stop(); self.previewTimer = nil end
+   self:hide()
+   self.s, self.realS, self.previewing = self.realS, nil, nil
+end
+
+function obj:preview(late, lifts)
+   if self.s.shown or self.previewing or self.draining then return end
+   self.realS = self.s
+   self.s = { deadline = os.time() - late * 60, shown = false, lifts = lifts or 0 }
+   self.previewing = true
+   self:show()
+   if not self.s.shown then self:endPreview(); return end
+   self.previewTimer = hs.timer.doAfter(PREVIEW_SECONDS, function() self:endPreview() end)
 end
 
 -- While the curtain is up every key and scroll is swallowed, so nothing is typed or closed blind
@@ -448,6 +470,16 @@ end
 function obj:makeEscTap()
    local T = hs.eventtap.event.types
    return hs.eventtap.new({ T.keyDown, T.keyUp, T.flagsChanged, T.scrollWheel }, function(e)
+      if self.previewing then
+         local code, isDown = e:getKeyCode(), e:getType() == T.keyDown
+         if not isDown and self.passing[code] then self.passing[code] = nil; return false end
+         if isDown and L.is_screenshot_key(hs.keycodes.map[code], e:getFlags()) then
+            self.passing[code] = true; return false
+         end
+         -- Ended after this callback returns: the keys still down are eaten, so none reaches the app below.
+         if isDown then hs.timer.doAfter(0, function() self:endPreview() end) end
+         return true
+      end
       if not self.s.shown then
          local code = e:getKeyCode()
          local act = L.tap_action(false, self.drainTimer ~= nil, (self.draining or {})[code] == true,
@@ -678,6 +710,7 @@ function obj:checkDaily(now)
 end
 
 function obj:step()
+   if self.previewing then return end
    local s, now = self.s, os.time()
    self:refreshOffset()
    -- Secure Input turned on under a curtain already up: Esc can no longer reach the tap.
@@ -1019,6 +1052,8 @@ function obj:menuItems()
                                       if self:focus({}) then self:nudgeKey(NUDGE_FOCUS, FOCUS_KEY) end end,
                                    disabled = not (s.deadline and s.deadline > now) }))
    end
+   table.insert(m, { title = "幕を試す（過ぎて11分）", fn = function() self:preview(11, 0) end })
+   table.insert(m, { title = "幕を試す（延長3回目・過ぎて31分）", fn = function() self:preview(31, 2) end })
    table.insert(m, { title = "今すぐ暗くする", fn = function() self:setDeadline(os.time()); self:step() end })
    table.insert(m, self:keyItem("終わった", DONE_KEY, { fn = function() self:doneEarly(false) end,
                                 disabled = not ((s.deadline and L.can_finish(s.from)) or s.paused) }))
