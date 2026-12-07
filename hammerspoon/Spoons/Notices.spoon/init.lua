@@ -48,7 +48,11 @@ local EDGE_COLOR = { red = 0.30, green = 0.65, blue = 1.0 }
 local URGENT_COLOR = { red = 0.75, green = 0.08, blue = 0.08, alpha = 0.93 }
 -- An urgent cover that nobody clicks must not stay forever (the owner may be away): a minute and a half.
 local URGENT_SECONDS = 90
-local EDGE_SECONDS = 6
+-- Three breaths: a shorter, still flash went unnoticed on the owner's screen.
+local EDGE_SECONDS = 8
+local EDGE_PULSE_SECONDS = 2.5
+local EDGE_RINGS = 20
+local EDGE_RING_WIDTH = 8
 
 local function say(...) print("[Notices]", ...) end
 
@@ -142,19 +146,33 @@ function obj:showUrgent(ev)
    end
 end
 
--- A glow on the screen edges: nested frames, brighter toward the edge. It takes no clicks, so the
--- work under it carries on.
+-- A wide blue glow on the screen edges that breathes, so it catches the eye without taking clicks:
+-- the work under it carries on.
 function obj:showEdge()
    local canvases = overScreens(function(c, f)
-      for i = 0, 7 do
-         local inset = i * 5
-         c[#c + 1] = { type = "rectangle", action = "stroke", strokeWidth = 5,
+      for i = 0, EDGE_RINGS - 1 do
+         local inset = i * EDGE_RING_WIDTH
+         c[#c + 1] = { type = "rectangle", action = "stroke", strokeWidth = EDGE_RING_WIDTH,
                        strokeColor = { red = EDGE_COLOR.red, green = EDGE_COLOR.green, blue = EDGE_COLOR.blue,
-                                       alpha = 0.55 * (1 - i / 8) },
-                       frame = { x = inset + 2.5, y = inset + 2.5, w = f.w - inset * 2 - 5, h = f.h - inset * 2 - 5 } }
+                                       alpha = 0.6 * (1 - i / EDGE_RINGS) ^ 1.5 },
+                       frame = { x = inset + EDGE_RING_WIDTH / 2, y = inset + EDGE_RING_WIDTH / 2,
+                                 w = f.w - inset * 2 - EDGE_RING_WIDTH, h = f.h - inset * 2 - EDGE_RING_WIDTH } }
       end
    end)
-   self:after(EDGE_SECONDS, function() deleteAll(canvases, 1.0) end)
+   local started = hs.timer.secondsSinceEpoch()
+   self.pulses = self.pulses or {}
+   local pulse
+   pulse = hs.timer.doEvery(0.05, function()
+      local t = hs.timer.secondsSinceEpoch() - started
+      local level = 0.55 + 0.45 * math.sin(t * 2 * math.pi / EDGE_PULSE_SECONDS)
+      for _, c in ipairs(canvases) do c:alpha(level) end
+   end)
+   self.pulses[pulse] = canvases
+   self:after(EDGE_SECONDS, function()
+      pulse:stop()
+      self.pulses[pulse] = nil
+      deleteAll(canvases, 1.0)
+   end)
 end
 
 function obj:show(n)
@@ -318,6 +336,7 @@ end
 
 -- Shows the `today` file once, the first time the Mac wakes or unlocks on a day.
 function obj:morning(guide)
+   self.guide = guide
    self.fired = self.fired or self:loadFired()
    self.morningWatcher = hs.caffeinate.watcher.new(function(ev)
       local w = hs.caffeinate.watcher
@@ -368,20 +387,32 @@ function obj:menu()
    }
 end
 
+-- Items that run the real code paths on demand; each says so when nothing came of it, so silence never
+-- reads as "works".
 function obj:trialMenu()
    local guide = self.guide
+   local function said(ok, what)
+      if not ok then hs.alert.show(what .. ": 何も出ませんでした（Guide が消音中か、元のファイルが無い／古い）") end
+   end
    local items = {
       { title = "縁の光（1分前の知らせ）", fn = function() self:showEdge() end },
       { title = "赤い全画面（緊急の予定）", fn = function()
+         -- A real cover stays: the trial must not replace it and its timer.
+         if self.urgent then hs.alert.show("緊急の全画面が出ているので試しません") return end
          self:showUrgent({ title = "試し", start = os.time() + 60 })
       end },
    }
    if guide then
       items[#items + 1] = { title = "次の一手（幕のあと）", fn = function()
-         self:pointAt(guide, self:nextStep() or { text = "試しの次の一手" })
+         local step = self:nextStep()
+         if not step then said(false, "次の一手") return end
+         self:pointAt(guide, step)
       end }
-      items[#items + 1] = { title = "朝の1枚", fn = function()
-         self:guideRun(guide, "message", { text = "今日: 試しの朝の1枚", position = "center", seconds = 60 })
+      items[#items + 1] = { title = "朝の1枚（today ファイルから）", fn = function()
+         local text, mtime = self:readState("today")
+         local card = L.morning_card(text, mtime, os.time(), nil)
+         said(card and self:guideRun(guide, "message", { text = card, position = "center", seconds = 120 }),
+              "朝の1枚")
       end }
    end
    return items
@@ -406,6 +437,8 @@ function obj:stop()
    -- `open -W` ends with its task, the app does not: stop it so a reload cannot leave two prompts.
    hs.execute("/usr/bin/pkill -f NoticesCal.app/Contents/MacOS/cal_events")
    self:clearUrgent()
+   for pulse, canvases in pairs(self.pulses or {}) do pulse:stop(); deleteAll(canvases, 0) end
+   self.pulses = nil
    if self.bar then self.bar:delete(); self.bar = nil end
    self.badgeCount = nil
    if self.badge then self.badge:delete(); self.badge = nil end
