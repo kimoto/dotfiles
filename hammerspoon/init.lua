@@ -85,4 +85,8 @@ end
 -- Auto-reload this config whenever a file in ~/.hammerspoon changes.
 configWatcher = hs.pathwatcher.new(hs.configdir, hs.reload)
 configWatcher:start()
+
+-- `open -g hammerspoon://reload` reloads this config from a shell or an agent. It is the only URL bound:
+-- no ipc and no AppleScript, so nothing can run code here. A stray link can only cause a reload.
+hs.urlevent.bind("reload", function() hs.timer.doAfter(0.2, hs.reload) end)
 hs.alert.show("Hammerspoon config loaded")
