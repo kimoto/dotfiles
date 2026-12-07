@@ -103,7 +103,8 @@ local function dumpConsoleErrors()
    end
    local lines = {}
    for line in tostring(text):gmatch("[^\r\n]+") do
-      if line:lower():find("error", 1, true) or line:find("traceback") or line:find("%.lua:%d+") then lines[#lines + 1] = line end
+      local isError = line:lower():find("error", 1, true) or line:find("traceback") or line:find("%.lua:%d+")
+      if isError then lines[#lines + 1] = line end
    end
    local from = math.max(1, #lines - 39)
    hs.execute("/bin/mkdir -p '" .. errorFile:match("^(.*)/[^/]+$") .. "'")
