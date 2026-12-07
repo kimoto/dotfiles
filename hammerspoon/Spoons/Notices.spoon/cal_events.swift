@@ -1,13 +1,24 @@
-// Prints the calendar events starting soon as one JSON array, for the Notices spoon.
-// Usage: cal_events SECONDS_BACK SECONDS_AHEAD
+// Writes the calendar events starting soon as one JSON array to a file, for the Notices spoon.
+// Usage: cal_events OUT_FILE SECONDS_BACK SECONDS_AHEAD
+// It runs as a small app (see init.lua build), launched with `open`, so macOS shows the calendar
+// permission prompt for it; as a child of Hammerspoon the request is refused without a prompt.
+// OUT_FILE holds the JSON array, or {"error": "denied"} when access is not granted.
 // Reads through EventKit, so recurring events appear as the single occurrences they are (AppleScript
 // shows only the first of a series). Read-only: it never writes to a calendar.
 import EventKit
 import Foundation
 
 let args = CommandLine.arguments
-let back = args.count > 1 ? Double(args[1]) ?? 300 : 300
-let ahead = args.count > 2 ? Double(args[2]) ?? 3600 : 3600
+let outPath = args.count > 1 ? args[1] : "/dev/stdout"
+let back = args.count > 2 ? Double(args[2]) ?? 300 : 300
+let ahead = args.count > 3 ? Double(args[3]) ?? 3600 : 3600
+
+// Written whole then renamed, so the spoon never reads half a file.
+func write(_ data: Data) {
+   let tmp = outPath + ".tmp"
+   FileManager.default.createFile(atPath: tmp, contents: data)
+   _ = try? FileManager.default.replaceItemAt(URL(fileURLWithPath: outPath), withItemAt: URL(fileURLWithPath: tmp))
+}
 
 let store = EKEventStore()
 let sem = DispatchSemaphore(value: 0)
@@ -19,7 +30,7 @@ if #available(macOS 14.0, *) {
 }
 // A permission prompt waits on the owner; give up rather than hang the poll.
 if sem.wait(timeout: .now() + 20) == .timedOut || !granted {
-   FileHandle.standardError.write("calendar access not granted\n".data(using: .utf8)!)
+   write("{\"error\":\"denied\"}".data(using: .utf8)!)
    exit(2)
 }
 
@@ -43,4 +54,4 @@ for e in store.events(matching: predicate) {
    ])
 }
 let data = try JSONSerialization.data(withJSONObject: out)
-FileHandle.standardOutput.write(data)
+write(data)

@@ -4,6 +4,12 @@
 <dict>
 	<key>CFBundleIdentifier</key>
 	<string>local.notices.cal-events</string>
+	<key>CFBundleExecutable</key>
+	<string>cal_events</string>
+	<key>CFBundlePackageType</key>
+	<string>APPL</string>
+	<key>LSUIElement</key>
+	<true/>
 	<key>CFBundleName</key>
 	<string>cal_events</string>
 	<key>NSCalendarsUsageDescription</key>

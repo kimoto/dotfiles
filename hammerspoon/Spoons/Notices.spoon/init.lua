@@ -178,43 +178,62 @@ function obj:handleEvents(events)
    self:saveFired()
 end
 
+function obj:appPath() return self.binDir .. "/NoticesCal.app" end
+function obj:eventsFile() return self.stateDir .. "/events.json" end
+
+local PRIVACY_PANE = "x-apple.systempreferences:com.apple.preference.security?Privacy_Calendars"
+
+-- Runs the helper app (open -W waits for it) and reads the file it wrote. It is launched with `open` so
+-- it is its own process in macOS's eyes: only then does the calendar permission prompt appear.
 function obj:poll()
    if self.task and self.task:isRunning() then return end
-   local bin = self.binDir .. "/cal_events"
-   if not hs.fs.attributes(bin) then return end
-   self.task = hs.task.new(bin, function(code, out, err)
-      self:status("poll exit " .. tostring(code))
-      if code ~= 0 then
-         -- Silent otherwise: a missing calendar permission would look like "no events".
-         if code ~= self.lastCode then say("cal_events exit " .. tostring(code), err) end
-         self.lastCode = code
+   if not hs.fs.attributes(self:appPath()) then return end
+   mkdirs(self.stateDir)
+   self.task = hs.task.new("/usr/bin/open", function(code)
+      local f = io.open(self:eventsFile(), "r")
+      local raw = f and f:read("*a")
+      if f then f:close() end
+      local ok, data = pcall(hs.json.decode, raw or "")
+      if code ~= 0 or not ok or type(data) ~= "table" then
+         self:status("poll failed open=" .. tostring(code))
          return
       end
-      self.lastCode = 0
-      local ok, events = pcall(hs.json.decode, out)
-      if ok and type(events) == "table" then self:handleEvents(events) end
-   end, { tostring(self.lookBack), tostring(self.lookAhead) })
+      if data.error then return self:denied() end
+      self.denied_ = false
+      self:status("poll ok " .. #data .. " events")
+      self:handleEvents(data)
+   end, { "-g", "-j", "-W", "-n", "-a", self:appPath(), "--args", self:eventsFile(),
+          tostring(self.lookBack), tostring(self.lookAhead) })
    self.task:start()
 end
 
--- Builds the EventKit helper once, and again when its source is newer. Without it nothing is watched.
+-- No calendar permission: say so on the status line, and open the right settings pane once per start.
+function obj:denied()
+   self:status("calendar access not granted")
+   if self.denied_ then return end
+   self.denied_ = true
+   hs.alert.show("Notices: カレンダーの許可が要ります（設定を開きます）", 6)
+   hs.execute("/usr/bin/open '" .. PRIVACY_PANE .. "'")
+end
+
+-- Builds the EventKit helper as a small app (once, and again when its source changes). Without it nothing
+-- is watched. An ad-hoc signature is enough for a local app; the plist carries the calendar usage text.
 function obj:build(done)
    mkdirs(self.binDir)
-   local bin, src = self.binDir .. "/cal_events", HERE .. "/cal_events.swift"
-   local plist = HERE .. "/cal_events.plist"
+   local app, src, plist = self:appPath(), HERE .. "/cal_events.swift", HERE .. "/cal_events.plist"
+   local bin = app .. "/Contents/MacOS/cal_events"
    local b, s, pl = hs.fs.attributes(bin), hs.fs.attributes(src), hs.fs.attributes(plist)
    if b and s and pl and b.modification >= s.modification and b.modification >= pl.modification then
       return done()
    end
-   say("building cal_events")
-   self.buildTask = hs.task.new("/usr/bin/xcrun", function(code, _, err)
-      -- A failed build still starts the poll: an older binary may be there and still works.
+   say("building NoticesCal.app")
+   local script = 'set -e; mkdir -p "$1/Contents/MacOS"; cp "$3" "$1/Contents/Info.plist"; '
+      .. 'xcrun swiftc -O -o "$1/Contents/MacOS/cal_events" "$2"; codesign -s - --force "$1"'
+   self.buildTask = hs.task.new("/bin/bash", function(code, _, err)
+      -- A failed build still starts the poll: an older app may be there and still works.
       if code ~= 0 then say("build failed (need the Xcode command line tools):", err) end
       done()
-   -- The plist is embedded in the binary: without a calendar usage description macOS refuses the
-   -- permission request outright (exit 2 from the helper) instead of asking.
-   end, { "swiftc", "-O", "-o", bin, src, "-Xlinker", "-sectcreate", "-Xlinker", "__TEXT",
-          "-Xlinker", "__info_plist", "-Xlinker", plist })
+   end, { "-c", script, "build", app, src, plist })
    self.buildTask:start()
 end
 
@@ -326,9 +345,23 @@ function obj:refreshBadge()
    self.badge = c
 end
 
+-- The small settings menu: what the spoon last did, a way to the calendar permission pane, and a read now.
+function obj:menu()
+   local text = self:readState("status") or "（まだ動いていません）"
+   return {
+      { title = "Notices: " .. (text:gsub("%s+$", ""):gsub("\t", "  ")), disabled = true },
+      { title = "-" },
+      { title = "カレンダーの許可を開く", fn = function() hs.execute("/usr/bin/open '" .. PRIVACY_PANE .. "'") end },
+      { title = "いま予定を読む", fn = function() self:poll() end },
+   }
+end
+
 function obj:start()
    self.fired = self:loadFired()
    self:status("started")
+   self.bar = hs.menubar.new()
+   self.bar:setTitle("📅")
+   self.bar:setMenu(function() return self:menu() end)
    self:build(function()
       self.timer = hs.timer.doEvery(self.pollSeconds, function() self:poll(); self:refreshBadge() end)
       self:poll()
@@ -340,6 +373,7 @@ function obj:stop()
    if self.timer then self.timer:stop(); self.timer = nil end
    if self.task and self.task:isRunning() then self.task:terminate() end
    self:clearUrgent()
+   if self.bar then self.bar:delete(); self.bar = nil end
    self.badgeCount = nil
    if self.badge then self.badge:delete(); self.badge = nil end
    if self.morningWatcher then self.morningWatcher:stop(); self.morningWatcher = nil end
