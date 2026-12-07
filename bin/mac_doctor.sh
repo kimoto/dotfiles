@@ -3,10 +3,11 @@
 # Lists what this Mac lacks compared with the repo (dotfiles checkout behind,
 # Brewfile.macos apps, Hammerspoon Spoons not loaded) and offers to fix each
 # with y/n. Typed by hand on a managed Mac, so the name is short (zsh: mac-doctor)
-# and one run covers everything.
+# and one run covers everything. Exits 1 while anything is missing.
 #
-# Reads answers from stdin (the lists are read on fd 3, or an answer would eat them); at EOF every answer is "no", so a pipe or an agent
-# gets the report only. MAC_DOCTOR_* variables are the test seams.
+# Reads answers from stdin (the lists are read on fd 3, or an answer would eat them);
+# at EOF every answer is "no", so a pipe or an agent gets the report only.
+# MAC_DOCTOR_* variables are the test seams.
 
 set -u
 
@@ -19,10 +20,10 @@ LOCAL_LUA="$HOME_DIR/.hammerspoon.local"
 APPS="Hammerspoon|hammerspoon
 Ice|jordanbaird-ice"
 
-# "Spoon|line appended to ~/.hammerspoon.local". Notices hooks the curtain, so it
-# comes after it and tolerates the curtain being absent.
-SPOONS='Curtain|local curtain = hs.loadSpoon("Curtain"); curtain:start()
-Notices|local notices = hs.loadSpoon("Notices"); notices:start(); if curtain then notices:afterCurtain(curtain, nil) end'
+# "Spoon|line appended to ~/.hammerspoon.local": each Spoon's documented minimal
+# opt-in, so neither line depends on a local the other defines.
+SPOONS='Curtain|hs.loadSpoon("Curtain"):start()
+Notices|hs.loadSpoon("Notices"):start()'
 
 problems=0
 reload_needed=0
@@ -52,13 +53,20 @@ check_repo() {
   # No fetch when the checkout is not a git work tree (nothing to compare).
   git -C "$REPO_DIR" rev-parse --is-inside-work-tree >/dev/null 2>&1 || return 0
   [ -n "${MAC_DOCTOR_PULLED:-}" ] && return 0
-  git -C "$REPO_DIR" fetch -q origin 2>/dev/null || { ok "dotfiles: offline, not compared"; return 0; }
-  local behind
-  behind=$(git -C "$REPO_DIR" rev-list --count HEAD..@{upstream} 2>/dev/null || echo 0)
-  if [ "$behind" -gt 0 ]; then
+  # A person waits on this, so a dead network gives up after ~10 s, never asks for a password.
+  GIT_TERMINAL_PROMPT=0 git -C "$REPO_DIR" -c http.lowSpeedLimit=1000 -c http.lowSpeedTime=10 \
+    fetch -q origin 2>/dev/null || { ok "dotfiles: offline, not compared"; return 0; }
+  local counts behind ahead
+  counts=$(git -C "$REPO_DIR" rev-list --left-right --count "@{upstream}...HEAD" 2>/dev/null || echo "0 0")
+  behind=${counts%%[[:space:]]*}
+  ahead=${counts##*[[:space:]]}
+  if [ "$behind" -gt 0 ] && [ "$ahead" -gt 0 ]; then
+    miss "dotfiles has $ahead local commits and is $behind behind: pull by hand"
+  elif [ "$behind" -gt 0 ]; then
     miss "dotfiles is $behind commits behind"
     if ask "git pull --ff-only, then run again?"; then
-      git -C "$REPO_DIR" pull --ff-only && MAC_DOCTOR_PULLED=1 exec "$0" "$@"
+      if git -C "$REPO_DIR" pull --ff-only; then MAC_DOCTOR_PULLED=1 exec "$0" "$@"; fi
+      echo "  pull failed"
     fi
   else
     ok "dotfiles is up to date"
@@ -90,11 +98,15 @@ check_spoons() {
     [ -n "$name" ] || continue
     if [ ! -d "$REPO_DIR/hammerspoon/Spoons/$name.spoon" ]; then
       miss "Spoon $name is not in this checkout (pull first)"
-    elif grep -q "loadSpoon(\"$name\")" "$LOCAL_LUA" 2>/dev/null; then
+    elif grep -v '^[[:space:]]*--' "$LOCAL_LUA" 2>/dev/null | grep -q "loadSpoon(\"$name\")"; then
       ok "Spoon $name is loaded by ~/.hammerspoon.local"
     else
       miss "Spoon $name is not loaded by ~/.hammerspoon.local"
-      if ask "append its loadSpoon line?"; then
+      if grep -q '^[[:space:]]*return' "$LOCAL_LUA" 2>/dev/null; then
+        echo "  ~/.hammerspoon.local has a top-level return; add this line above it: $line"
+      elif ask "append its loadSpoon line?"; then
+        # A last line without its newline would swallow the appended code (or end in a comment).
+        [ -s "$LOCAL_LUA" ] && [ -n "$(tail -c1 "$LOCAL_LUA")" ] && echo >>"$LOCAL_LUA"
         printf '%s\n' "$line" >>"$LOCAL_LUA" && reload_needed=1
       fi
     fi
@@ -104,9 +116,10 @@ EOF2
 }
 
 # Caps Lock -> Hyper is set outside the repo (nothing here writes it), so it is
-# only reported: Karabiner running, or a hidutil remap of Caps Lock (0x700000039).
+# only reported: any Karabiner process (its names changed between versions), or a
+# hidutil remap of Caps Lock (0x700000039 = 30064771129).
 check_hyper() {
-  if pgrep -x karabiner_grabber >/dev/null 2>&1 \
+  if pgrep -if karabiner >/dev/null 2>&1 \
     || hidutil property --get UserKeyMapping 2>/dev/null | grep -q 30064771129; then
     ok "Caps Lock remap found"
   else
@@ -122,4 +135,9 @@ check_hyper
 if [ "$reload_needed" = 1 ]; then
   open -g hammerspoon://reload 2>/dev/null && echo "Hammerspoon reloaded"
 fi
-[ "$problems" -eq 0 ] && echo "All good" || echo "$problems item(s) need attention"
+if [ "$problems" -eq 0 ]; then
+  echo "All good"
+else
+  echo "$problems item(s) need attention"
+  exit 1
+fi
