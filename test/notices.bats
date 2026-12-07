@@ -12,3 +12,9 @@ setup() {
     [ "$status" -eq 0 ]
     [ "$output" = "ok" ]
 }
+
+@test "notices opt-in: the start/offer decision holds" {
+    run luajit test/notices_optin_test.lua
+    [ "$status" -eq 0 ]
+    [ "$output" = "ok" ]
+}
