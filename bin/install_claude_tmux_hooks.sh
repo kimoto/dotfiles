@@ -37,6 +37,9 @@ else
     | ensure("PostToolUse")       # clears the red an approved prompt left
     | ensure("SessionStart")
     | ensure("SessionEnd")
+    # Esc fires neither Stop nor PostToolUse, so without this the red of a
+    # permission prompt dismissed with Esc stays lit. Needs Claude Code 2.1.335+.
+    | ensure("Interrupt")
     # EnterWorktree/ExitWorktree move Claude without firing CwdChanged; a `cd`
     # in Bash fires only CwdChanged. Both are needed to follow every move.
     | .hooks.PostToolUse += [{matcher: "EnterWorktree|ExitWorktree",

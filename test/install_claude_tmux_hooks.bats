@@ -22,7 +22,7 @@ teardown() {
   [ "$status" -eq 0 ]
   [ -f "$SETTINGS" ]
   jq empty "$SETTINGS"
-  for ev in Notification Stop UserPromptSubmit PreToolUse PostToolUse SessionStart SessionEnd; do
+  for ev in Notification Stop UserPromptSubmit PreToolUse PostToolUse SessionStart SessionEnd Interrupt; do
     jq -e --arg ev "$ev" \
       '.hooks[$ev][].hooks[] | select(.type == "command" and (.command | contains("agent-status/scripts/hook.sh")))' \
       "$SETTINGS" >/dev/null
@@ -32,7 +32,7 @@ teardown() {
 @test "passes each event its own name, leaving the state to hook.sh" {
   run "$SCRIPT"
   [ "$status" -eq 0 ]
-  for ev in Notification Stop UserPromptSubmit PreToolUse PostToolUse SessionStart SessionEnd; do
+  for ev in Notification Stop UserPromptSubmit PreToolUse PostToolUse SessionStart SessionEnd Interrupt; do
     jq -e --arg ev "$ev" \
       '.hooks[$ev][].hooks[] | select(.command | contains("hook.sh") and endswith(" " + $ev))' \
       "$SETTINGS" >/dev/null
