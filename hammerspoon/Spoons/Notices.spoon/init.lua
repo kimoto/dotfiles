@@ -1,15 +1,21 @@
 --- === Notices ===
 ---
---- Two ways for this Mac to get the owner's eyes without a sound. (1) An urgent calendar event (a
---- title with one of logic.lua's URGENT_MARKS) covers every screen until clicked. (2) One minute before
---- any other event starts, the edge of every screen glows for a few seconds.
+--- Quiet, visible notices drawn on screen. (1) An urgent calendar event (a title with one of
+--- logic.lua's URGENT_MARKS) covers every screen until clicked. (2) One minute before any other event
+--- starts, the edge of every screen glows for a few seconds. (3) When the Curtain spoon's curtain goes
+--- up, the Guide spoon points at the next step (state dir file `next`). (4) On the first wake of a day
+--- the Guide spoon shows a card (file `today`). (5) A small badge in a screen corner counts items
+--- waiting for an answer (file `pending`).
 ---
---- It watches a calendar the Mac already syncs: no network connection of its own is opened, only
---- a local read through EventKit (cal_events.swift, built once on first start). Rules: logic.lua.
+--- Nothing here opens a network connection: events come from a local read through EventKit
+--- (cal_events.swift, built once on first start), the rest from files other jobs write in the state
+--- dir. Rules: logic.lua.
 ---
 --- Opt in per machine, in ~/.hammerspoon.local:
 ---   local notices = hs.loadSpoon("Notices")
 ---   notices:start()
+---   notices:afterCurtain(curtain, guide)   -- optional; both are the started spoons
+---   notices:morning(guide)                 -- optional
 
 local obj = {}
 obj.__index = obj
@@ -90,6 +96,8 @@ end
 
 function obj:showUrgent(ev)
    self:clearUrgent()
+   if self.badge then self.badge:delete(); self.badge = nil end
+   if self.morningWatcher then self.morningWatcher:stop(); self.morningWatcher = nil end
    local when = os.date("%H:%M", ev.start)
    self.urgent = overScreens(function(c, f)
       c:clickActivating(false)
@@ -178,10 +186,90 @@ function obj:build(done)
    end, { "swiftc", "-O", "-o", bin, src }):start()
 end
 
+function obj:nextStep()
+   local f = io.open(self.stateDir .. "/next", "r")
+   if not f then return nil end
+   local text = f:read("*a")
+   f:close()
+   return L.next_step(text)
+end
+
+-- Points at the next step when the curtain goes up. Guide refuses while the owner has muted it, so a
+-- pointer never overrides that; a missing `next` file means nothing is shown.
+function obj:afterCurtain(curtain, guide)
+   local previous = curtain.onLog
+   curtain.onLog = function(what, detail)
+      if previous then pcall(previous, what, detail) end
+      if not L.after_curtain(what) then return end
+      local now = os.time()
+      if self.lastNext and now - self.lastNext < L.AFTER_GAP then return end
+      local step = self:nextStep()
+      if not step then return end
+      self.lastNext = now
+      -- A beat after the curtain is gone, so the pointer is drawn on the real screen.
+      hs.timer.doAfter(1, function()
+         local ok = false
+         if step.app then
+            ok = select(2, pcall(guide.run, guide, "arrow", { target = { app = step.app }, label = step.text, seconds = 60 }))
+         end
+         if not ok then pcall(guide.run, guide, "message", { text = "次: " .. step.text, position = "center", seconds = 60 }) end
+      end)
+   end
+   return self
+end
+
+function obj:readState(name)
+   local path = self.stateDir .. "/" .. name
+   local f = io.open(path, "r")
+   if not f then return nil end
+   local text = f:read("*a")
+   f:close()
+   local a = hs.fs.attributes(path)
+   return text, a and a.modification
+end
+
+-- Shows the `today` file once, the first time the Mac wakes or unlocks on a day.
+function obj:morning(guide)
+   self.morningWatcher = hs.caffeinate.watcher.new(function(ev)
+      local w = hs.caffeinate.watcher
+      if ev ~= w.systemDidWake and ev ~= w.screensDidUnlock then return end
+      local text, mtime = self:readState("today")
+      local card = L.morning_card(text, mtime, os.time(), self.fired["morning"] and os.date("%Y-%m-%d", self.fired["morning"]))
+      if not card then return end
+      self.fired["morning"] = os.time()
+      self:saveFired()
+      -- A few seconds after the unlock, so the card lands on a settled desktop.
+      hs.timer.doAfter(3, function()
+         pcall(guide.run, guide, "message", { text = card, position = "center", seconds = 120 })
+      end)
+   end)
+   self.morningWatcher:start()
+   return self
+end
+
+-- A count in the corner of the main screen; it takes no clicks. Redrawn only when the number changes.
+function obj:refreshBadge()
+   local text, mtime = self:readState("pending")
+   local n = L.pending_count(text, mtime, os.time())
+   if n == self.badgeCount then return end
+   self.badgeCount = n
+   if self.badge then self.badge:delete(); self.badge = nil end
+   if not n then return end
+   local f = hs.screen.primaryScreen():fullFrame()
+   local c = hs.canvas.new({ x = f.x + f.w - 64, y = f.y + f.h - 64, w = 52, h = 52 })
+   c:level(LEVEL)
+   c:behavior({ "canJoinAllSpaces", "stationary" })
+   c[1] = { type = "circle", action = "fill", fillColor = { red = 0.95, green = 0.55, blue = 0.1, alpha = 0.92 } }
+   c[2] = { type = "text", text = tostring(n), textSize = 26, textColor = { white = 1 }, textAlignment = "center",
+            frame = { x = 0, y = 9, w = 52, h = 36 } }
+   c:show()
+   self.badge = c
+end
+
 function obj:start()
    self.fired = self:loadFired()
    self:build(function()
-      self.timer = hs.timer.doEvery(self.pollSeconds, function() self:poll() end)
+      self.timer = hs.timer.doEvery(self.pollSeconds, function() self:poll(); self:refreshBadge() end)
       self:poll()
    end)
    return self

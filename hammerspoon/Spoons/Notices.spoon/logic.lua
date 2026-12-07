@@ -84,4 +84,67 @@ function M.parse_fired(text)
    return fired
 end
 
+-- The curtain log lines after which the next step is pointed out: the curtain went up (a break
+-- ended) or the work was marked done.
+M.AFTER_CURTAIN = { lift = true, ["done"] = true }
+-- One pointer per this many seconds, so a curtain that lifts twice in a row does not nag.
+M.AFTER_GAP = 5 * 60
+-- The most that fits a banner or an arrow's label.
+M.NEXT_MAX = 80
+
+function M.after_curtain(what) return M.AFTER_CURTAIN[what] == true end
+
+-- The next-step file: line 1 is the step in words; an optional line `app=NAME` names the app whose
+-- window the arrow points at. Returns { text, app } or nil when there is no step.
+function M.next_step(text)
+   local first, rest = (text or ""):match("^([^\r\n]*)[\r\n]*(.*)$")
+   first = (first or ""):gsub("^%s+", ""):gsub("%s+$", "")
+   if first == "" then return nil end
+   if #first > M.NEXT_MAX then
+      -- Cut on a character boundary: a UTF-8 continuation byte is 10xxxxxx.
+      local cut = M.NEXT_MAX
+      while cut > 0 and first:byte(cut + 1) and first:byte(cut + 1) >= 0x80 and first:byte(cut + 1) < 0xC0 do
+         cut = cut - 1
+      end
+      first = first:sub(1, cut) .. "…"
+   end
+   local app = (rest or ""):match("^app=([^\r\n]+)")
+   if app then app = app:gsub("^%s+", ""):gsub("%s+$", "") end
+   return { text = first, app = (app and app ~= "") and app or nil }
+end
+
+-- ===== Morning card and pending badge: both read small files another job writes =====
+
+-- A file older than this is not today's: the morning card and the badge hide rather than show
+-- yesterday's news as current.
+M.FRESH_SECONDS = 12 * 3600
+
+local function day(t) return os.date("%Y-%m-%d", t) end
+
+-- The first wake of a day shows the morning card, once. text is the `today` file (its lines, in
+-- order, are the card); mtime its modification time; shown the day it was last shown ("YYYY-MM-DD" or nil).
+-- Returns the card text, or nil when it is not due.
+function M.morning_card(text, mtime, now, shown)
+   if type(text) ~= "string" or type(mtime) ~= "number" then return nil end
+   if day(mtime) ~= day(now) or shown == day(now) then return nil end
+   local lines = {}
+   for line in text:gmatch("[^\r\n]+") do
+      line = line:gsub("^%s+", ""):gsub("%s+$", "")
+      if line ~= "" then lines[#lines + 1] = line end
+      if #lines == 4 then break end
+   end
+   if #lines == 0 then return nil end
+   return table.concat(lines, "\n")
+end
+
+-- The number of decision cards waiting for an answer, from the `pending` file's first line; nil
+-- (no badge) when it is missing, stale, not a whole number, or zero.
+function M.pending_count(text, mtime, now)
+   if type(text) ~= "string" or type(mtime) ~= "number" then return nil end
+   if now - mtime > M.FRESH_SECONDS then return nil end
+   local n = tonumber(text:match("^%s*(%d+)%s*$") or text:match("^%s*(%d+)%s*\n"))
+   if not n or n <= 0 then return nil end
+   return math.min(n, 99)
+end
+
 return M

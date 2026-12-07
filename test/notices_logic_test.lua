@@ -74,5 +74,39 @@ local kept = L.prune({ old = NOW - L.KEEP - 1, new = NOW - 10 }, NOW)
 eq("prune: old goes", kept.old, nil)
 eq("prune: new stays", kept.new, NOW - 10)
 
+-- After the curtain: only a lift or a done points at the next step.
+eq("after curtain: lift", L.after_curtain("lift"), true)
+eq("after curtain: done", L.after_curtain("done"), true)
+eq("after curtain: other lines", L.after_curtain("ask"), false)
+eq("after curtain: nil", L.after_curtain(nil), false)
+
+-- The next-step file.
+eq("step: text", L.next_step("資料を送る\n").text, "資料を送る")
+eq("step: no app", L.next_step("資料を送る\n").app, nil)
+eq("step: app line", L.next_step("資料を送る\napp=Safari\n").app, "Safari")
+eq("step: blank app", L.next_step("資料\napp=  \n").app, nil)
+eq("step: blank", L.next_step("  \n"), nil)
+eq("step: nil", L.next_step(nil), nil)
+eq("step: cut on a character", L.next_step(string.rep("あ", 100)).text, string.rep("あ", 26) .. "…")
+
+-- Morning card: today's file, once a day.
+local T = os.time({ year = 2026, month = 12, day = 8, hour = 7 })
+local Y = T - 24 * 3600
+eq("morning: due", L.morning_card("first line\nsecond line\n", T - 600, T, nil), "first line\nsecond line")
+eq("morning: already shown today", L.morning_card("a\n", T - 600, T, os.date("%Y-%m-%d", T)), nil)
+eq("morning: shown yesterday", L.morning_card("a\n", T - 600, T, os.date("%Y-%m-%d", Y)), "a")
+eq("morning: yesterday's file", L.morning_card("a\n", Y, T, nil), nil)
+eq("morning: empty", L.morning_card(" \n\n", T - 600, T, nil), nil)
+eq("morning: no file", L.morning_card(nil, nil, T, nil), nil)
+eq("morning: at most 4 lines", L.morning_card("1\n2\n3\n4\n5\n", T - 600, T, nil), "1\n2\n3\n4")
+
+-- Pending badge: a fresh whole number above zero.
+eq("pending: 3", L.pending_count("3\n", T - 60, T), 3)
+eq("pending: zero", L.pending_count("0\n", T - 60, T), nil)
+eq("pending: stale", L.pending_count("3\n", T - L.FRESH_SECONDS - 1, T), nil)
+eq("pending: not a number", L.pending_count("three", T - 60, T), nil)
+eq("pending: capped", L.pending_count("500", T - 60, T), 99)
+eq("pending: missing", L.pending_count(nil, nil, T), nil)
+
 if fails > 0 then os.exit(1) end
 print("ok")
