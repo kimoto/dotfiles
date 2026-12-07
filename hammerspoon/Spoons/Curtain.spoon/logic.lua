@@ -33,13 +33,50 @@ M.NO_ANSWER = "なし"
 -- The extension for number key n, or nil for a key that is not one.
 function M.extend_of(n) return M.EXTENDS[n] end
 
--- The choices as one line for the curtain, "1 あと5分　2 あと10分　3 あと15分　4 脇道を5分で片付ける".
+-- The choices as one line for the curtain, "1 5分　2 10分　3 15分　4 脇道5分". Short on purpose: the
+-- screen is read in a second, so each choice is a number and its minutes.
 function M.extend_line()
    local out = {}
    for i, e in ipairs(M.EXTENDS) do
-      out[i] = i .. (e.track == M.SIDE and (" 脇道を" .. e.minutes .. "分で片付ける") or (" あと" .. e.minutes .. "分"))
+      out[i] = i .. " " .. (e.track == M.SIDE and M.SIDE or "") .. e.minutes .. "分"
    end
    return table.concat(out, "　")
+end
+
+-- The text under the end time. The choices are drawn as chips (chips_shown), so only Enter (the work is
+-- done) rides here, where it works, or the Esc hold that comes first.
+function M.hint_line(quick, asking, can_finish, hold_secs)
+   local done = can_finish and ("Enter " .. M.DONE) or ""
+   if asking then return "" end
+   if quick then return done end
+   return "Esc を" .. hold_secs .. "秒押し続ける" .. (can_finish and ("　　" .. done) or "")
+end
+
+function M.chips_shown(quick, asking) return quick or asking == true end
+
+-- The clock goes from white to amber (15 minutes past the end) to red (30): lateness seen as colour, with
+-- no shape to decode. Before the end it stays white.
+local WHITE, AMBER, RED = { 0.95, 0.95, 0.95 }, { 1, 0.65, 0.3 }, { 0.95, 0.3, 0.3 }
+local function mix(a, b, t)
+   return { red = a[1] + (b[1] - a[1]) * t, green = a[2] + (b[2] - a[2]) * t, blue = a[3] + (b[3] - a[3]) * t }
+end
+function M.clock_color(now, deadline)
+   local over = math.max(0, now - deadline) / 60
+   if over <= 15 then return mix(WHITE, AMBER, over / 15) end
+   return mix(AMBER, RED, math.min(1, (over - 15) / 15))
+end
+
+-- The end time and how it stands, "17:20 に終わり・過ぎて 3分".
+function M.sub_line(clock, past) return clock .. " に終わり・" .. past end
+
+-- A number or Enter pressed with ⌘, ⌃ or ⌥ is a shortcut for something else, not an answer: ⌘⇧4 once
+-- lifted the curtain as "4 脇道5分" when the owner reached for a screenshot. flags: { cmd, ctrl, alt, shift }.
+function M.is_answer(flags) return not (flags.cmd or flags.ctrl or flags.alt) end
+
+-- The system's screenshot shortcuts (⌘⇧3, 4, 5; with ⌃ to the clipboard). They go through the curtain, which
+-- is what the owner wants a picture of, so nothing is hidden by the key tap swallowing them.
+function M.is_screenshot_key(key, flags)
+   return (flags.cmd and flags.shift and (key == "3" or key == "4" or key == "5")) == true
 end
 
 -- The log line for a lift: "10分 本題 1回目 8秒" (the minutes, the track, which lift of this end,

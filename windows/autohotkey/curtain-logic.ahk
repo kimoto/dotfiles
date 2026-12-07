@@ -121,11 +121,11 @@ class CurtainLogic {
     ; The extension for number key n, or "" for a key that is not one.
     static ExtendOf(n) => n >= 1 && n <= this.EXTENDS.Length ? this.EXTENDS[n] : ""
 
-    ; The choices as one line for the curtain, "1 あと5分　2 あと10分　3 あと15分　4 脇道を5分で片付ける".
+    ; The choices as one line for the curtain, "1 5分　2 10分　3 15分　4 脇道5分".
     static ExtendLine() {
         out := ""
         for i, e in this.EXTENDS
-            out .= (i > 1 ? "　" : "") i (e.track = this.SIDE ? " 脇道を" e.minutes "分で片付ける" : " あと" e.minutes "分")
+            out .= (i > 1 ? "　" : "") i " " (e.track = this.SIDE ? this.SIDE : "") e.minutes "分"
         return out
     }
 
