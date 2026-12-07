@@ -203,8 +203,17 @@ local PRIVACY_PANE = "x-apple.systempreferences:com.apple.preference.security?Pr
 
 -- Runs the helper app (open -W waits for it) and reads the file it wrote. It is launched with `open` so
 -- it is its own process in macOS's eyes: only then does the calendar permission prompt appear.
+-- A read that has not finished by now is stuck (the helper's own wait is 20 s): `open -W` never returns
+-- then, and without this every later poll would return at once and the spoon would go quiet for good.
+local POLL_STUCK_SECONDS = 60
+
 function obj:poll()
-   if self.task and self.task:isRunning() then return end
+   if self.task and self.task:isRunning() then
+      if os.time() - (self.taskStarted or os.time()) < POLL_STUCK_SECONDS then return end
+      self:status("poll stuck, restarting")
+      self.task:terminate()
+      hs.execute("/usr/bin/pkill -f NoticesCal.app/Contents/MacOS/cal_events")
+   end
    if not hs.fs.attributes(self:appPath()) then return end
    mkdirs(self.stateDir)
    -- `open -W` exits 0 whatever the helper did, so an old result must not survive to be read as new.
@@ -227,6 +236,7 @@ function obj:poll()
       self:handleEvents(events)
    end, { "-g", "-j", "-W", "-n", "-a", self:appPath(), "--args", self:eventsFile(),
           tostring(self.lookBack), tostring(self.lookAhead) })
+   self.taskStarted = os.time()
    self.task:start()
 end
 
@@ -261,6 +271,20 @@ function obj:build(done)
    self.buildTask:start()
 end
 
+-- The curtain's next-task file decoded, with its modification time; nil when missing, stale or unreadable.
+function obj:curtainNext()
+   local path = self.curtainStateDir .. "/next.txt"
+   local f = io.open(path, "r")
+   if not f then return nil end
+   local raw = f:read("*a")
+   f:close()
+   local a = hs.fs.attributes(path)
+   if not (a and L.fresh(a.modification, os.time(), L.NEXT_FILE_SECONDS)) then return nil end
+   local ok, decoded = pcall(hs.json.decode, raw)
+   if not ok or type(decoded) ~= "table" then return nil end
+   return decoded, a.modification
+end
+
 -- The first usable next step: the plain `next` file here, else the curtain's own next-task file (JSON,
 -- written by the job that rebuilds the day's plan). A file older than FRESH_SECONDS is yesterday's.
 function obj:nextStep()
@@ -269,15 +293,8 @@ function obj:nextStep()
       local step = L.next_step(text)
       if step then return step end
    end
-   local path = self.curtainStateDir .. "/next.txt"
-   local f = io.open(path, "r")
-   if not f then return nil end
-   local raw = f:read("*a")
-   f:close()
-   local a = hs.fs.attributes(path)
-   if not (a and L.fresh(a.modification, os.time(), L.NEXT_FILE_SECONDS)) then return nil end
-   local ok, obj2 = pcall(hs.json.decode, raw)
-   if not ok or type(obj2) ~= "table" then return nil end
+   local obj2 = self:curtainNext()
+   if not obj2 then return nil end
    -- The picker records a chosen task as "<made_at> <title>"; one already chosen is under way.
    local c = io.open(self.curtainStateDir .. "/next-chosen", "r")
    local chosen = c and c:read("*l")
@@ -334,6 +351,14 @@ function obj:readState(name)
    return text, a and a.modification
 end
 
+-- The `today` file, else the card the curtain's next-task file can make (see L.card_from_object).
+function obj:morningText()
+   local text, mtime = self:readState("today")
+   if text then return text, mtime end
+   local o, m = self:curtainNext()
+   return L.card_from_object(o), m
+end
+
 -- Shows the `today` file once, the first time the Mac wakes or unlocks on a day.
 function obj:morning(guide)
    self.guide = guide
@@ -341,7 +366,7 @@ function obj:morning(guide)
    self.morningWatcher = hs.caffeinate.watcher.new(function(ev)
       local w = hs.caffeinate.watcher
       if ev ~= w.systemDidWake and ev ~= w.screensDidUnlock then return end
-      local text, mtime = self:readState("today")
+      local text, mtime = self:morningText()
       local last = self.fired["morning"] and os.date("%Y-%m-%d", self.fired["morning"])
       local card = L.morning_card(text, mtime, os.time(), last)
       if not card then return end
@@ -357,6 +382,10 @@ end
 -- A count in the corner of the main screen; it takes no clicks. Redrawn only when the number changes.
 function obj:refreshBadge()
    local text, mtime = self:readState("pending")
+   if not text then
+      local o, m = self:curtainNext()
+      if o and tonumber(o.pending) then text, mtime = string.format("%d", o.pending), m end
+   end
    local n = L.pending_count(text, mtime, os.time())
    if n == self.badgeCount then return end
    self.badgeCount = n
@@ -394,6 +423,16 @@ function obj:trialMenu()
    local function said(ok, what)
       if not ok then hs.alert.show(what .. ": 何も出ませんでした（Guide が消音中か、元のファイルが無い／古い）") end
    end
+   -- A trial that fails says so on screen and in the status file: the console is not where an error is read.
+   local function guarded(what, fn)
+      return function()
+         local ok, err = xpcall(fn, debug.traceback)
+         if ok then return end
+         local first = tostring(err):match("^[^\n]*")
+         self:status("trial " .. what .. " error: " .. first)
+         hs.alert.show("試す「" .. what .. "」でエラー: " .. first, 8)
+      end
+   end
    local items = {
       { title = "縁の光（1分前の知らせ）", fn = function() self:showEdge() end },
       { title = "赤い全画面（緊急の予定）", fn = function()
@@ -409,12 +448,13 @@ function obj:trialMenu()
          self:pointAt(guide, step)
       end }
       items[#items + 1] = { title = "朝の1枚（today ファイルから）", fn = function()
-         local text, mtime = self:readState("today")
+         local text, mtime = self:morningText()
          local card = L.morning_card(text, mtime, os.time(), nil)
          said(card and self:guideRun(guide, "message", { text = card, position = "center", seconds = 120 }),
               "朝の1枚")
       end }
    end
+   for _, item in ipairs(items) do item.fn = guarded(item.title, item.fn) end
    return items
 end
 
