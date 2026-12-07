@@ -74,21 +74,5 @@ local kept = L.prune({ old = NOW - L.KEEP - 1, new = NOW - 10 }, NOW)
 eq("prune: old goes", kept.old, nil)
 eq("prune: new stays", kept.new, NOW - 10)
 
--- Clock.
-eq("clock: seconds", L.clock(5), "0:05")
-eq("clock: minutes", L.clock(25 * 60), "25:00")
-eq("clock: hours", L.clock(3725), "1:02:05")
-eq("clock: never negative", L.clock(-3), "0:00")
-
--- Focus choices and the "next" line.
-eq("focus: 25", L.focus_ok(25), true)
-eq("focus: 240", L.focus_ok(240), false)
-eq("focus: text", L.focus_ok("25"), false)
-eq("next: first line", L.next_line("資料を送る\n二行目"), "資料を送る")
-eq("next: blank", L.next_line("  \n"), nil)
-eq("next: nil", L.next_line(nil), nil)
-local long = L.next_line(string.rep("あ", 100))
-eq("next: cut on a character", long, string.rep("あ", 26) .. "…")
-
 if fails > 0 then os.exit(1) end
 print("ok")

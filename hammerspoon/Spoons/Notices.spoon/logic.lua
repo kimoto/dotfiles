@@ -84,38 +84,4 @@ function M.parse_fired(text)
    return fired
 end
 
--- Seconds left as "m:ss" (or "h:mm:ss" from an hour up), never negative.
-function M.clock(seconds)
-   seconds = math.max(0, math.floor(seconds + 0.5))
-   local h, m, s = math.floor(seconds / 3600), math.floor(seconds % 3600 / 60), seconds % 60
-   if h > 0 then return string.format("%d:%02d:%02d", h, m, s) end
-   return string.format("%d:%02d", m, s)
-end
-
--- The focus timer's choices, in minutes: short enough to start without deciding, long enough to
--- finish a piece of work. Anything else is refused, so a typo cannot start a four-hour timer.
-M.FOCUS_MINUTES = { 15, 25, 45 }
-
-function M.focus_ok(minutes)
-   for _, m in ipairs(M.FOCUS_MINUTES) do
-      if m == minutes then return true end
-   end
-   return false
-end
-
--- The first line of the "next thing" file, cut to something a banner can show; nil when empty.
-M.NEXT_MAX = 80
-function M.next_line(text)
-   local line = (text or ""):match("^[^\r\n]*")
-   line = line and line:gsub("^%s+", ""):gsub("%s+$", "") or ""
-   if line == "" then return nil end
-   if #line > M.NEXT_MAX then
-      -- Cut on a character boundary: a UTF-8 continuation byte is 10xxxxxx.
-      local cut = M.NEXT_MAX
-      while cut > 0 and line:byte(cut + 1) and line:byte(cut + 1) >= 0x80 and line:byte(cut + 1) < 0xC0 do cut = cut - 1 end
-      line = line:sub(1, cut) .. "…"
-   end
-   return line
-end
-
 return M

@@ -1,16 +1,14 @@
 --- === Notices ===
 ---
---- Three ways for this Mac to get the owner's eyes without a sound. (1) An urgent calendar event (a
+--- Two ways for this Mac to get the owner's eyes without a sound. (1) An urgent calendar event (a
 --- title with one of logic.lua's URGENT_MARKS) covers every screen until clicked. (2) One minute before
---- any other event starts, the edge of every screen glows for a few seconds. (3) A focus timer sits in
---- the menu bar and, when it ends, says what to do next.
+--- any other event starts, the edge of every screen glows for a few seconds.
 ---
 --- It watches a calendar the Mac already syncs: no network connection of its own is opened, only
 --- a local read through EventKit (cal_events.swift, built once on first start). Rules: logic.lua.
 ---
 --- Opt in per machine, in ~/.hammerspoon.local:
 ---   local notices = hs.loadSpoon("Notices")
----   notices.guide = guide   -- the started Guide spoon, or leave out
 ---   notices:start()
 
 local obj = {}
@@ -26,8 +24,6 @@ obj.logic = L
 -- Settings. Each one can be changed before start().
 obj.stateDir = os.getenv("HOME") .. "/.local/state/notices"
 obj.binDir = os.getenv("HOME") .. "/.local/share/notices"
--- The started Guide spoon, used to show the focus timer's closing message; nil falls back to an alert.
-obj.guide = nil
 -- 20 s: a sync lands an event within a minute, and the edge glow's window is a minute wide, so a
 -- slower poll could step over it.
 obj.pollSeconds = 20
@@ -182,68 +178,8 @@ function obj:build(done)
    end, { "swiftc", "-O", "-o", bin, src }):start()
 end
 
--- ===== Focus timer =====
-
-function obj:nextText()
-   local f = io.open(self.stateDir .. "/next", "r")
-   if not f then return nil end
-   local text = f:read("*a")
-   f:close()
-   return L.next_line(text)
-end
-
-function obj:focusEnd()
-   self.focusUntil = nil
-   if self.focusTimer then self.focusTimer:stop(); self.focusTimer = nil end
-   self.bar:setTitle("⏱")
-   local next = self:nextText()
-   local text = "時間です" .. (next and ("\n次: " .. next) or "")
-   local shown = false
-   if self.guide then
-      local ok, res = pcall(self.guide.run, self.guide, "message", { text = text, position = "center", seconds = 120 })
-      shown = ok and res ~= nil
-   end
-   if not shown then hs.alert.show(text, 8) end
-   self:showEdge()
-end
-
-function obj:focusTick()
-   local left = self.focusUntil - os.time()
-   if left <= 0 then return self:focusEnd() end
-   self.bar:setTitle("⏱ " .. L.clock(left))
-end
-
-function obj:focusStart(minutes)
-   if not L.focus_ok(minutes) then return end
-   self.focusUntil = os.time() + minutes * 60
-   if self.focusTimer then self.focusTimer:stop() end
-   self.focusTimer = hs.timer.doEvery(1, function() self:focusTick() end)
-   self:focusTick()
-end
-
-function obj:focusStop()
-   self.focusUntil = nil
-   if self.focusTimer then self.focusTimer:stop(); self.focusTimer = nil end
-   self.bar:setTitle("⏱")
-end
-
-function obj:menu()
-   local items = {}
-   for _, m in ipairs(L.FOCUS_MINUTES) do
-      items[#items + 1] = { title = m .. " 分 集中", fn = function() self:focusStart(m) end }
-   end
-   if self.focusUntil then items[#items + 1] = { title = "止める", fn = function() self:focusStop() end } end
-   local next = self:nextText()
-   items[#items + 1] = { title = "-" }
-   items[#items + 1] = { title = next and ("次: " .. next) or "次にやることは未設定", disabled = true }
-   return items
-end
-
 function obj:start()
    self.fired = self:loadFired()
-   self.bar = hs.menubar.new()
-   self.bar:setTitle("⏱")
-   self.bar:setMenu(function() return self:menu() end)
    self:build(function()
       self.timer = hs.timer.doEvery(self.pollSeconds, function() self:poll() end)
       self:poll()
@@ -254,9 +190,7 @@ end
 function obj:stop()
    if self.timer then self.timer:stop(); self.timer = nil end
    if self.task and self.task:isRunning() then self.task:terminate() end
-   self:focusStop()
    self:clearUrgent()
-   if self.bar then self.bar:delete(); self.bar = nil end
    return self
 end
 
