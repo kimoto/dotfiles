@@ -12,3 +12,11 @@
 -- local guide = hs.loadSpoon("Guide")
 -- guide.curtain = curtain
 -- guide:start()
+
+-- Quiet on-screen notices (hammerspoon/Spoons/Notices.spoon): an urgent calendar event covers the screen,
+-- other events glow the screen edge a minute before, and after the curtain lifts the next step is pointed out.
+-- The calendar is read locally by a small helper app (macOS asks once). Load it after the curtain.
+-- local notices = hs.loadSpoon("Notices")
+-- notices:start()
+-- notices:afterCurtain(curtain, guide)
+-- notices:morning(guide)
