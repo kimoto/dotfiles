@@ -203,8 +203,10 @@ function obj:poll()
       if data.error == "timeout" then return self:status("waiting for the calendar permission answer") end
       if data.error then return self:denied() end
       self.denied_ = false
-      self:status("poll ok " .. #data .. " events")
-      self:handleEvents(data)
+      local events = type(data.events) == "table" and data.events or {}
+      self:status("poll ok " .. #events .. " events, " .. tostring(data.calendars) .. " calendars, auth "
+         .. tostring(data.auth))
+      self:handleEvents(events)
    end, { "-g", "-j", "-W", "-n", "-a", self:appPath(), "--args", self:eventsFile(),
           tostring(self.lookBack), tostring(self.lookAhead) })
    self.task:start()

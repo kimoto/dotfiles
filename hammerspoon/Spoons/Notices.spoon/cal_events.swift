@@ -2,7 +2,7 @@
 // Usage: cal_events OUT_FILE SECONDS_BACK SECONDS_AHEAD
 // It runs as a small app (see init.lua build), launched with `open`, so macOS shows the calendar
 // permission prompt for it; as a child of Hammerspoon the request is refused without a prompt.
-// OUT_FILE holds the JSON array, or {"error": "denied"} when access is refused, or {"error": "timeout"}
+// OUT_FILE holds {"events": [...], "calendars": N, "auth": N}, or {"error": "denied"} when access is refused, or {"error": "timeout"}
 // when the permission prompt was not answered in time.
 // Reads through EventKit, so recurring events appear as the single occurrences they are (AppleScript
 // shows only the first of a series). Read-only: it never writes to a calendar.
@@ -71,5 +71,12 @@ for e in store.events(matching: predicate) {
       "calendar": e.calendar.title,
    ])
 }
-let data = try JSONSerialization.data(withJSONObject: out)
+// The calendars seen and the authorization are in the file too: an empty list otherwise looks the same
+// whether nothing is coming up or this Mac has no calendar account at all.
+let result: [String: Any] = [
+   "events": out,
+   "calendars": store.calendars(for: .event).count,
+   "auth": EKEventStore.authorizationStatus(for: .event).rawValue,
+]
+let data = try JSONSerialization.data(withJSONObject: result)
 write(data)
