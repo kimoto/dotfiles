@@ -16,7 +16,8 @@ end
 
 local NOW = 1000000
 local function ev(id, title, offset, extra)
-   local e = { id = id, title = title, start = NOW + offset }
+   -- Mine unless a test says otherwise: urgent covers are only for the owner's own events.
+   local e = { id = id, title = title, start = NOW + offset, mine = true }
    for k, v in pairs(extra or {}) do e[k] = v end
    return e
 end
@@ -55,6 +56,20 @@ eq("urgent stale", #L.due({ ev("c", "緊急の予定あり", -3600) }, NOW, {}),
 eq("urgent far ahead", #L.due({ ev("d", "緊急の予定あり", 3 * 3600) }, NOW, {}), 0)
 -- The same id at another start (a moved event) is a new event.
 eq("urgent moved", kinds(L.due({ ev("a", "緊急の予定あり", 900) }, NOW, { ["a@" .. (NOW + 600) .. ":seen"] = NOW })), "urgent")
+
+-- Someone else's invite with an urgent-looking title gets nothing: no cover, no glow.
+eq("urgent title from others: no cover", #L.due({ ev("o", "緊急の予定あり", 300, { mine = false }) }, NOW, {}), 0)
+eq("urgent title from others: no glow", #L.due({ ev("o", "【緊急】x", 30, { mine = false }) }, NOW, {}), 0)
+
+-- Windows: just inside and just outside the stale and horizon limits, and the exact start.
+eq("urgent: at the horizon", #L.due({ ev("h", "緊急の予定あり", L.URGENT_HORIZON) }, NOW, {}), 1)
+eq("urgent: past the horizon", #L.due({ ev("h", "緊急の予定あり", L.URGENT_HORIZON + 1) }, NOW, {}), 0)
+eq("urgent: at the stale limit", #L.due({ ev("s", "緊急の予定あり", -L.STALE) }, NOW, {}), 1)
+eq("urgent: past the stale limit", #L.due({ ev("s", "緊急の予定あり", -L.STALE - 1) }, NOW, {}), 0)
+eq("urgent: seen early, start long past: no second cover",
+   #L.due({ ev("p", "緊急の予定あり", -L.STALE - 1) }, NOW, { ["p@" .. (NOW - L.STALE - 1) .. ":seen"] = NOW }), 0)
+eq("edge: at the exact start", #L.due({ ev("z", "定例", 0) }, NOW, {}), 0)
+eq("edge: at the lead limit", #L.due({ ev("z", "定例", L.EDGE_LEAD) }, NOW, {}), 1)
 
 -- Edge glow: only inside the last minute, once, for ordinary events.
 eq("edge: 59s ahead", kinds(L.due({ ev("m", "定例", 59) }, NOW, {})), "edge")
@@ -96,9 +111,21 @@ eq("step: blank", L.next_step("  \n"), nil)
 eq("step: nil", L.next_step(nil), nil)
 eq("step: cut on a character", L.next_step(string.rep("あ", 100)).text, string.rep("あ", 26) .. "…")
 
--- Morning card: today's file, once a day.
 local T = os.time({ year = 2026, month = 12, day = 8, hour = 7 })
 local Y = T - 24 * 3600
+-- Whitespace around lines and around the app name goes.
+eq("morning: trims lines", L.morning_card("  a  \n  b\n", T - 600, T, nil), "a\nb")
+eq("step: trims the app", L.next_step("x\napp=  Safari \n").app, "Safari")
+
+-- Pointer pacing and file freshness.
+eq("too soon: first time", L.too_soon(nil, NOW), false)
+eq("too soon: a minute later", L.too_soon(NOW - 60, NOW), true)
+eq("too soon: after the gap", L.too_soon(NOW - L.AFTER_GAP, NOW), false)
+eq("fresh: inside", L.fresh(NOW - 10, NOW, 60), true)
+eq("fresh: outside", L.fresh(NOW - 61, NOW, 60), false)
+eq("fresh: no time", L.fresh(nil, NOW, 60), false)
+
+-- Morning card: today's file, once a day.
 eq("morning: due", L.morning_card("first line\nsecond line\n", T - 600, T, nil), "first line\nsecond line")
 eq("morning: already shown today", L.morning_card("a\n", T - 600, T, os.date("%Y-%m-%d", T)), nil)
 eq("morning: shown yesterday", L.morning_card("a\n", T - 600, T, os.date("%Y-%m-%d", Y)), "a")
@@ -112,6 +139,8 @@ eq("pending: 3", L.pending_count("3\n", T - 60, T), 3)
 eq("pending: zero", L.pending_count("0\n", T - 60, T), nil)
 eq("pending: stale", L.pending_count("3\n", T - L.FRESH_SECONDS - 1, T), nil)
 eq("pending: not a number", L.pending_count("three", T - 60, T), nil)
+eq("pending: first line of several", L.pending_count("3\nnote", T - 60, T), 3)
+eq("pending: words after the number", L.pending_count("3 items", T - 60, T), nil)
 eq("pending: capped", L.pending_count("500", T - 60, T), 99)
 eq("pending: missing", L.pending_count(nil, nil, T), nil)
 

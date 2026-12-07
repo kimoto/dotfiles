@@ -29,6 +29,8 @@ let predicate = store.predicateForEvents(withStart: now.addingTimeInterval(-back
 var out: [[String: Any]] = []
 for e in store.events(matching: predicate) {
    let me = e.attendees?.first(where: { $0.isCurrentUser })
+   // The owner's own: no attendees (made here), or the organizer is the owner. Anyone else's invite is not.
+   let mine = (e.attendees ?? []).isEmpty || (e.organizer?.isCurrentUser ?? false)
    out.append([
       "id": e.eventIdentifier ?? e.calendarItemIdentifier,
       "title": e.title ?? "",
@@ -36,6 +38,7 @@ for e in store.events(matching: predicate) {
       "end": Int(e.endDate.timeIntervalSince1970),
       "allDay": e.isAllDay,
       "declined": me?.participantStatus == .declined,
+      "mine": mine,
       "calendar": e.calendar.title,
    ])
 }

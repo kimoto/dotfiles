@@ -9,7 +9,8 @@
 ---
 --- Nothing here opens a network connection: events come from a local read through EventKit
 --- (cal_events.swift, built once on first start), the rest from files other jobs write in the state
---- dir. Rules: logic.lua.
+--- dir. Rules: logic.lua. macOS records the calendar permission against Hammerspoon (full access,
+--- which includes writing; reading events needs it), so anything Hammerspoon runs has it too.
 ---
 --- Opt in per machine, in ~/.hammerspoon.local:
 ---   local notices = hs.loadSpoon("Notices")
@@ -206,7 +207,7 @@ end
 -- written by the job that rebuilds the day's plan). A file older than FRESH_SECONDS is yesterday's.
 function obj:nextStep()
    local text, mtime = self:readState("next")
-   if text and mtime and os.time() - mtime <= L.FRESH_SECONDS then
+   if text and L.fresh(mtime, os.time(), L.FRESH_SECONDS) then
       local step = L.next_step(text)
       if step then return step end
    end
@@ -216,7 +217,7 @@ function obj:nextStep()
    local raw = f:read("*a")
    f:close()
    local a = hs.fs.attributes(path)
-   if not (a and os.time() - a.modification <= L.NEXT_FILE_SECONDS) then return nil end
+   if not (a and L.fresh(a.modification, os.time(), L.NEXT_FILE_SECONDS)) then return nil end
    local ok, obj2 = pcall(hs.json.decode, raw)
    if not ok or type(obj2) ~= "table" then return nil end
    -- The picker records a chosen task as "<made_at> <title>"; one already chosen is under way.
@@ -244,7 +245,7 @@ function obj:afterCurtain(curtain, guide)
       if previous then pcall(previous, what, detail) end
       if not L.after_curtain(what) then return end
       local now = os.time()
-      if self.lastNext and now - self.lastNext < L.AFTER_GAP then return end
+      if L.too_soon(self.lastNext, now) then return end
       local step = self:nextStep()
       if not step then return end
       self.lastNext = now

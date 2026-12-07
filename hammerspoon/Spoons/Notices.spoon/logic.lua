@@ -27,6 +27,10 @@ end
 
 -- Events that never get a notice: all-day ones (nobody starts them), ones the owner declined, and
 -- those without a usable start.
+-- An urgent cover is for events the owner made or accepted: an invite from anyone else that lands on the
+-- calendar by itself must not be able to cover the screen by its title alone.
+function M.may_be_urgent(ev) return ev.mine == true end
+
 function M.counts(ev)
    return type(ev) == "table" and type(ev.start) == "number" and ev.allDay ~= true and ev.declined ~= true
 end
@@ -40,7 +44,10 @@ function M.due(events, now, fired, marks)
       if M.counts(ev) then
          local base = tostring(ev.id) .. "@" .. ev.start
          local until_start = ev.start - now
-         if M.is_urgent(ev.title, marks) then
+         if M.is_urgent(ev.title, marks) and not M.may_be_urgent(ev) then
+            -- Looks urgent but is not the owner's: no cover, and no glow either (it is not a meeting to attend).
+            goto continue
+         elseif M.is_urgent(ev.title, marks) then
             local seen, started = base .. ":seen", base .. ":start"
             if not fired[seen] and until_start <= M.URGENT_HORIZON and -until_start <= M.STALE then
                -- Already started when first seen (a late sync): that one cover is also the start's.
@@ -55,6 +62,7 @@ function M.due(events, now, fired, marks)
             end
          end
       end
+      ::continue::
    end
    table.sort(out, function(a, b) return a.event.start < b.event.start end)
    return out
@@ -92,6 +100,12 @@ M.AFTER_CURTAIN = { lift = true, ["done"] = true }
 M.AFTER_GAP = 5 * 60
 -- The most that fits a banner or an arrow's label.
 M.NEXT_MAX = 80
+
+-- True when `mtime` is no more than `max` seconds before `now`.
+function M.fresh(mtime, now, max) return type(mtime) == "number" and now - mtime <= max end
+
+-- True when a pointer was shown less than AFTER_GAP ago.
+function M.too_soon(last, now) return last ~= nil and now - last < M.AFTER_GAP end
 
 function M.after_curtain(what) return M.AFTER_CURTAIN[what] == true end
 
