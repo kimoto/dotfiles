@@ -429,6 +429,15 @@ function obj:show(redraw)
                              textColor = HIDDEN, textAlignment = "center",
                              frame = { x = cx - CHIP_R, y = chipY - CHIP_R + 4, w = CHIP_R * 2, h = CHIP_R * 2 } }
          end
+         -- What the owner said they were doing, above the clock: the way back to it when the curtain lifts.
+         local note = not self.previewing and self:taskNote() or (self.previewing and "資料を作る（試し）") or nil
+         if note then
+            c[7 + 2 * #L.EXTENDS + 1] = {
+               type = "text", text = "やること: " .. L.clip_note(note), textSize = 30,
+               textColor = { white = 0.85 }, textAlignment = "center",
+               frame = { x = 0, y = top - 60, w = f.w, h = 44 },
+            }
+         end
          c:show()
          table.insert(self.canvases, c)
       end
@@ -578,45 +587,197 @@ function obj:refreshMenu()
    end
 end
 
--- How long the note beside the pointer stays: long enough to read at a glance, short enough not to
--- cover what the owner is clicking.
+-- How long the flash at the first mark stays: long enough to see, short enough not to cover a click.
 local HINT_SECONDS = 4
-
--- Near the end, a small note with the time left beside the mouse pointer, where the eyes already are.
--- It takes no clicks (no mouse callback, so they pass through) and goes by itself.
-function obj:pointerHint(now, deadline)
-   local s = self.s
-   if s.shown or s.paused then return end
-   if not self.hintMarks or self.hintMarks.deadline ~= deadline then self.hintMarks = { deadline = deadline } end
-   if self.hintCanvas then
-      self.hintCanvas[2].text = "あと " .. L.countdown(now, deadline)
-      return
+local METER_W, METER_H = 110, 16
+-- How the meter is shown: "marks" (a flash at two minutes, then it stays for the last minute) or "always".
+-- Kept in a file so a reload keeps the owner's choice.
+function obj:pointerMode()
+   if not self.pointerModeCache then
+      local f = io.open(path(self, "pointer-mode"), "r")
+      local m = f and f:read("*l") or nil
+      if f then f:close() end
+      self.pointerModeCache = (m == "always") and "always" or "marks"
    end
-   local mark = L.hint_due(deadline - now, self.hintMarks)
-   if not mark then return end
-   self.hintMarks[mark] = true
-   local w, h = 120, 34
-   local p = hs.mouse.absolutePosition()
-   local scr = hs.mouse.getCurrentScreen() or hs.screen.mainScreen()
-   local f = scr:fullFrame()
-   local x = math.min(p.x + 18, f.x + f.w - w)
-   local y = math.min(p.y + 18, f.y + f.h - h)
-   local c = hs.canvas.new({ x = x, y = y, w = w, h = h })
-   c:level(hs.canvas.windowLevels.overlay)
-   c:behavior({ "canJoinAllSpaces", "stationary" })
-   c[1] = { type = "rectangle", action = "fill", fillColor = { white = 0, alpha = 0.7 },
-      roundedRectRadii = { xRadius = 8, yRadius = 8 } }
-   c[2] = { type = "text", text = "あと " .. L.countdown(now, deadline), textSize = 18,
-      textColor = { white = 1 }, textAlignment = "center", frame = { x = 0, y = 5, w = w, h = h - 5 } }
-   c:show(0.2)
-   self.hintCanvas = c
-   self:log("hint", tostring(mark))
-   self.hintTimer = hs.timer.doAfter(HINT_SECONDS, function() self:dropHint() end)
+   return self.pointerModeCache
 end
 
-function obj:dropHint()
-   if self.hintTimer then self.hintTimer:stop(); self.hintTimer = nil end
-   if self.hintCanvas then self.hintCanvas:delete(0.3); self.hintCanvas = nil end
+function obj:setPointerMode(m)
+   self.pointerModeCache = m
+   self:ensureState()
+   local f = io.open(path(self, "pointer-mode"), "w")
+   if f then f:write(m .. "\n"); f:close() end
+end
+
+-- What the owner said they are doing (typed after the time in the picker), kept with the end it was
+-- written for: one file, "<end>\t<note>". Once the end changes or goes, the note is no longer read, so it
+-- cannot outlive its task.
+function obj:saveTask(deadline, note)
+   self:ensureState()
+   if note == "" then os.remove(path(self, "task")); return end
+   local f = io.open(path(self, "task"), "w")
+   if f then f:write(tostring(deadline) .. "\t" .. note .. "\n"); f:close() end
+   self:log("task", note)
+end
+
+function obj:taskNote()
+   local d = self.s.deadline
+   if not d then return nil end
+   local f = io.open(path(self, "task"), "r")
+   local line = f and f:read("*l") or nil
+   if f then f:close() end
+   local at, note = (line or ""):match("^(%d+)\t(.+)$")
+   return (tonumber(at) == d) and note or nil
+end
+
+-- The memory helps, each one switched on or off from the menu and kept across reloads: "switch" (a flash
+-- of the note when another app comes forward) and "return" (the note again after being away).
+local FLAG_DEFAULTS = { switch = true, ["return"] = true }
+function obj:flag(name)
+   local f = io.open(path(self, "flag-" .. name), "r")
+   local v = f and f:read("*l") or nil
+   if f then f:close() end
+   if v == nil then return FLAG_DEFAULTS[name] end
+   return v == "on"
+end
+
+function obj:setFlag(name, on)
+   self:ensureState()
+   local f = io.open(path(self, "flag-" .. name), "w")
+   if f then f:write(on and "on\n" or "off\n"); f:close() end
+end
+
+-- Time left as a bar beside the mouse pointer, where the eyes already are (a bar, not a number: read at
+-- a glance), with the note above it when there is one. No mouse callback, so clicks pass through.
+-- `left` is seconds; the follow timer keeps it at the pointer.
+function obj:drawMeter(left, note)
+   if self.hintCanvas and self.hintNote ~= note then self:dropHint(0) end
+   if not self.hintCanvas then
+      local w, h = note and 230 or METER_W, note and (METER_H + 24) or METER_H
+      local c = hs.canvas.new({ x = 0, y = 0, w = w, h = h })
+      c:level(hs.canvas.windowLevels.overlay)
+      c:behavior({ "canJoinAllSpaces", "stationary" })
+      c[1] = { type = "rectangle", action = "fill", fillColor = { white = 0, alpha = 0.7 },
+         roundedRectRadii = { xRadius = 8, yRadius = 8 } }
+      c[2] = { type = "rectangle", action = "fill", fillColor = { white = 1 },
+         frame = { x = 3, y = h - METER_H + 3, w = w - 6, h = METER_H - 6 },
+         roundedRectRadii = { xRadius = 5, yRadius = 5 } }
+      if note then
+         c[3] = { type = "text", text = L.clip_note(note), textSize = 15, textColor = { white = 1 },
+                  textAlignment = "center", frame = { x = 4, y = 3, w = w - 8, h = 22 } }
+      end
+      self.hintCanvas, self.hintNote, self.hintSize = c, note, { w = w, h = h }
+      self:placeMeter()
+      c:show(0.2)
+      self.hintFollow = hs.timer.doEvery(0.1, function() self:placeMeter() end)
+   end
+   local sz = self.hintSize
+   self.hintCanvas[2].frame = { x = 3, y = sz.h - METER_H + 3, w = math.max(1, (sz.w - 6) * L.meter_share(left)),
+                                h = METER_H - 6 }
+   self.hintCanvas[2].fillColor = L.meter_color(left)
+end
+
+function obj:placeMeter()
+   if not self.hintCanvas then return end
+   local p = hs.mouse.absolutePosition()
+   local scr = hs.mouse.getCurrentScreen() or hs.screen.mainScreen()
+   local f, sz = scr:fullFrame(), self.hintSize
+   self.hintCanvas:topLeft({ x = math.min(p.x + 18, f.x + f.w - sz.w), y = math.min(p.y + 18, f.y + f.h - sz.h) })
+end
+
+-- The note alone, large, for a moment: where the working memory tends to drop it. Nothing while the
+-- curtain is up, and not again within FLASH_GAP_SECONDS, so switching apps all day is not a strobe.
+local FLASH_GAP_SECONDS = 30
+function obj:flashNote(text, seconds)
+   if self.s.shown or self.previewing or self.noteCanvas then return end
+   local now = os.time()
+   if self.lastFlash and now - self.lastFlash < FLASH_GAP_SECONDS then return end
+   self.lastFlash = now
+   local f = (hs.mouse.getCurrentScreen() or hs.screen.mainScreen()):frame()
+   local w, h = math.min(f.w * 0.6, 760), 70
+   local c = hs.canvas.new({ x = f.x + (f.w - w) / 2, y = f.y + 40, w = w, h = h })
+   c:level(hs.canvas.windowLevels.overlay)
+   c:behavior({ "canJoinAllSpaces", "stationary" })
+   c[1] = { type = "rectangle", action = "fill", fillColor = { white = 0, alpha = 0.78 },
+      roundedRectRadii = { xRadius = 12, yRadius = 12 } }
+   c[2] = { type = "text", text = text, textSize = 26, textColor = { white = 1 }, textAlignment = "center",
+            frame = { x = 12, y = 16, w = w - 24, h = h - 20 } }
+   c:show(0.15)
+   self.noteCanvas = c
+   hs.timer.doAfter(seconds, function()
+      if self.noteCanvas == c then self.noteCanvas = nil end
+      c:delete(0.3)
+   end)
+end
+
+-- Called twice a second. Back after being away (the longest idle spell ended): the note again, as
+-- "さっきやってたこと". The idle time here is the owner's, not the machine's.
+local AWAY_SECONDS = 5 * 60
+function obj:memoryStep()
+   local idle = hs.host.idleTime()
+   local away = self.longestIdle or 0
+   if idle < 2 and away >= AWAY_SECONDS then
+      local note = self:taskNote()
+      if note and self:flag("return") then self:flashNote("さっきやってたこと: " .. L.clip_note(note), 6) end
+      self.longestIdle = 0
+   elseif idle > away then
+      self.longestIdle = idle
+   elseif idle < 2 then
+      self.longestIdle = 0
+   end
+end
+
+function obj:startAppWatcher()
+   if self.appWatcher then return end
+   self.appWatcher = hs.application.watcher.new(function(_, event)
+      if event ~= hs.application.watcher.activated then return end
+      local note = self:taskNote()
+      if note and self:flag("switch") then self:flashNote("やること: " .. L.clip_note(note), 3) end
+   end)
+   self.appWatcher:start()
+end
+
+-- Each half second: show, update or drop the meter for the end.
+function obj:pointerHint(now, deadline)
+   local s = self.s
+   if self.pointerPreview then return end
+   local left = deadline - now
+   if s.shown or s.paused then self:dropHint(); return end
+   if not self.hintMarks or self.hintMarks.deadline ~= deadline then self.hintMarks = { deadline = deadline } end
+   local mark = L.hint_due(left, self.hintMarks)
+   if mark and self:pointerMode() == "marks" and mark > L.POINTER_LAST_SECONDS then
+      self.hintMarks[mark] = true
+      self.flashUntil = now + HINT_SECONDS
+      self:log("hint", tostring(mark))
+   end
+   local note = self:taskNote()
+   if L.pointer_visible(self:pointerMode(), left, self.flashUntil ~= nil and now < self.flashUntil, note ~= nil) then
+      self:drawMeter(left, note)
+   else
+      self:dropHint()
+   end
+end
+
+function obj:dropHint(fade)
+   if self.hintFollow then self.hintFollow:stop(); self.hintFollow = nil end
+   if self.hintCanvas then self.hintCanvas:delete(fade or 0.3); self.hintCanvas = nil; self.hintNote = nil end
+end
+
+-- A trial of the meter: 130 seconds drained in 13, so the flash, the amber and the red are all seen.
+function obj:previewMeter()
+   if self.pointerPreview or self.s.shown then return end
+   self.pointerPreview = true
+   local t0 = hs.timer.absoluteTime() / 1e9
+   self.pointerTimer = hs.timer.doEvery(0.1, function()
+      local left = 130 - (hs.timer.absoluteTime() / 1e9 - t0) * 10
+      if left <= 0 then
+         self.pointerTimer:stop(); self.pointerTimer = nil
+         self.pointerPreview = nil
+         self:dropHint()
+         return
+      end
+      self:drawMeter(left, "資料を作る（試し）")
+   end)
 end
 
 function obj:dropPause(why)
@@ -868,7 +1029,7 @@ end
 
 -- A Spotlight-like picker: minutes from now first ("25" is 25 minutes), then times ("1230", "945");
 -- arrows and Enter choose.
-local NONE = { text = "当てはまる時刻がありません", subText = "例 25（分）・1230・12:30・945" }
+local NONE = { text = "当てはまる時刻がありません", subText = "例 25（分）・1230・12:30・945（続けてやること）" }
 
 function obj:choicesFor(query)
    local now, out = os.time(), {}
@@ -877,12 +1038,15 @@ function obj:choicesFor(query)
    if type(top) == "table" and top.text and top.minutes then
       out[1] = { text = top.text, subText = top.subText, min = top.minutes, url = top.url, top = true }
    end
+   local timeQuery, note = L.split_note(query)
+   query = timeQuery
+   local withNote = note ~= "" and ("　やること: " .. L.clip_note(note)) or ""
    for _, min in ipairs(L.minute_choices(query)) do
       out[#out + 1] = { text = "あと" .. L.left(0, min * 60) .. "（" .. self:clock(now + min * 60) .. "）",
-                        subText = "今から" .. L.left(0, min * 60), min = min }
+                        subText = "今から" .. L.left(0, min * 60) .. withNote, min = min, note = note }
    end
    for _, t in ipairs(L.time_choices(now, self.tz, query)) do
-      out[#out + 1] = { text = self:clock(t), subText = "あと" .. L.left(now, t), t = t }
+      out[#out + 1] = { text = self:clock(t), subText = "あと" .. L.left(now, t) .. withNote, t = t, note = note }
    end
    if #out == 0 then out[1] = NONE end
    return out
@@ -899,7 +1063,8 @@ function obj:makeChooser()
       -- The list was built when the query last changed; the picker may have sat open since.
       if t <= os.time() then hs.alert.show(self:clock(t) .. " はもう過ぎました"); return end
       self:setDeadline(t)
-      hs.alert.show("終わり " .. self:clock(t))
+      self:saveTask(t, choice.note or "")
+      hs.alert.show("終わり " .. self:clock(t) .. ((choice.note or "") ~= "" and ("　" .. L.clip_note(choice.note)) or ""))
       if choice.top then
          -- hs.chooser keeps only plain data in a choice, so the extension is asked again for its callback.
          local ok, top = pcall(self.pickerTop)
@@ -907,7 +1072,7 @@ function obj:makeChooser()
          if choice.url then hs.urlevent.openURL(choice.url) end
       end
    end)
-   c:placeholderText("あと何分（例 25）か、終わりの時刻（例 1230）")
+   c:placeholderText("あと何分（例 25）か終わりの時刻（例 1230）。続けて今からやること（例 25 資料を作る）")
    c:rows(8)
    c:queryChangedCallback(function(q) c:choices(self:choicesFor(q)) end)
    return c
@@ -1052,9 +1217,19 @@ function obj:menuItems()
                                       if self:focus({}) then self:nudgeKey(NUDGE_FOCUS, FOCUS_KEY) end end,
                                    disabled = not (s.deadline and s.deadline > now) }))
    end
+   table.insert(m, { title = "マウスのそばのメーターを常に出す", checked = self:pointerMode() == "always",
+                     fn = function() self:setPointerMode(self:pointerMode() == "always" and "marks" or "always") end })
+   table.insert(m, { title = "アプリを替えた時にやることを出す", checked = self:flag("switch"),
+                     fn = function() self:setFlag("switch", not self:flag("switch")) end })
+   table.insert(m, { title = "戻ってきた時にやることを出す", checked = self:flag("return"),
+                     fn = function() self:setFlag("return", not self:flag("return")) end })
    table.insert(m, { title = "試す", menu = {
       { title = "幕（過ぎて11分）", fn = function() self:preview(11, 0) end },
       { title = "幕（延長3回目・過ぎて31分）", fn = function() self:preview(31, 2) end },
+      { title = "マウスのそばのメーター（13秒）", fn = function() self:previewMeter() end },
+      { title = "アプリ替えのやること表示", fn = function() self.lastFlash = nil; self:flashNote("やること: 資料を作る（試し）", 3) end },
+      { title = "戻ってきた時のやること表示", fn = function() self.lastFlash = nil
+         self:flashNote("さっきやってたこと: 資料を作る（試し）", 6) end },
    } })
    table.insert(m, { title = "今すぐ暗くする", fn = function() self:setDeadline(os.time()); self:step() end })
    table.insert(m, self:keyItem("終わった", DONE_KEY, { fn = function() self:doneEarly(false) end,
@@ -1107,10 +1282,14 @@ function obj:start()
    -- a second boundary never shows one second twice; at the end it runs step() so the curtain is on time.
    self.secondTimer = hs.timer.doEvery(0.5, function()
       local now, d = os.time(), self.s.deadline
-      if not d or d - now > COUNTDOWN_SECONDS or now - d > 1 then return end
-      if now >= d then self:step() else self:refreshMenu(); self:pointerHint(now, d) end
+      self:memoryStep()
+      if not d or now - d > 1 then if not self.pointerPreview then self:dropHint() end; return end
+      if now >= d then self:step(); return end
+      if d - now <= COUNTDOWN_SECONDS then self:refreshMenu() end
+      self:pointerHint(now, d)
    end)
    self:step()
+   self:startAppWatcher()
    return self
 end
 
@@ -1121,6 +1300,7 @@ function obj:stop()
    self:stopFocus("stop")
    if self.s and self.s.shown then self:hide() end
    self:dropHint()
+   if self.appWatcher then self.appWatcher:stop(); self.appWatcher = nil end
    for _, k in ipairs({ "tick", "secondTimer", "holdTimer", "drainTimer", "clockTimer", "graceTimer" }) do
       if self[k] then self[k]:stop(); self[k] = nil end
    end
