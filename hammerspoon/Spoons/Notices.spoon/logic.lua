@@ -162,6 +162,22 @@ function M.morning_card(text, mtime, now, shown)
    return table.concat(lines, "\n")
 end
 
+-- The curtain's next-task object also carries a waiting-card count and a title, so a day with no `today`
+-- file still has a morning card: its lines are the task and the count. nil when it holds neither.
+function M.card_from_object(obj)
+   if type(obj) ~= "table" then return nil end
+   local lines = {}
+   if M.step_from_object(obj) then
+      local minutes = tonumber(obj.minutes)
+      local step = M.step_from_object(obj)
+      lines[#lines + 1] = "急ぎ: " .. step.text .. (minutes and ("（" .. math.floor(minutes) .. "分）") or "")
+   end
+   local n = tonumber(obj.pending)
+   if n and n >= 1 then lines[#lines + 1] = "判断待ち " .. math.floor(math.min(n, 99)) .. " 件" end
+   if #lines == 0 then return nil end
+   return table.concat(lines, "\n")
+end
+
 -- The number of decision cards waiting for an answer, from the `pending` file's first line; nil
 -- (no badge) when it is missing, stale, not a whole number, or zero.
 function M.pending_count(text, mtime, now)

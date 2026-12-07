@@ -148,5 +148,14 @@ eq("object step: title", L.step_from_object({ title = "do the thing", why = "x" 
 eq("object step: no title", L.step_from_object({ why = "x" }), nil)
 eq("object step: not a table", L.step_from_object("x"), nil)
 
+-- Card from the curtain's next-task object: the task and the waiting-card count.
+eq("object card: task and count", L.card_from_object({ title = "pay the bill", minutes = 4, pending = 3 }),
+   "急ぎ: pay the bill（4分）\n判断待ち 3 件")
+eq("object card: count only", L.card_from_object({ made_at = "x", pending = 2 }), "判断待ち 2 件")
+eq("object card: task only", L.card_from_object({ title = "a", minutes = 1 }), "急ぎ: a（1分）")
+eq("object card: nothing", L.card_from_object({ made_at = "x" }), nil)
+eq("object card: zero count", L.card_from_object({ made_at = "x", pending = 0 }), nil)
+eq("object card: not a table", L.card_from_object(nil), nil)
+
 if fails > 0 then os.exit(1) end
 print("ok")
