@@ -2,7 +2,7 @@
 -- Off is the default: a calendar reader that runs all day should start only after a click.
 --
 -- Use from hammerspoon/init.lua, after ~/.hammerspoon.local (which may have started Notices itself):
---   require("notices_optin").setup()
+--   require("notices_toggle").setup()
 -- Started this way, Notices runs without the curtain and guide links; to get those, start the spoon in
 -- ~/.hammerspoon.local instead, which this module then leaves alone.
 local M = {}
@@ -45,9 +45,9 @@ function M.setup()
       notices:start()
    elseif plan == "offer" then
       -- A global: a local would be garbage-collected and the button would vanish.
-      noticesOfferBar = hs.menubar.new()
-      noticesOfferBar:setTitle("📅 off")
-      noticesOfferBar:setMenu({
+      noticesOffBar = hs.menubar.new()
+      noticesOffBar:setTitle("📅 off")
+      noticesOffBar:setMenu({
          { title = "Notices を有効にする（カレンダーの許可を聞きます）", fn = function() setFlag(notices, true) end },
       })
    end

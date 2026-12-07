@@ -84,8 +84,8 @@ end
 
 -- Notices stays off until its menu-bar button is pressed (or ~/.hammerspoon.local starts it).
 -- An error here is shown, not raised, so the reload watcher below still starts.
-local okOptin, errOptin = pcall(function() require("notices_optin").setup() end)
-if not okOptin then hs.alert.show("notices_optin: " .. tostring(errOptin)) end
+local okToggle, errToggle = pcall(function() require("notices_toggle").setup() end)
+if not okToggle then hs.alert.show("notices_toggle: " .. tostring(errToggle)) end
 
 -- Auto-reload this config whenever a file in ~/.hammerspoon changes.
 configWatcher = hs.pathwatcher.new(hs.configdir, hs.reload)

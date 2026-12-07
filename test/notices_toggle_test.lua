@@ -1,6 +1,6 @@
--- The decision in hammerspoon/notices_optin.lua in plain Lua, no Hammerspoon.
--- Run from the repo root: luajit test/notices_optin_test.lua (test/notices.bats does).
-local O = dofile("hammerspoon/notices_optin.lua")
+-- The decision in hammerspoon/notices_toggle.lua in plain Lua, no Hammerspoon.
+-- Run from the repo root: luajit test/notices_toggle_test.lua (test/notices.bats does).
+local O = dofile("hammerspoon/notices_toggle.lua")
 local fails = 0
 local function eq(name, got, want)
    if got ~= want then
@@ -36,7 +36,7 @@ local function fakeSetup(flagOn, running)
          return bar
       end },
    }
-   noticesOfferBar = nil
+   noticesOffBar = nil
    O.setup()
    return calls, spoon, dir
 end
