@@ -463,10 +463,10 @@ function obj:endPreview()
    self.s, self.realS, self.previewing = self.realS, nil, nil
 end
 
-function obj:preview(late, lifts)
+function obj:preview(late, lifts, from)
    if self.s.shown or self.previewing or self.draining then return end
    self.realS = self.s
-   self.s = { deadline = os.time() - late * 60, shown = false, lifts = lifts or 0 }
+   self.s = { deadline = os.time() - late * 60, shown = false, lifts = lifts or 0, from = from }
    self.previewing = true
    self:show()
    if not self.s.shown then self:endPreview(); return end
@@ -763,20 +763,24 @@ function obj:dropHint(fade)
    if self.hintCanvas then self.hintCanvas:delete(fade or 0.3); self.hintCanvas = nil; self.hintNote = nil end
 end
 
--- A trial of the meter: 130 seconds drained in 13, so the flash, the amber and the red are all seen.
-function obj:previewMeter()
+-- A trial of the meter: from left0 seconds, draining rate times faster than real time (0 holds still).
+local PREVIEW_HOLD_SECONDS = 8
+local TRIAL_NOTE = "資料を作る（試し）"
+function obj:previewMeter(left0, rate, note)
    if self.pointerPreview or self.s.shown then return end
    self.pointerPreview = true
    local t0 = hs.timer.absoluteTime() / 1e9
    self.pointerTimer = hs.timer.doEvery(0.1, function()
-      local left = 130 - (hs.timer.absoluteTime() / 1e9 - t0) * 10
-      if left <= 0 then
+      local elapsed = hs.timer.absoluteTime() / 1e9 - t0
+      local left = left0 - elapsed * rate
+      -- rate 0 holds one moment still, for PREVIEW_HOLD_SECONDS.
+      if left <= 0 or (rate == 0 and elapsed > PREVIEW_HOLD_SECONDS) then
          self.pointerTimer:stop(); self.pointerTimer = nil
          self.pointerPreview = nil
          self:dropHint()
          return
       end
-      self:drawMeter(left, "資料を作る（試し）")
+      self:drawMeter(left, note)
    end)
 end
 
@@ -1223,13 +1227,29 @@ function obj:menuItems()
                      fn = function() self:setFlag("switch", not self:flag("switch")) end })
    table.insert(m, { title = "戻ってきた時にやることを出す", checked = self:flag("return"),
                      fn = function() self:setFlag("return", not self:flag("return")) end })
+   -- Every look the curtain and the pointer can take, tried without waiting for an end. A trial changes no
+   -- state and logs nothing.
+   local function hold(left) return function() self:previewMeter(left, 0, TRIAL_NOTE) end end
    table.insert(m, { title = "試す", menu = {
-      { title = "幕（過ぎて11分）", fn = function() self:preview(11, 0) end },
-      { title = "幕（延長3回目・過ぎて31分）", fn = function() self:preview(31, 2) end },
-      { title = "マウスのそばのメーター（13秒）", fn = function() self:previewMeter() end },
-      { title = "アプリ替えのやること表示", fn = function() self.lastFlash = nil; self:flashNote("やること: 資料を作る（試し）", 3) end },
-      { title = "戻ってきた時のやること表示", fn = function() self.lastFlash = nil
-         self:flashNote("さっきやってたこと: 資料を作る（試し）", 6) end },
+      { title = "幕", disabled = true },
+      { title = "  初めて（数字キーで続ける）", fn = function() self:preview(0, 0) end },
+      { title = "  過ぎて11分", fn = function() self:preview(11, 0) end },
+      { title = "  延長3回目・過ぎて31分（Esc 長押し）", fn = function() self:preview(31, 2) end },
+      { title = "  夜の自動の終わり（Enter なし）", fn = function() self:preview(0, 0, "daily") end },
+      { title = "-" },
+      { title = "マウスのそばのメーター", disabled = true },
+      { title = "  流れる（130秒を13秒で）", fn = function() self:previewMeter(130, 10, TRIAL_NOTE) end },
+      { title = "  流れる・やること無し", fn = function() self:previewMeter(130, 10, nil) end },
+      { title = "  残り5分", fn = hold(300) },
+      { title = "  残り2分", fn = hold(120) },
+      { title = "  残り1分", fn = hold(60) },
+      { title = "  残り30秒", fn = hold(30) },
+      { title = "-" },
+      { title = "やることの出し直し", disabled = true },
+      { title = "  アプリを替えた時", fn = function() self.lastFlash = nil
+         self:flashNote("やること: " .. TRIAL_NOTE, 3) end },
+      { title = "  戻ってきた時", fn = function() self.lastFlash = nil
+         self:flashNote("さっきやってたこと: " .. TRIAL_NOTE, 6) end },
    } })
    table.insert(m, { title = "今すぐ暗くする", fn = function() self:setDeadline(os.time()); self:step() end })
    table.insert(m, self:keyItem("終わった", DONE_KEY, { fn = function() self:doneEarly(false) end,
