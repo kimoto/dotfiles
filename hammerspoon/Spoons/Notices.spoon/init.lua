@@ -394,6 +394,16 @@ function obj:trialMenu()
    local function said(ok, what)
       if not ok then hs.alert.show(what .. ": 何も出ませんでした（Guide が消音中か、元のファイルが無い／古い）") end
    end
+   -- A trial that fails says so on screen and in the status file: the console is not where an error is read.
+   local function guarded(what, fn)
+      return function()
+         local ok, err = xpcall(fn, debug.traceback)
+         if ok then return end
+         local first = tostring(err):match("^[^\n]*")
+         self:status("trial " .. what .. " error: " .. first)
+         hs.alert.show("試す「" .. what .. "」でエラー: " .. first, 8)
+      end
+   end
    local items = {
       { title = "縁の光（1分前の知らせ）", fn = function() self:showEdge() end },
       { title = "赤い全画面（緊急の予定）", fn = function()
@@ -415,6 +425,7 @@ function obj:trialMenu()
               "朝の1枚")
       end }
    end
+   for _, item in ipairs(items) do item.fn = guarded(item.title, item.fn) end
    return items
 end
 
