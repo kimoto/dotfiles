@@ -226,6 +226,43 @@ function M.hint_due(left, shown)
    return nil
 end
 
+-- The meter beside the pointer: time left as a bar, full at METER_SECONDS or more, emptying to the end,
+-- white then amber (two minutes) then red (one). A bar is read without reading anything.
+M.METER_SECONDS = 600
+function M.meter_share(left) return math.max(0, math.min(1, left / M.METER_SECONDS)) end
+function M.meter_color(left)
+   if left <= 60 then return mix(RED, RED, 0) end
+   if left <= 120 then return mix(AMBER, AMBER, 0) end
+   return mix(WHITE, WHITE, 0)
+end
+
+-- Whether the meter is up. "always" keeps it while any time is left; "marks" shows it for a flash at
+-- the first mark and then stays for the last minute, so the end is never a surprise.
+M.POINTER_LAST_SECONDS = 60
+function M.pointer_visible(mode, left, flashing, has_note)
+   if left <= 0 then return false end
+   if mode == "always" or has_note then return true end
+   return flashing or left <= M.POINTER_LAST_SECONDS
+end
+
+-- What the owner is about to do, typed after the time in the picker: "25 資料を作る". The first word is
+-- the time; the rest is the note, unless it is only digits ("12 30" is still one time). Kept to one
+-- line of NOTE_MAX characters where it is shown.
+M.NOTE_MAX = 24
+function M.split_note(query)
+   local q = (query or ""):gsub("^%s+", ""):gsub("%s+$", "")
+   local first, rest = q:match("^(%S+)%s+(.+)$")
+   if not first or not rest:find("[^%d:%s]") then return q, "" end
+   return first, rest
+end
+
+function M.clip_note(note)
+   local chars = {}
+   for ch in note:gmatch("[%z\1-\127\194-\244][\128-\191]*") do chars[#chars + 1] = ch end
+   if #chars <= M.NOTE_MAX then return note end
+   return table.concat(chars, "", 1, M.NOTE_MAX) .. "…"
+end
+
 -- Minutes from now, the way the owner sets nearly every end: the menu's rows, and the first rows of the
 -- picker. 2 and 5 on purpose (short focus blocks). The empty picker leads with the first
 -- MINUTES_PICKED, which covered all but one of the owner's own picks in two weeks of logs.
