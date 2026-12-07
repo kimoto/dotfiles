@@ -201,14 +201,20 @@ end
 function obj:build(done)
    mkdirs(self.binDir)
    local bin, src = self.binDir .. "/cal_events", HERE .. "/cal_events.swift"
-   local b, s = hs.fs.attributes(bin), hs.fs.attributes(src)
-   if b and s and b.modification >= s.modification then return done() end
+   local plist = HERE .. "/cal_events.plist"
+   local b, s, pl = hs.fs.attributes(bin), hs.fs.attributes(src), hs.fs.attributes(plist)
+   if b and s and pl and b.modification >= s.modification and b.modification >= pl.modification then
+      return done()
+   end
    say("building cal_events")
    self.buildTask = hs.task.new("/usr/bin/xcrun", function(code, _, err)
       -- A failed build still starts the poll: an older binary may be there and still works.
       if code ~= 0 then say("build failed (need the Xcode command line tools):", err) end
       done()
-   end, { "swiftc", "-O", "-o", bin, src })
+   -- The plist is embedded in the binary: without a calendar usage description macOS refuses the
+   -- permission request outright (exit 2 from the helper) instead of asking.
+   end, { "swiftc", "-O", "-o", bin, src, "-Xlinker", "-sectcreate", "-Xlinker", "__TEXT",
+          "-Xlinker", "__info_plist", "-Xlinker", plist })
    self.buildTask:start()
 end
 

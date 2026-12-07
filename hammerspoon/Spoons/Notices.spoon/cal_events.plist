@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleIdentifier</key>
+	<string>local.notices.cal-events</string>
+	<key>CFBundleName</key>
+	<string>cal_events</string>
+	<key>NSCalendarsUsageDescription</key>
+	<string>Notices reads upcoming events to show a notice. It never writes to a calendar.</string>
+	<key>NSCalendarsFullAccessUsageDescription</key>
+	<string>Notices reads upcoming events to show a notice. It never writes to a calendar.</string>
+</dict>
+</plist>
