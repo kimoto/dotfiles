@@ -45,7 +45,7 @@ eq("clock: white at the end", rgb(L.clock_color(200, 200)), "0.95 0.95 0.95")
 eq("clock: amber after 15 minutes", rgb(L.clock_color(200 + 900, 200)), "1.00 0.65 0.30")
 eq("clock: red after 30 minutes", rgb(L.clock_color(200 + 1800, 200)), "0.95 0.30 0.30")
 eq("clock: no redder after that", rgb(L.clock_color(200 + 9000, 200)), "0.95 0.30 0.30")
-eq("clock: half way to amber", rgb(L.clock_color(200 + 450, 200)), "0.97 0.80 0.62")
+eq("clock: two thirds to amber", rgb(L.clock_color(200 + 600, 200)), "0.98 0.75 0.52")
 eq("sub: the end and how it stands", L.sub_line("17:20", "過ぎて 3分"), "17:20 に終わり・過ぎて 3分")
 -- A shortcut for the system screenshot must not answer the curtain, and must reach the system.
 local function keys(c, s, a, ctl) return { cmd = c, shift = s, alt = a, ctrl = ctl } end
