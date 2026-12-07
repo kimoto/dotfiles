@@ -18,7 +18,8 @@ let ahead = args.count > 3 ? Double(args[3]) ?? 3600 : 3600
 func write(_ data: Data) {
    let tmp = outPath + ".tmp"
    let fm = FileManager.default
-   fm.createFile(atPath: tmp, contents: data)
+   // Event titles are in it: readable by the owner only.
+   fm.createFile(atPath: tmp, contents: data, attributes: [.posixPermissions: 0o600])
    do {
       // replaceItemAt needs the destination to exist; the first run has none.
       if fm.fileExists(atPath: outPath) {
