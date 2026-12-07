@@ -573,23 +573,24 @@ end
 
 -- The menu bar icon: a drawn curtain (a rod and two drapes with pleats), a template image so macOS
 -- tints it for light and dark bars. Where drawing fails the title keeps the hourglass it had before.
-local function curtainIcon()
+local function curtainIcon(ink, template)
    local ok, img = pcall(function()
       local c = hs.canvas.new({ x = 0, y = 0, w = 18, h = 18 })
-      c[1] = { type = "rectangle", action = "fill", fillColor = { white = 0 }, frame = { x = 1, y = 2, w = 16, h = 2 } }
+      c[1] = { type = "rectangle", action = "fill", fillColor = ink, frame = { x = 1, y = 2, w = 16, h = 2 } }
       -- Drapes hanging from the rod, each wider at the hem, with a gap between them.
-      c[2] = { type = "segments", action = "fill", fillColor = { white = 0 }, closed = true, coordinates = {
+      c[2] = { type = "segments", action = "fill", fillColor = ink, closed = true, coordinates = {
          { x = 2, y = 4 }, { x = 8.4, y = 4 }, { x = 8.4, y = 12 }, { x = 6.4, y = 16 }, { x = 1.2, y = 16 } } }
-      c[3] = { type = "segments", action = "fill", fillColor = { white = 0 }, closed = true, coordinates = {
+      c[3] = { type = "segments", action = "fill", fillColor = ink, closed = true, coordinates = {
          { x = 9.6, y = 4 }, { x = 16, y = 4 }, { x = 16.8, y = 16 }, { x = 11.6, y = 16 }, { x = 9.6, y = 12 } } }
       -- Pleats cut out of the drapes.
       for i, x in ipairs({ 4, 6.2, 12, 14.2 }) do
-         c[3 + i] = { type = "segments", action = "stroke", strokeColor = { white = 1 }, strokeWidth = 0.8,
+         c[3 + i] = { type = "segments", action = "stroke", strokeColor = { white = 1 - (ink.white or 0) },
+                      strokeWidth = 0.8,
                       compositeRule = "clear", coordinates = { { x = x, y = 5 }, { x = x, y = 15.5 } } }
       end
       local i = c:imageFromCanvas()
       c:delete()
-      i:template(true)
+      i:template(template)
       return i
    end)
    return ok and img or nil
@@ -622,6 +623,8 @@ end
 local HINT_SECONDS = 4
 local METER_W, METER_H = 110, 16
 local METER_TEXT_W = 46
+-- The curtain mark at the meter's left: it says where the bar comes from.
+local METER_MARK_W = 22
 -- How the meter is shown: "marks" (a flash at two minutes, then it stays for the last minute) or "always".
 -- Kept in a file so a reload keeps the owner's choice.
 function obj:pointerMode()
@@ -695,20 +698,29 @@ end
 function obj:drawMeter(left, note)
    if self.hintCanvas and self.hintNote ~= note then self:dropHint(0) end
    if not self.hintCanvas then
-      local w, h = (note and 230 or METER_W) + METER_TEXT_W, note and (METER_H + 24) or METER_H
+      local w, h = (note and 230 or METER_W) + METER_TEXT_W + METER_MARK_W, note and (METER_H + 24) or METER_H
       local c = hs.canvas.new({ x = 0, y = 0, w = w, h = h })
       c:level(hs.canvas.windowLevels.overlay)
       c:behavior({ "canJoinAllSpaces", "stationary" })
       c[1] = { type = "rectangle", action = "fill", fillColor = { white = 0, alpha = 0.7 },
          roundedRectRadii = { xRadius = 8, yRadius = 8 } }
       c[2] = { type = "rectangle", action = "fill", fillColor = { white = 1 },
-         frame = { x = 3, y = h - METER_H + 3, w = w - 6 - METER_TEXT_W, h = METER_H - 6 },
+         frame = { x = 3 + METER_MARK_W, y = h - METER_H + 3, h = METER_H - 6,
+                   w = w - 6 - METER_TEXT_W - METER_MARK_W },
          roundedRectRadii = { xRadius = 5, yRadius = 5 } }
+      local mark = self:meterMark()
+      if mark then
+         c[3] = { type = "image", image = mark, imageScaling = "scaleProportionally",
+                  frame = { x = 4, y = h - METER_H, w = METER_H, h = METER_H } }
+      else
+         c[3] = { type = "text", text = "", textSize = 1, textColor = { alpha = 0 },
+                  frame = { x = 0, y = 0, w = 1, h = 1 } }
+      end
       -- The seconds left, to the right of the bar.
-      c[3] = { type = "text", text = "", textSize = 13, textColor = { white = 1 }, textAlignment = "right",
+      c[4] = { type = "text", text = "", textSize = 13, textColor = { white = 1 }, textAlignment = "right",
                frame = { x = w - METER_TEXT_W - 2, y = h - METER_H, w = METER_TEXT_W, h = METER_H } }
       if note then
-         c[4] = { type = "text", text = L.clip_note(note), textSize = 15, textColor = { white = 1 },
+         c[5] = { type = "text", text = L.clip_note(note), textSize = 15, textColor = { white = 1 },
                   textAlignment = "center", frame = { x = 4, y = 3, w = w - 8, h = 22 } }
       end
       self.hintCanvas, self.hintNote, self.hintSize, self.meterAt = c, note, { w = w, h = h }, nil
@@ -717,17 +729,24 @@ function obj:drawMeter(left, note)
       self.hintFollow = hs.timer.doEvery(0.1, function() self:placeMeter() end)
    end
    local sz = self.hintSize
-   local barW = sz.w - 6 - METER_TEXT_W
+   local barW = sz.w - 6 - METER_TEXT_W - METER_MARK_W
    local px = math.floor(barW * L.meter_share(left))
    local tier = left <= 60 and 3 or left <= 120 and 2 or 1
    local secs = math.floor(left)
    if self.meterDrawn and self.meterDrawn.px == px and self.meterDrawn.tier == tier
       and self.meterDrawn.secs == secs then return end
    self.meterDrawn = { px = px, tier = tier, secs = secs }
-   self.hintCanvas[3].text = L.countdown(0, secs)
-   self.hintCanvas[2].frame = { x = 3, y = sz.h - METER_H + 3, w = math.max(1, barW * L.meter_share(left)),
+   self.hintCanvas[4].text = L.countdown(0, secs)
+   self.hintCanvas[2].frame = { x = 3 + METER_MARK_W, y = sz.h - METER_H + 3,
+                                w = math.max(1, barW * L.meter_share(left)),
                                 h = METER_H - 6 }
    self.hintCanvas[2].fillColor = L.meter_color(left)
+end
+
+-- The white drawn curtain, made once.
+function obj:meterMark()
+   if self.markImage == nil then self.markImage = curtainIcon({ white = 1 }, false) or false end
+   return self.markImage or nil
 end
 
 function obj:placeMeter()
@@ -1332,7 +1351,7 @@ function obj:start()
    self.escTap = self:makeEscTap()
    self.chooser = self:makeChooser()
    self.menu = hs.menubar.new()
-   local icon = curtainIcon()
+   local icon = curtainIcon({ white = 0 }, true)
    if icon then self.menu:setIcon(icon, true) end
    self.menuMark = icon and "" or "⏳"
    self.menu:setMenu(function() return self:menuItems() end)
