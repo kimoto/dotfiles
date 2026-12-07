@@ -44,15 +44,16 @@ obj.urgentSound = nil
 -- Shown over app windows and full-screen apps, under the menu bar's own alerts. The Curtain spoon
 -- (screenSaver level) stays above this: a notice must never hide the break it exists to protect.
 local LEVEL = hs.canvas.windowLevels.overlay
-local EDGE_COLOR = { red = 0.30, green = 0.65, blue = 1.0 }
+local EDGE_COLOR = { red = 1.0, green = 0.55, blue = 0.0 }
 local URGENT_COLOR = { red = 0.75, green = 0.08, blue = 0.08, alpha = 0.93 }
 -- An urgent cover that nobody clicks must not stay forever (the owner may be away): a minute and a half.
 local URGENT_SECONDS = 90
--- Three breaths: a shorter, still flash went unnoticed on the owner's screen.
+-- About seven blinks, dimming almost to nothing between them: a gentle pulse went unnoticed on the owner's screen.
 local EDGE_SECONDS = 8
-local EDGE_PULSE_SECONDS = 2.5
+local EDGE_PULSE_SECONDS = 1.2
 local EDGE_RINGS = 20
-local EDGE_RING_WIDTH = 8
+-- The band is 12% of the shorter screen side: the owner asked for a share, not pixels, so it fits any display.
+local EDGE_BAND_RATIO = 0.12
 
 local function say(...) print("[Notices]", ...) end
 
@@ -150,21 +151,28 @@ end
 -- the work under it carries on.
 function obj:showEdge()
    local canvases = overScreens(function(c, f)
+      -- The band is a share of the shorter side, so it reads the same on any screen size.
+      local width = math.floor(math.min(f.w, f.h) * EDGE_BAND_RATIO / EDGE_RINGS)
+      width = math.max(width, 2)
       for i = 0, EDGE_RINGS - 1 do
-         local inset = i * EDGE_RING_WIDTH
-         c[#c + 1] = { type = "rectangle", action = "stroke", strokeWidth = EDGE_RING_WIDTH,
+         local inset = i * width
+         c[#c + 1] = { type = "rectangle", action = "stroke", strokeWidth = width,
                        strokeColor = { red = EDGE_COLOR.red, green = EDGE_COLOR.green, blue = EDGE_COLOR.blue,
-                                       alpha = 0.6 * (1 - i / EDGE_RINGS) ^ 1.5 },
-                       frame = { x = inset + EDGE_RING_WIDTH / 2, y = inset + EDGE_RING_WIDTH / 2,
-                                 w = f.w - inset * 2 - EDGE_RING_WIDTH, h = f.h - inset * 2 - EDGE_RING_WIDTH } }
+                                       alpha = 0.8 * (1 - i / EDGE_RINGS) ^ 1.5 },
+                       frame = { x = inset + width / 2, y = inset + width / 2,
+                                 w = f.w - inset * 2 - width, h = f.h - inset * 2 - width } }
       end
+      -- A thin white rim at the very edge: the orange alone vanishes on some backgrounds.
+      c[#c + 1] = { type = "rectangle", action = "stroke", strokeWidth = 3,
+                    strokeColor = { white = 1, alpha = 0.9 },
+                    frame = { x = 1.5, y = 1.5, w = f.w - 3, h = f.h - 3 } }
    end)
    local started = hs.timer.secondsSinceEpoch()
    self.pulses = self.pulses or {}
    local pulse
    pulse = hs.timer.doEvery(0.05, function()
       local t = hs.timer.secondsSinceEpoch() - started
-      local level = 0.55 + 0.45 * math.sin(t * 2 * math.pi / EDGE_PULSE_SECONDS)
+      local level = 0.1 + 0.9 * (0.5 + 0.5 * math.sin(t * 2 * math.pi / EDGE_PULSE_SECONDS))
       for _, c in ipairs(canvases) do c:alpha(level) end
    end)
    self.pulses[pulse] = canvases
