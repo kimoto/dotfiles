@@ -70,6 +70,14 @@ function obj:firedFile() return self.stateDir .. "/fired.tsv" end
 local function mkdirs(path)
    local p = ""
    for part in path:gmatch("[^/]+") do p = p .. "/" .. part; hs.fs.mkdir(p) end
+
+-- One line with the time and what happened last, so a person (or a job) can tell from outside whether the
+-- spoon loaded and whether the calendar is readable, without opening the Hammerspoon console.
+function obj:status(what)
+   mkdirs(self.stateDir)
+   local f = io.open(self.stateDir .. "/status", "w")
+   if f then f:write(os.date("%Y-%m-%dT%H:%M:%S") .. "\t" .. what .. "\n"); f:close() end
+end
 end
 
 function obj:loadFired()
@@ -175,6 +183,7 @@ function obj:poll()
    local bin = self.binDir .. "/cal_events"
    if not hs.fs.attributes(bin) then return end
    self.task = hs.task.new(bin, function(code, out, err)
+      self:status("poll exit " .. tostring(code))
       if code ~= 0 then
          -- Silent otherwise: a missing calendar permission would look like "no events".
          if code ~= self.lastCode then say("cal_events exit " .. tostring(code), err) end
@@ -313,6 +322,7 @@ end
 
 function obj:start()
    self.fired = self:loadFired()
+   self:status("started")
    self:build(function()
       self.timer = hs.timer.doEvery(self.pollSeconds, function() self:poll(); self:refreshBadge() end)
       self:poll()
