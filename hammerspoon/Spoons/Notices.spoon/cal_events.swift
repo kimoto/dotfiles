@@ -2,7 +2,8 @@
 // Usage: cal_events OUT_FILE SECONDS_BACK SECONDS_AHEAD
 // It runs as a small app (see init.lua build), launched with `open`, so macOS shows the calendar
 // permission prompt for it; as a child of Hammerspoon the request is refused without a prompt.
-// OUT_FILE holds the JSON array, or {"error": "denied"} when access is not granted.
+// OUT_FILE holds the JSON array, or {"error": "denied"} when access is refused, or {"error": "timeout"}
+// when the permission prompt was not answered in time.
 // Reads through EventKit, so recurring events appear as the single occurrences they are (AppleScript
 // shows only the first of a series). Read-only: it never writes to a calendar.
 import EventKit
@@ -16,8 +17,19 @@ let ahead = args.count > 3 ? Double(args[3]) ?? 3600 : 3600
 // Written whole then renamed, so the spoon never reads half a file.
 func write(_ data: Data) {
    let tmp = outPath + ".tmp"
-   FileManager.default.createFile(atPath: tmp, contents: data)
-   _ = try? FileManager.default.replaceItemAt(URL(fileURLWithPath: outPath), withItemAt: URL(fileURLWithPath: tmp))
+   let fm = FileManager.default
+   fm.createFile(atPath: tmp, contents: data)
+   do {
+      // replaceItemAt needs the destination to exist; the first run has none.
+      if fm.fileExists(atPath: outPath) {
+         _ = try fm.replaceItemAt(URL(fileURLWithPath: outPath), withItemAt: URL(fileURLWithPath: tmp))
+      } else {
+         try fm.moveItem(atPath: tmp, toPath: outPath)
+      }
+   } catch {
+      FileHandle.standardError.write("write failed: \(error)\n".data(using: .utf8)!)
+      exit(3)
+   }
 }
 
 let store = EKEventStore()
@@ -29,7 +41,12 @@ if #available(macOS 14.0, *) {
    store.requestAccess(to: .event) { ok, _ in granted = ok; sem.signal() }
 }
 // A permission prompt waits on the owner; give up rather than hang the poll.
-if sem.wait(timeout: .now() + 20) == .timedOut || !granted {
+if sem.wait(timeout: .now() + 20) == .timedOut {
+   // Still waiting on the owner: not a refusal, so the spoon must not treat it as one.
+   write("{\"error\":\"timeout\"}".data(using: .utf8)!)
+   exit(4)
+}
+if !granted {
    write("{\"error\":\"denied\"}".data(using: .utf8)!)
    exit(2)
 }

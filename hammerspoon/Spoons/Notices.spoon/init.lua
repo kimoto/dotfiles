@@ -9,8 +9,8 @@
 ---
 --- Nothing here opens a network connection: events come from a local read through EventKit
 --- (cal_events.swift, built once on first start), the rest from files other jobs write in the state
---- dir. Rules: logic.lua. macOS records the calendar permission against Hammerspoon (full access,
---- which includes writing; reading events needs it), so anything Hammerspoon runs has it too.
+--- dir. Rules: logic.lua. The calendar permission (full access, which includes writing; reading events
+--- needs it) belongs to the helper app NoticesCal, shown under Privacy > Calendars.
 ---
 --- Opt in per machine, in ~/.hammerspoon.local:
 ---   local notices = hs.loadSpoon("Notices")
@@ -189,6 +189,8 @@ function obj:poll()
    if self.task and self.task:isRunning() then return end
    if not hs.fs.attributes(self:appPath()) then return end
    mkdirs(self.stateDir)
+   -- `open -W` exits 0 whatever the helper did, so an old result must not survive to be read as new.
+   os.remove(self:eventsFile())
    self.task = hs.task.new("/usr/bin/open", function(code)
       local f = io.open(self:eventsFile(), "r")
       local raw = f and f:read("*a")
@@ -198,6 +200,7 @@ function obj:poll()
          self:status("poll failed open=" .. tostring(code))
          return
       end
+      if data.error == "timeout" then return self:status("waiting for the calendar permission answer") end
       if data.error then return self:denied() end
       self.denied_ = false
       self:status("poll ok " .. #data .. " events")
@@ -228,7 +231,8 @@ function obj:build(done)
    end
    say("building NoticesCal.app")
    local script = 'set -e; mkdir -p "$1/Contents/MacOS"; cp "$3" "$1/Contents/Info.plist"; '
-      .. 'xcrun swiftc -O -o "$1/Contents/MacOS/cal_events" "$2"; codesign -s - --force "$1"'
+      .. 'xcrun swiftc -O -o "$1/Contents/MacOS/cal_events" "$2" && codesign -s - --force "$1" '
+      .. '|| { rm -f "$1/Contents/MacOS/cal_events"; exit 1; }'
    self.buildTask = hs.task.new("/bin/bash", function(code, _, err)
       -- A failed build still starts the poll: an older app may be there and still works.
       if code ~= 0 then say("build failed (need the Xcode command line tools):", err) end
@@ -372,6 +376,8 @@ end
 function obj:stop()
    if self.timer then self.timer:stop(); self.timer = nil end
    if self.task and self.task:isRunning() then self.task:terminate() end
+   -- `open -W` ends with its task, the app does not: stop it so a reload cannot leave two prompts.
+   hs.execute("/usr/bin/pkill -f NoticesCal.app/Contents/MacOS/cal_events")
    self:clearUrgent()
    if self.bar then self.bar:delete(); self.bar = nil end
    self.badgeCount = nil
