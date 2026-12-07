@@ -152,8 +152,9 @@ function M.morning_card(text, mtime, now, shown)
    if type(text) ~= "string" or type(mtime) ~= "number" then return nil end
    if day(mtime) ~= day(now) or shown == day(now) then return nil end
    local lines = {}
-   for line in text:gmatch("[^\r\n]+") do
-      line = line:gsub("^%s+", ""):gsub("%s+$", "")
+   for raw in text:gmatch("[^\r\n]+") do
+      -- A new name: Lua 5.5 makes a loop variable read-only.
+      local line = raw:gsub("^%s+", ""):gsub("%s+$", "")
       if line ~= "" then lines[#lines + 1] = line end
       if #lines == 4 then break end
    end
