@@ -23,8 +23,6 @@ cask "ghostty"
 cask "google-japanese-ime"
 # Desktop automation application
 cask "hammerspoon"
-# Menu bar manager
-cask "jordanbaird-ice"
 # Held at 4.x: the license does not cover 5.x (see the cask's header)
 # Screen capturing tool
 cask "kimoto/dotfiles/cleanshot@4"
