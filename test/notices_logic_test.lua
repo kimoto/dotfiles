@@ -41,7 +41,14 @@ eq("urgent at start: shown again", kinds(at), "urgent")
 fired[at[1].key] = NOW + 600
 eq("urgent at start: not twice", #L.due({ ev("a", "緊急の予定あり", 600) }, NOW + 620, fired), 0)
 -- A sync that lands the event already past its start still shows it, once.
-eq("urgent late sync", kinds(L.due({ ev("b", "緊急の予定あり", -120) }, NOW, {})), "urgent")
+local late = L.due({ ev("b", "緊急の予定あり", -120) }, NOW, {})
+eq("urgent late sync", kinds(late), "urgent")
+-- Shown once for both the sighting and the start: the next poll must not cover the screen again.
+local firedLate = { [late[1].key] = NOW }
+firedLate[late[1].also] = NOW
+eq("urgent late sync: not shown twice", #L.due({ ev("b", "緊急の予定あり", -120) }, NOW + 20, firedLate), 0)
+eq("urgent late sync: carries the start key", late[1].also ~= nil, true)
+eq("urgent early sight: no start key", L.due({ ev("a", "緊急の予定あり", 600) }, NOW, {})[1].also, nil)
 -- A reload after hours: old events are history.
 eq("urgent stale", #L.due({ ev("c", "緊急の予定あり", -3600) }, NOW, {}), 0)
 -- Far ahead is not news yet.
@@ -107,6 +114,10 @@ eq("pending: stale", L.pending_count("3\n", T - L.FRESH_SECONDS - 1, T), nil)
 eq("pending: not a number", L.pending_count("three", T - 60, T), nil)
 eq("pending: capped", L.pending_count("500", T - 60, T), 99)
 eq("pending: missing", L.pending_count(nil, nil, T), nil)
+
+eq("object step: title", L.step_from_object({ title = "do the thing", why = "x" }).text, "do the thing")
+eq("object step: no title", L.step_from_object({ why = "x" }), nil)
+eq("object step: not a table", L.step_from_object("x"), nil)
 
 if fails > 0 then os.exit(1) end
 print("ok")

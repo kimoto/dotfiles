@@ -29,6 +29,8 @@ obj.logic = L
 
 -- Settings. Each one can be changed before start().
 obj.stateDir = os.getenv("HOME") .. "/.local/state/notices"
+-- Where the Curtain spoon keeps its state; its next-task file is read as a fallback next step.
+obj.curtainStateDir = os.getenv("HOME") .. "/.local/state/curtain"
 obj.binDir = os.getenv("HOME") .. "/.local/share/notices"
 -- 20 s: a sync lands an event within a minute, and the edge glow's window is a minute wide, so a
 -- slower poll could step over it.
@@ -48,6 +50,19 @@ local URGENT_SECONDS = 90
 local EDGE_SECONDS = 6
 
 local function say(...) print("[Notices]", ...) end
+
+-- hs.timer.doAfter returns an object that is collected, and then never fires, once nothing refers to
+-- it; keeping each on self until it has fired makes sure its callback runs.
+function obj:after(seconds, fn)
+   self.pending = self.pending or {}
+   local t
+   t = hs.timer.doAfter(seconds, function()
+      self.pending[t] = nil
+      fn()
+   end)
+   self.pending[t] = true
+   return t
+end
 
 function obj:firedFile() return self.stateDir .. "/fired.tsv" end
 
@@ -96,8 +111,6 @@ end
 
 function obj:showUrgent(ev)
    self:clearUrgent()
-   if self.badge then self.badge:delete(); self.badge = nil end
-   if self.morningWatcher then self.morningWatcher:stop(); self.morningWatcher = nil end
    local when = os.date("%H:%M", ev.start)
    self.urgent = overScreens(function(c, f)
       c:clickActivating(false)
@@ -132,12 +145,13 @@ function obj:showEdge()
                        frame = { x = inset + 2.5, y = inset + 2.5, w = f.w - inset * 2 - 5, h = f.h - inset * 2 - 5 } }
       end
    end)
-   hs.timer.doAfter(EDGE_SECONDS, function() deleteAll(canvases, 1.0) end)
+   self:after(EDGE_SECONDS, function() deleteAll(canvases, 1.0) end)
 end
 
 function obj:show(n)
    if n.kind == "urgent" then self:showUrgent(n.event) else self:showEdge() end
    self.fired[n.key] = os.time()
+   if n.also then self.fired[n.also] = os.time() end
    say(n.kind, n.key)
 end
 
@@ -180,18 +194,46 @@ function obj:build(done)
    local b, s = hs.fs.attributes(bin), hs.fs.attributes(src)
    if b and s and b.modification >= s.modification then return done() end
    say("building cal_events")
-   hs.task.new("/usr/bin/xcrun", function(code, _, err)
-      if code ~= 0 then say("build failed (need the Xcode command line tools):", err); return end
+   self.buildTask = hs.task.new("/usr/bin/xcrun", function(code, _, err)
+      -- A failed build still starts the poll: an older binary may be there and still works.
+      if code ~= 0 then say("build failed (need the Xcode command line tools):", err) end
       done()
-   end, { "swiftc", "-O", "-o", bin, src }):start()
+   end, { "swiftc", "-O", "-o", bin, src })
+   self.buildTask:start()
 end
 
+-- The first usable next step: the plain `next` file here, else the curtain's own next-task file (JSON,
+-- written by the job that rebuilds the day's plan). A file older than FRESH_SECONDS is yesterday's.
 function obj:nextStep()
-   local f = io.open(self.stateDir .. "/next", "r")
+   local text, mtime = self:readState("next")
+   if text and mtime and os.time() - mtime <= L.FRESH_SECONDS then
+      local step = L.next_step(text)
+      if step then return step end
+   end
+   local path = self.curtainStateDir .. "/next.txt"
+   local f = io.open(path, "r")
    if not f then return nil end
-   local text = f:read("*a")
+   local raw = f:read("*a")
    f:close()
-   return L.next_step(text)
+   local a = hs.fs.attributes(path)
+   if not (a and os.time() - a.modification <= L.NEXT_FILE_SECONDS) then return nil end
+   local ok, obj2 = pcall(hs.json.decode, raw)
+   if not ok or type(obj2) ~= "table" then return nil end
+   -- The picker records a chosen task as "<made_at> <title>"; one already chosen is under way.
+   local c = io.open(self.curtainStateDir .. "/next-chosen", "r")
+   local chosen = c and c:read("*l")
+   if c then c:close() end
+   if chosen and chosen == tostring(obj2.made_at) .. " " .. tostring(obj2.title) then return nil end
+   return L.step_from_object(obj2)
+end
+
+-- Runs a Guide command the way Guide's own server does: validated first, so a target gets the shape
+-- its follow-the-window logic expects and a long text is cut. True when Guide accepted it.
+function obj:guideRun(guide, cmd, args)
+   local clean = guide.logic.validate(cmd, args)
+   if not clean then return false end
+   local ok, res = pcall(guide.run, guide, cmd, clean)
+   return ok and res ~= nil
 end
 
 -- Points at the next step when the curtain goes up. Guide refuses while the owner has muted it, so a
@@ -207,12 +249,14 @@ function obj:afterCurtain(curtain, guide)
       if not step then return end
       self.lastNext = now
       -- A beat after the curtain is gone, so the pointer is drawn on the real screen.
-      hs.timer.doAfter(1, function()
+      self:after(1, function()
          local ok = false
          if step.app then
-            ok = select(2, pcall(guide.run, guide, "arrow", { target = { app = step.app }, label = step.text, seconds = 60 }))
+            ok = self:guideRun(guide, "arrow", { target = { app = step.app }, label = step.text, seconds = 60 })
          end
-         if not ok then pcall(guide.run, guide, "message", { text = "次: " .. step.text, position = "center", seconds = 60 }) end
+         if not ok then
+            self:guideRun(guide, "message", { text = "次: " .. step.text, position = "center", seconds = 60 })
+         end
       end)
    end
    return self
@@ -230,18 +274,18 @@ end
 
 -- Shows the `today` file once, the first time the Mac wakes or unlocks on a day.
 function obj:morning(guide)
+   self.fired = self.fired or self:loadFired()
    self.morningWatcher = hs.caffeinate.watcher.new(function(ev)
       local w = hs.caffeinate.watcher
       if ev ~= w.systemDidWake and ev ~= w.screensDidUnlock then return end
       local text, mtime = self:readState("today")
-      local card = L.morning_card(text, mtime, os.time(), self.fired["morning"] and os.date("%Y-%m-%d", self.fired["morning"]))
+      local last = self.fired["morning"] and os.date("%Y-%m-%d", self.fired["morning"])
+      local card = L.morning_card(text, mtime, os.time(), last)
       if not card then return end
       self.fired["morning"] = os.time()
       self:saveFired()
       -- A few seconds after the unlock, so the card lands on a settled desktop.
-      hs.timer.doAfter(3, function()
-         pcall(guide.run, guide, "message", { text = card, position = "center", seconds = 120 })
-      end)
+      self:after(3, function() self:guideRun(guide, "message", { text = card, position = "center", seconds = 120 }) end)
    end)
    self.morningWatcher:start()
    return self
@@ -279,6 +323,9 @@ function obj:stop()
    if self.timer then self.timer:stop(); self.timer = nil end
    if self.task and self.task:isRunning() then self.task:terminate() end
    self:clearUrgent()
+   self.badgeCount = nil
+   if self.badge then self.badge:delete(); self.badge = nil end
+   if self.morningWatcher then self.morningWatcher:stop(); self.morningWatcher = nil end
    return self
 end
 

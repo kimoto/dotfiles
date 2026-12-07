@@ -43,7 +43,8 @@ function M.due(events, now, fired, marks)
          if M.is_urgent(ev.title, marks) then
             local seen, started = base .. ":seen", base .. ":start"
             if not fired[seen] and until_start <= M.URGENT_HORIZON and -until_start <= M.STALE then
-               out[#out + 1] = { kind = "urgent", key = seen, event = ev }
+               -- Already started when first seen (a late sync): that one cover is also the start's.
+               out[#out + 1] = { kind = "urgent", key = seen, event = ev, also = until_start <= 0 and started or nil }
             elseif not fired[started] and until_start <= 0 and -until_start <= M.STALE then
                out[#out + 1] = { kind = "urgent", key = started, event = ev }
             end
@@ -113,11 +114,20 @@ function M.next_step(text)
    return { text = first, app = (app and app ~= "") and app or nil }
 end
 
+-- The curtain's own next-task file is one JSON object ({title, why, ...}); init.lua decodes it and
+-- this keeps the same rules as the plain file: a title, cut to fit. nil without a usable title.
+function M.step_from_object(obj)
+   if type(obj) ~= "table" or type(obj.title) ~= "string" then return nil end
+   return M.next_step(obj.title)
+end
+
 -- ===== Morning card and pending badge: both read small files another job writes =====
 
 -- A file older than this is not today's: the morning card and the badge hide rather than show
 -- yesterday's news as current.
 M.FRESH_SECONDS = 12 * 3600
+-- The curtain's own next-task file stays valid this long (its plan is rebuilt each morning).
+M.NEXT_FILE_SECONDS = 18 * 3600
 
 local function day(t) return os.date("%Y-%m-%d", t) end
 
