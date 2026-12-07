@@ -423,6 +423,12 @@ seal() {
   "$DOTFILES_ROOT/bin/seal.sh" "$@"
 }
 
+# Lists what this Mac lacks compared with the repo and offers y/n fixes.
+# Short on purpose: on a managed Mac it is typed by hand. See bin/mac_doctor.sh.
+mac-doctor() {
+  "$DOTFILES_ROOT/bin/mac_doctor.sh" "$@"
+}
+
 # Prints a secret from Bitwarden, through a Keychain copy so a new shell
 # never asks for the master password. See bin/secret.sh.
 secret() {

@@ -110,6 +110,7 @@ _Source: `Brewfile.macos`._
 | [ghostty](https://formulae.brew.sh/cask/ghostty) | Terminal emulator that uses platform-native UI and GPU acceleration |
 | [google-japanese-ime](https://formulae.brew.sh/cask/google-japanese-ime) | Japanese input software |
 | [hammerspoon](https://formulae.brew.sh/cask/hammerspoon) | Desktop automation application |
+| [jordanbaird-ice](https://formulae.brew.sh/cask/jordanbaird-ice) | Menu bar manager |
 | `kimoto/dotfiles/cleanshot@4` | Screen capturing tool |
 | [monitorcontrol](https://formulae.brew.sh/cask/monitorcontrol) | Tool to control external monitor brightness & volume |
 | [mysql-shell](https://formulae.brew.sh/cask/mysql-shell) | MySQL Shell (mysqlsh) — the .zshrc alias and mysqlsh/ config target this, not mysql-client |
