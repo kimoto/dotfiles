@@ -564,6 +564,30 @@ function obj:makeEscTap()
    end)
 end
 
+-- The menu bar icon: a drawn curtain (a rod and two drapes with pleats), a template image so macOS
+-- tints it for light and dark bars. Where drawing fails the title keeps the hourglass it had before.
+local function curtainIcon()
+   local ok, img = pcall(function()
+      local c = hs.canvas.new({ x = 0, y = 0, w = 18, h = 18 })
+      c[1] = { type = "rectangle", action = "fill", fillColor = { white = 0 }, frame = { x = 1, y = 2, w = 16, h = 2 } }
+      -- Drapes hanging from the rod, each wider at the hem, with a gap between them.
+      c[2] = { type = "segments", action = "fill", fillColor = { white = 0 }, closed = true, coordinates = {
+         { x = 2, y = 4 }, { x = 8.4, y = 4 }, { x = 8.4, y = 12 }, { x = 6.4, y = 16 }, { x = 1.2, y = 16 } } }
+      c[3] = { type = "segments", action = "fill", fillColor = { white = 0 }, closed = true, coordinates = {
+         { x = 9.6, y = 4 }, { x = 16, y = 4 }, { x = 16.8, y = 16 }, { x = 11.6, y = 16 }, { x = 9.6, y = 12 } } }
+      -- Pleats cut out of the drapes.
+      for i, x in ipairs({ 4, 6.2, 12, 14.2 }) do
+         c[3 + i] = { type = "segments", action = "stroke", strokeColor = { white = 1 }, strokeWidth = 0.8,
+                      compositeRule = "clear", coordinates = { { x = x, y = 5 }, { x = x, y = 15.5 } } }
+      end
+      local i = c:imageFromCanvas()
+      c:delete()
+      i:template(true)
+      return i
+   end)
+   return ok and img or nil
+end
+
 function obj:refreshMenu()
    if not self.menu then return end
    local s, now = self.s, os.time()
@@ -572,18 +596,18 @@ function obj:refreshMenu()
       self.menu:setTitle("⏸ あと" .. L.left(0, s.paused)
          .. (s.deadline and ("・" .. self:clock(s.deadline) .. "に幕") or ""))
    elseif not s.deadline then
-      self.menu:setTitle("⏳")
+      self.menu:setTitle(self.menuMark)
    elseif s.deadline > now then
       -- The bar shows the share left since the end was set; the text, minutes or the time.
       local start = self:isPolled(s.from or "") and s.deadline - AUTO_BAR_SECONDS or s.set_at
       local bar = L.bar(now, start, s.deadline, BAR_CELLS)
       local text = s.deadline - now <= COUNTDOWN_SECONDS and ("あと " .. L.countdown(now, s.deadline))
          or (self:clock(s.deadline) .. "まで")
-      self.menu:setTitle("⏳" .. (bar and (bar .. " ") or " ") .. text)
+      self.menu:setTitle(self.menuMark .. (bar and (bar .. " ") or " ") .. text)
    elseif s.snooze_until and s.snooze_until > now then
-      self.menu:setTitle("⏳ " .. self:clock(s.snooze_until) .. "にまた幕")
+      self.menu:setTitle(self.menuMark .. " " .. self:clock(s.snooze_until) .. "にまた幕")
    else
-      self.menu:setTitle("⏳ " .. self:clock(s.deadline) .. "過ぎ")
+      self.menu:setTitle(self.menuMark .. " " .. self:clock(s.deadline) .. "過ぎ")
    end
 end
 
@@ -1020,7 +1044,7 @@ function obj:toggleFocus()
    elseif not self:focus({}) then
       local s = self.s
       hs.alert.show((s.shown and "幕が出ている間は集中できません")
-         or ((not s.deadline or s.deadline <= os.time()) and "集中は終わりの時刻を決めてから（⏳ メニュー）")
+         or ((not s.deadline or s.deadline <= os.time()) and "集中は終わりの時刻を決めてから（幕のメニュー）")
          or "前面のアプリが見つかりません")
    end
 end
@@ -1275,6 +1299,9 @@ function obj:start()
    self.escTap = self:makeEscTap()
    self.chooser = self:makeChooser()
    self.menu = hs.menubar.new()
+   local icon = curtainIcon()
+   if icon then self.menu:setIcon(icon, true) end
+   self.menuMark = icon and "" or "⏳"
    self.menu:setMenu(function() return self:menuItems() end)
    self.focusKey = hs.hotkey.bind(FOCUS_MODS, FOCUS_LETTER, function() self:toggleFocus() end)
    self.timeKey = hs.hotkey.bind(TIME_MODS, TIME_LETTER, function() self:askFromKeys() end)
