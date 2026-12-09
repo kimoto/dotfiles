@@ -726,7 +726,7 @@ function obj:drawMeter(left, note)
       self.hintCanvas, self.hintNote, self.hintSize, self.meterAt = c, note, { w = w, h = h }, nil
       self:placeMeter()
       c:show(0.2)
-      self.hintFollow = hs.timer.doEvery(0.1, function() self:placeMeter() end)
+      self.hintFollow = hs.timer.doEvery(L.METER_FOLLOW_SECONDS, function() self:placeMeter() end)
    end
    local sz = self.hintSize
    local barW = sz.w - 6 - METER_TEXT_W - METER_MARK_W

@@ -289,5 +289,8 @@ eq("nudge: no hint once the key is a habit", N.should_hint(N.LIMIT), false)
 eq("nudge: text", N.hint_text("Caps Lock+T"), "次は Caps Lock+T")
 eq("nudge: sits at the bottom edge, apart from the centred plain alerts", N.STYLE.atScreenEdge, 2)
 
+-- The meter beside the pointer keeps up with a moving pointer without visible lag.
+eq("meter: follows at 60 Hz or better", L.METER_FOLLOW_SECONDS ~= nil and L.METER_FOLLOW_SECONDS <= 1 / 60 + 1e-9, true)
+
 if fails > 0 then os.exit(1) end
 print("ok")
