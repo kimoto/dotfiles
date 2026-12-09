@@ -34,7 +34,7 @@ state_for() { # <event>: run the hook, print the state it asked for
 }
 
 @test "every other event clears silently: Claude adds UserPromptSubmit's stdout to the chat" {
-  for ev in UserPromptSubmit PreToolUse PostToolUse SessionStart SessionEnd; do
+  for ev in UserPromptSubmit PreToolUse PostToolUse SessionStart SessionEnd Interrupt; do
     run "$TMP/hook.sh" "$ev"
     [ "$status" -eq 0 ]
     [ -z "$output" ]
