@@ -32,6 +32,4 @@ edit does not unpublish. A second model reviews each public write
 (`bin/claude_public_privacy_check.sh`); it is a backstop, not the care itself.
 
 **One PR per change, ideally one commit.** Fill the repo's PR template, if it
-has one. An auto-created PR (web, remote) starts empty, so backfill it before
-anything else. After creating a PR from a session that can receive PR events,
-subscribe to its activity (`subscribe_pr_activity`) without asking.
+has one.
