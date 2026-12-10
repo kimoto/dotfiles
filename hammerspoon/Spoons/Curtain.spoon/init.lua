@@ -726,6 +726,7 @@ function obj:drawMeter(left, note)
       self.hintCanvas, self.hintNote, self.hintSize, self.meterAt = c, note, { w = w, h = h }, nil
       self:placeMeter()
       c:show(0.2)
+      self.followStat = L.follow_new()
       self.hintFollow = hs.timer.doEvery(L.METER_FOLLOW_SECONDS, function() self:placeMeter() end)
    end
    local sz = self.hintSize
@@ -755,6 +756,7 @@ function obj:placeMeter()
    -- Only when the pointer moved: a window move is a redraw too.
    if self.meterAt and self.meterAt.x == p.x and self.meterAt.y == p.y then return end
    self.meterAt = { x = p.x, y = p.y }
+   if self.followStat then L.follow_add(self.followStat, hs.timer.secondsSinceEpoch()) end
    local scr = hs.mouse.getCurrentScreen() or hs.screen.mainScreen()
    local f, sz = scr:fullFrame(), self.hintSize
    self.hintCanvas:topLeft({ x = math.min(p.x + 18, f.x + f.w - sz.w), y = math.min(p.y + 18, f.y + f.h - sz.h) })
@@ -834,6 +836,10 @@ function obj:pointerHint(now, deadline)
 end
 
 function obj:dropHint(fade)
+   -- Logged once per meter, so the flicker can be measured instead of judged by eye.
+   local line = self.followStat and L.follow_line(self.followStat)
+   self.followStat = nil
+   if line then self:log("follow", line) end
    if self.hintFollow then self.hintFollow:stop(); self.hintFollow = nil end
    if self.hintCanvas then self.hintCanvas:delete(fade or 0.3); self.hintCanvas = nil; self.hintNote = nil
       self.meterDrawn = nil end
