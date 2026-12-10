@@ -3,14 +3,9 @@
 Only the `~/.claude` entries of these dotfiles are linked here. `bin/mklink.sh`
 did not run, and this container has no Homebrew.
 
-`.zshrc` is not linked, so `cat` is cat, `curl` is curl, `dig` is dig, `ls` is
-ls, and `>` overwrites an existing file — there is no `setopt noclobber`.
-★The Bash tool still runs zsh here, so an unquoted glob in an option value
+★The Bash tool runs zsh here, so an unquoted glob in an option value
 (`--include=*.ts`) dies with `no matches found` before the command runs. Quote
 it.
-
-`eza`, `bat`, `curlie`, `doggo`, `starship` and the rest of `Brewfile.*` are not
-installed. Reach for the system tool.
 
 ## Git identity
 

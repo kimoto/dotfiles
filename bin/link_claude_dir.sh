@@ -41,7 +41,7 @@ if [ "$with_cloud" -eq 1 ]; then
 elif [ -L "$cloud_dest" ]; then
   # Not linking it is not enough: a run without --cloud says this $HOME is one
   # where every line of rules-cloud is false, and an earlier --cloud run in the
-  # same $HOME would otherwise go on claiming `cat` is cat and `>` overwrites.
+  # same $HOME would otherwise go on claiming there is no Homebrew.
   rm -f "$cloud_dest"
 fi
 
