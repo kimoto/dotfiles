@@ -63,7 +63,7 @@ is_public() {
     esac
   fi
   v=$(curl -fsS --max-time 3 "https://api.github.com/repos/$1/$2" 2>/dev/null |
-    jq -r 'if .private == false then "public" else "private" end' 2>/dev/null)
+    jq -r 'if .private == false then "public" else "private" end' 2>/dev/null) || v=""
   [ -n "$v" ] || v="unknown $(date +%s)"
   mkdir -p "$(dirname "$cache")" && printf '%s\n' "$v" >"$cache"
   [ "$v" = public ]
