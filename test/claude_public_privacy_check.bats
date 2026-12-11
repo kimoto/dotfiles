@@ -258,7 +258,8 @@ hook_on_git() {
     [ -e "$TMP/curl-ran" ]
     [ ! -e "$ASKED" ]
     # A time in the future or a garbled one is asked again too, never trusted.
-    for bad in "unknown $(($(date +%s) + 86400))" "unknown 17x" "unknown " "unknown 0999" "unknown 99999999999999999999"; do
+    for bad in "unknown $(($(date +%s) + 86400))" "unknown 17x" "unknown " "unknown 0999" \
+      "unknown 99999999999999999999"; do
       rm -f "$TMP/curl-ran"
       printf '%s\n' "$bad" >"$cache"
       PATH="$TMP/bin:$PATH" bash_hook "git add a.txt && git commit -m x"
