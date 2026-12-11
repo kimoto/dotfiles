@@ -39,16 +39,32 @@ judge() {
 }
 
 # is_public <owner> <repo>: true only when GitHub says so without credentials,
-# cached for a week. Unknown counts as not public.
+# cached for a week. Unknown counts as not public, and is remembered for a
+# minute: with GitHub unreachable, every commit and push would otherwise wait
+# out the 3 s lookup (latency.md) only to skip the review anyway.
 is_public() {
-  local cache="${XDG_STATE_HOME:-$HOME/.local/state}/public-privacy-check/$1%$2" v
+  local cache="${XDG_STATE_HOME:-$HOME/.local/state}/public-privacy-check/$1%$2" v t
   if [ -n "$(find "$cache" -mtime -7 2>/dev/null)" ]; then
-    [ "$(cat "$cache")" = public ]
-    return
+    v=$(cat "$cache")
+    case $v in
+      # "unknown <epoch>": the time is in the file because find -mmin rounds
+      # an age up to whole minutes on BSD, so a fresh entry would never match.
+      # A garbled time or one in the future (the clock stepped back) is asked again.
+      unknown*)
+        t=${v#unknown }
+        if [[ $t =~ ^[1-9][0-9]{0,11}$ ]] && [ $(($(date +%s) - t)) -ge 0 ] && [ $(($(date +%s) - t)) -lt 60 ]; then
+          return 1
+        fi
+        ;;
+      *)
+        [ "$v" = public ]
+        return
+        ;;
+    esac
   fi
   v=$(curl -fsS --max-time 3 "https://api.github.com/repos/$1/$2" 2>/dev/null |
-    jq -r 'if .private == false then "public" else "private" end' 2>/dev/null) || return 1
-  [ -n "$v" ] || return 1
+    jq -r 'if .private == false then "public" else "private" end' 2>/dev/null) || v=""
+  [ -n "$v" ] || v="unknown $(date +%s)"
   mkdir -p "$(dirname "$cache")" && printf '%s\n' "$v" >"$cache"
   [ "$v" = public ]
 }
