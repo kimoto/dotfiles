@@ -243,8 +243,19 @@ hook_on_git() {
     [ "$status" -eq 0 ]
     [ -e "$TMP/curl-ran" ]  # the lookup was tried, not skipped
     [ ! -e "$ASKED" ]
-    # Not cached, so the next call asks GitHub again.
-    [ ! -e "$XDG_STATE_HOME/public-privacy-check/o%unknown" ]
+    # Remembered for a minute as unknown, so an outage costs one wait, not one per call.
+    cache="$XDG_STATE_HOME/public-privacy-check/o%unknown"
+    [ "$(cat "$cache")" = unknown ]
+    rm -f "$TMP/curl-ran"
+    PATH="$TMP/bin:$PATH" bash_hook "git add a.txt && git commit -m x"
+    [ "$status" -eq 0 ]
+    [ ! -e "$TMP/curl-ran" ]
+    [ ! -e "$ASKED" ]
+    # Past the minute GitHub is asked again.
+    touch -t 200001010000 "$cache"
+    PATH="$TMP/bin:$PATH" bash_hook "git add a.txt && git commit -m x"
+    [ -e "$TMP/curl-ran" ]
+    rm -f "$cache"
   done
 }
 

@@ -39,16 +39,22 @@ judge() {
 }
 
 # is_public <owner> <repo>: true only when GitHub says so without credentials,
-# cached for a week. Unknown counts as not public.
+# cached for a week. Unknown counts as not public, and is remembered for a
+# minute: with GitHub unreachable, every commit and push would otherwise wait
+# out the 3 s lookup (latency.md) only to skip the review anyway.
 is_public() {
   local cache="${XDG_STATE_HOME:-$HOME/.local/state}/public-privacy-check/$1%$2" v
   if [ -n "$(find "$cache" -mtime -7 2>/dev/null)" ]; then
-    [ "$(cat "$cache")" = public ]
-    return
+    v=$(cat "$cache")
+    if [ "$v" != unknown ]; then
+      [ "$v" = public ]
+      return
+    fi
+    [ -z "$(find "$cache" -mmin -1 2>/dev/null)" ] || return 1
   fi
   v=$(curl -fsS --max-time 3 "https://api.github.com/repos/$1/$2" 2>/dev/null |
-    jq -r 'if .private == false then "public" else "private" end' 2>/dev/null) || return 1
-  [ -n "$v" ] || return 1
+    jq -r 'if .private == false then "public" else "private" end' 2>/dev/null)
+  [ -n "$v" ] || v=unknown
   mkdir -p "$(dirname "$cache")" && printf '%s\n' "$v" >"$cache"
   [ "$v" = public ]
 }
