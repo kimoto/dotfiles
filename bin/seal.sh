@@ -1,7 +1,7 @@
 #!/bin/bash
 
 # Seals a file or folder into one age-encrypted tar, for what must not be read
-# if it leaks or syncs somewhere by mistake (backups.md: encrypt before it
+# if it leaks or syncs somewhere by mistake (the backups skill: encrypt before it
 # leaves the machine). Except under --public-only, the archive is decrypted
 # again and hashed against the tar that went in before anything is reported
 # as sealed, so a sealed file is known to open.
