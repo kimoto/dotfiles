@@ -46,15 +46,19 @@ is_public() {
   local cache="${XDG_STATE_HOME:-$HOME/.local/state}/public-privacy-check/$1%$2" v
   if [ -n "$(find "$cache" -mtime -7 2>/dev/null)" ]; then
     v=$(cat "$cache")
-    if [ "$v" != unknown ]; then
-      [ "$v" = public ]
-      return
-    fi
-    [ -z "$(find "$cache" -mmin -1 2>/dev/null)" ] || return 1
+    case $v in
+      # "unknown <epoch>": the time is in the file because find -mmin rounds
+      # an age up to whole minutes on BSD, so a fresh entry would never match.
+      unknown\ *) [ $(($(date +%s) - ${v#unknown })) -ge 60 ] || return 1 ;;
+      *)
+        [ "$v" = public ]
+        return
+        ;;
+    esac
   fi
   v=$(curl -fsS --max-time 3 "https://api.github.com/repos/$1/$2" 2>/dev/null |
     jq -r 'if .private == false then "public" else "private" end' 2>/dev/null)
-  [ -n "$v" ] || v=unknown
+  [ -n "$v" ] || v="unknown $(date +%s)"
   mkdir -p "$(dirname "$cache")" && printf '%s\n' "$v" >"$cache"
   [ "$v" = public ]
 }

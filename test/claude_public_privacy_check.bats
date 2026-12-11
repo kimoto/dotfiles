@@ -245,14 +245,14 @@ hook_on_git() {
     [ ! -e "$ASKED" ]
     # Remembered for a minute as unknown, so an outage costs one wait, not one per call.
     cache="$XDG_STATE_HOME/public-privacy-check/o%unknown"
-    [ "$(cat "$cache")" = unknown ]
+    [[ "$(cat "$cache")" == "unknown "* ]]
     rm -f "$TMP/curl-ran"
     PATH="$TMP/bin:$PATH" bash_hook "git add a.txt && git commit -m x"
     [ "$status" -eq 0 ]
     [ ! -e "$TMP/curl-ran" ]
     [ ! -e "$ASKED" ]
     # Past the minute GitHub is asked again.
-    touch -t 200001010000 "$cache"
+    printf 'unknown %s\n' "$(($(date +%s) - 120))" >"$cache"
     PATH="$TMP/bin:$PATH" bash_hook "git add a.txt && git commit -m x"
     [ -e "$TMP/curl-ran" ]
     rm -f "$cache"
