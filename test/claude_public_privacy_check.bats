@@ -254,7 +254,17 @@ hook_on_git() {
     # Past the minute GitHub is asked again.
     printf 'unknown %s\n' "$(($(date +%s) - 120))" >"$cache"
     PATH="$TMP/bin:$PATH" bash_hook "git add a.txt && git commit -m x"
+    [ "$status" -eq 0 ]
     [ -e "$TMP/curl-ran" ]
+    [ ! -e "$ASKED" ]
+    # A time in the future or a garbled one is asked again too, never trusted.
+    for bad in "unknown $(($(date +%s) + 86400))" "unknown 17x" "unknown "; do
+      rm -f "$TMP/curl-ran"
+      printf '%s\n' "$bad" >"$cache"
+      PATH="$TMP/bin:$PATH" bash_hook "git add a.txt && git commit -m x"
+      [ "$status" -eq 0 ]
+      [ -e "$TMP/curl-ran" ]
+    done
     rm -f "$cache"
   done
 }

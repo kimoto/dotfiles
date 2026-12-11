@@ -43,13 +43,19 @@ judge() {
 # minute: with GitHub unreachable, every commit and push would otherwise wait
 # out the 3 s lookup (latency.md) only to skip the review anyway.
 is_public() {
-  local cache="${XDG_STATE_HOME:-$HOME/.local/state}/public-privacy-check/$1%$2" v
+  local cache="${XDG_STATE_HOME:-$HOME/.local/state}/public-privacy-check/$1%$2" v t
   if [ -n "$(find "$cache" -mtime -7 2>/dev/null)" ]; then
     v=$(cat "$cache")
     case $v in
       # "unknown <epoch>": the time is in the file because find -mmin rounds
       # an age up to whole minutes on BSD, so a fresh entry would never match.
-      unknown\ *) [ $(($(date +%s) - ${v#unknown })) -ge 60 ] || return 1 ;;
+      # A garbled time or one in the future (the clock stepped back) is asked again.
+      unknown*)
+        t=${v#unknown }
+        if [[ $t =~ ^[0-9]+$ ]] && [ $(($(date +%s) - t)) -ge 0 ] && [ $(($(date +%s) - t)) -lt 60 ]; then
+          return 1
+        fi
+        ;;
       *)
         [ "$v" = public ]
         return
