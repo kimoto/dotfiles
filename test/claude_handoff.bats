@@ -88,6 +88,19 @@ start() { run sh -c "printf '{\"cwd\":\"%s\",\"source\":\"%s\"}' '$WORK' '$1' | 
   [ -z "$(ls -A "$CLAUDE_HANDOFF_STATE")" ]
 }
 
+@test "a save that cannot be written fails instead of claiming it saved" {
+  : >"$TMP/blocker"
+  run sh -c "cd '$WORK' && printf 'x' | CLAUDE_HANDOFF_STATE='$TMP/blocker/state' '$H' save"
+  [ "$status" -ne 0 ]
+  [[ "$output" != saved:* ]]
+
+  key=$(printf '%s' "$WORK" | tr -c 'A-Za-z0-9' '-')
+  mkdir -p "$CLAUDE_HANDOFF_STATE/$key.md"
+  run sh -c "cd '$WORK' && printf 'x' | '$H' save"
+  [ "$status" -ne 0 ]
+  [[ "$output" != saved:* ]]
+}
+
 @test "an unreadable payload never fails the session" {
   run sh -c "printf 'not json' | '$H' start"
   [ "$status" -eq 0 ]
