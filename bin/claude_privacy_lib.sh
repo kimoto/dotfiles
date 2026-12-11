@@ -52,7 +52,7 @@ is_public() {
       # A garbled time or one in the future (the clock stepped back) is asked again.
       unknown*)
         t=${v#unknown }
-        if [[ $t =~ ^[0-9]+$ ]] && [ $(($(date +%s) - t)) -ge 0 ] && [ $(($(date +%s) - t)) -lt 60 ]; then
+        if [[ $t =~ ^[1-9][0-9]{0,11}$ ]] && [ $(($(date +%s) - t)) -ge 0 ] && [ $(($(date +%s) - t)) -lt 60 ]; then
           return 1
         fi
         ;;
