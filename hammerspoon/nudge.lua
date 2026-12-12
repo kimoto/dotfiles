@@ -59,6 +59,9 @@ local function save(counts)
    if f then f:write(M.format(counts)); f:close() end
 end
 
+-- How often the key itself has been used.
+function M.count(id) return load()[id] or 0 end
+
 function M.fast(id)
    local counts = load()
    counts[id] = (counts[id] or 0) + 1
