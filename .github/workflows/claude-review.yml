@@ -176,9 +176,10 @@ jobs:
           ACCOUNT: ${{ vars.ANTHROPIC_SERVICE_ACCOUNT_ID }}
           WORKSPACE: ${{ vars.ANTHROPIC_WORKSPACE_ID }}
           # Every PR is now reviewed, so the smaller model reads most of them;
-          # a class C PR, which the owner reads before merging, gets the larger.
+          # a class C PR, which the owner reads before merging, gets the larger,
+          # ticked box or not.
           MODEL: >-
-            ${{ contains(github.event.pull_request.body, '- [ ] Owner read the diff')
+            ${{ contains(github.event.pull_request.body, 'Owner read the diff')
                 && 'claude-opus-5-5' || 'claude-sonnet-5-5' }}
         shell: python3 -I {0}
         run: |
@@ -295,9 +296,7 @@ jobs:
 
   # One comment per PR, edited on each new push, so fixups do not stack
   # comments. Found by the marker on its first line.
-  # Its name is the required check that holds a must-fix finding's merge.
   post:
-    name: claude-review-gate
     needs: review
     # Not after a skipped or cancelled review: a newer run owns the comment.
     if: always() && (needs.review.result == 'success' || needs.review.result == 'failure')
@@ -489,15 +488,48 @@ jobs:
                   raise
               print("::warning::GitHub refused a line comment (422); the summary comment lists every finding.")
 
-      # Fails open: no review (no federation, a refusal, an exhausted credit)
-      # holds nothing, so an outage never blocks every merge. Model output is
-      # only counted here, never run.
+  # The required check that holds a must-fix finding's merge. Its own job, so
+  # a failed comment post never turns it red, and it runs even when the review
+  # was skipped: a title-only edit makes a new check run on the same head, and
+  # a skipped job would pass the required check while the finding still stands.
+  # Fails open: with no review of this head (no federation, a refusal, no
+  # credit) nothing is held, so an outage never blocks every merge. Model
+  # output is only counted here, never run.
+  gate:
+    name: claude-review-gate
+    needs: [review, post]
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5  # one API call at most; only a hang reaches this
+    permissions:
+      pull-requests: read
+    steps:
       - name: Hold the merge while a must-fix finding stands
-        if: needs.review.outputs.status == 'ok'
         env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          STATUS: ${{ needs.review.outputs.status }}
           RESULT: ${{ needs.review.outputs.result }}
         run: |
-          must_fix="$(jq '[.correctness[] | select(.severity == "must-fix")] | length' <<<"$RESULT")"
+          if [ "$STATUS" = ok ]; then
+            must_fix="$(jq '[.correctness[] | select(.severity == "must-fix")] | length' <<<"$RESULT")"
+          else
+            # This run reviewed nothing; the summary comment says what the
+            # last review of this head found. Its second line is written by the
+            # post job, never by the model.
+            marker='<!-- claude-review -->'
+            mine='.user.login == "github-actions[bot]"'
+            header="$(gh api --paginate "repos/$REPO/issues/$PR/comments" \
+              --jq ".[] | select($mine and (.body | startswith(\"$marker\"))) | .body" \
+              | sed -n 2p)"
+            must_fix=0
+            re='^Claude review of ([0-9a-f]{7}) · Correctness: [0-9]+ \(must-fix: ([0-9]+)\)$'
+            if [[ "$header" =~ $re ]] && [ "${BASH_REMATCH[1]}" = "${HEAD_SHA:0:7}" ]; then
+              must_fix="${BASH_REMATCH[2]}"
+            fi
+          fi
           if [ "$must_fix" -gt 0 ]; then
             echo "::error::$must_fix must-fix finding(s) in the review comment; push a fix to clear this check."
             exit 1
