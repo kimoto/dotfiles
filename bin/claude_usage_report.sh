@@ -16,16 +16,20 @@
 # probe also stops at one an hour, and shows up in D1 instead of retrying.
 #
 # Sends only where the receiver is set up (TELEMETRY_INGEST_TOKEN, and
-# OTEL_EXPORTER_OTLP_LOGS_ENDPOINT or TELEMETRY_URL); elsewhere it does
-# nothing. ⚠️ The token goes to curl on stdin, never in argv (security.md).
+# TELEMETRY_URL); elsewhere it does nothing. The generic OTLP endpoint
+# variable is not read: any tool or repo setting can point it elsewhere, and
+# the ingest token goes wherever the endpoint says.
+# ⚠️ The token goes to curl on stdin, never in argv (security.md).
 set -uo pipefail
 
 # The probe is itself a Claude Code session; this keeps it from probing.
 [ -z "${CLAUDE_USAGE_PROBE:-}" ] || exit 0
 
 token=${TELEMETRY_INGEST_TOKEN:-}
-endpoint=${OTEL_EXPORTER_OTLP_LOGS_ENDPOINT:-}
-[ -n "$endpoint" ] || [ -z "${TELEMETRY_URL:-}" ] || endpoint="${TELEMETRY_URL%/}/v1/logs"
+endpoint=""
+[ -z "${TELEMETRY_URL:-}" ] || endpoint="${TELEMETRY_URL%/}/v1/logs"
+[ -n "$token" ] && [ -z "${TELEMETRY_URL:-}" ] && [ -n "${OTEL_EXPORTER_OTLP_LOGS_ENDPOINT:-}" ] &&
+  echo "$0: TELEMETRY_URL is not set, so nothing is sent (OTEL_EXPORTER_OTLP_LOGS_ENDPOINT is not used)" >&2
 [ -n "$token" ] && [[ $endpoint == https://* ]] || exit 0
 for c in claude jq curl; do command -v "$c" >/dev/null 2>&1 || exit 0; done
 

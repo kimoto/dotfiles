@@ -52,10 +52,23 @@ report() {
   [ "$(jq -r '.resourceLogs[0].resource.attributes[0].value.stringValue' <<<"$body")" = claude-hooks ]
 }
 
-@test "the OTLP endpoint Claude Code uses wins over TELEMETRY_URL" {
+# The token goes wherever the endpoint says, so a generic OTLP variable that
+# some other tool or an opened repo's settings points elsewhere must not move it.
+@test "the generic OTLP endpoint does not redirect the token away from TELEMETRY_URL" {
   export OTEL_EXPORTER_OTLP_LOGS_ENDPOINT=https://other.example/v1/logs
   report review_gate pr_text
-  grep -qx 'https://other.example/v1/logs' "$SENT.args"
+  grep -qx 'https://receiver.example/v1/logs' "$SENT.args"
+  ! grep -q other.example "$SENT.args"
+}
+
+@test "a generic OTLP endpoint without TELEMETRY_URL sends nothing and says why on stderr" {
+  export OTEL_EXPORTER_OTLP_LOGS_ENDPOINT=https://other.example/v1/logs
+  unset TELEMETRY_URL
+  run --separate-stderr "$REPORT" review_gate pr_text
+  [ "$status" -eq 0 ]
+  [[ $stderr == *"TELEMETRY_URL is not set"* ]]
+  sleep 0.3
+  [ ! -e "$SENT.args" ]
 }
 
 @test "nothing is sent without a token, without https, or with words that are not plain" {

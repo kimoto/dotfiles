@@ -9,9 +9,11 @@
 #   Anything else is refused, so a command or a message never reaches it.
 #
 # Sends only where the receiver is set up (TELEMETRY_INGEST_TOKEN, and
-# OTEL_EXPORTER_OTLP_LOGS_ENDPOINT or TELEMETRY_URL); elsewhere it does
-# nothing. The send runs detached with every descriptor closed, so the hook
-# returns at once and Claude Code is not left waiting on a held pipe.
+# TELEMETRY_URL); elsewhere it does nothing. The generic OTLP endpoint
+# variable is not read: any tool or repo setting can point it elsewhere, and
+# the ingest token goes wherever the endpoint says. The send runs detached
+# with every descriptor closed, so the hook returns at once and Claude Code is
+# not left waiting on a held pipe.
 # ⚠️ The token goes to curl on stdin, never in argv (security.md).
 set -uo pipefail
 
@@ -21,8 +23,10 @@ word='^[a-z][a-z0-9_]{0,31}$'
 [[ $session =~ ^[A-Za-z0-9_-]{1,64}$ ]] || session=""
 
 token=${TELEMETRY_INGEST_TOKEN:-}
-endpoint=${OTEL_EXPORTER_OTLP_LOGS_ENDPOINT:-}
-[ -n "$endpoint" ] || [ -z "${TELEMETRY_URL:-}" ] || endpoint="${TELEMETRY_URL%/}/v1/logs"
+endpoint=""
+[ -z "${TELEMETRY_URL:-}" ] || endpoint="${TELEMETRY_URL%/}/v1/logs"
+[ -n "$token" ] && [ -z "${TELEMETRY_URL:-}" ] && [ -n "${OTEL_EXPORTER_OTLP_LOGS_ENDPOINT:-}" ] &&
+  echo "$0: TELEMETRY_URL is not set, so nothing is sent (OTEL_EXPORTER_OTLP_LOGS_ENDPOINT is not used)" >&2
 [ -n "$token" ] && [[ $endpoint == https://* ]] || exit 0
 command -v jq >/dev/null 2>&1 && command -v curl >/dev/null 2>&1 || exit 0
 

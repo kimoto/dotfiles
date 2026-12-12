@@ -689,6 +689,31 @@ git push -u origin feat/x"; do
   done
 }
 
+# A comment or an escaped << is not a here-document, so the push after it counts.
+@test "a comment or an escaped << does not open a here-document" {
+  for c in "# see <<EOF
+git push -u origin feat/x
+EOF" "echo hi # cat <<EOF
+git push -u origin feat/x
+EOF" "echo \\<<EOF
+git push -u origin feat/x
+EOF"; do
+    forget_stops
+    pre_bash "$c"
+    [ "$(decision)" = deny ]
+  done
+}
+
+# An escaped backslash is a literal one, so the << after it is a real opener
+# and the body's push is text, not a command.
+@test "an escaped backslash before << still opens a here-document" {
+  forget_stops
+  pre_bash "cat \\\\<<EOF
+git push -u origin feat/x
+EOF"
+  [ -z "$output" ]
+}
+
 @test "a shift is not a here-document, and a closed body is not kept" {
   forget_stops
   pre_bash "echo \$(( (1<<n) + 1 ))
