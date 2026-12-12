@@ -310,3 +310,81 @@ teardown() {
   [ "$status" -ne 0 ]
   [[ "$output" == *usage* ]]
 }
+
+@test "the contents list rides inside the archive, and --open checks every file against it" {
+  run "$SCRIPT" "$TMP/work/album"
+  [ "$status" -eq 0 ]
+  [ "$(ls "$TMP/work")" = "$(printf 'album\nalbum.tar.age')" ]
+  tail -n +2 "$TMP/work/album.tar.age" | tar -xOf - ./.seal-contents >"$TMP/list"
+  grep -q "^f	album/inner/b.jpg	4	[0-9]*	$(sha256sum <"$TMP/work/album/inner/b.jpg" | cut -d' ' -f1)$" "$TMP/list"
+  mkdir "$TMP/out"
+  run "$SCRIPT" --open "$TMP/work/album.tar.age" "$TMP/out"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"contents: all 4 entries match"* ]]
+  [ "$(ls -A "$TMP/out")" = album ]
+}
+
+@test "--open names each file that differs from the sealed list, or was not in it" {
+  run "$SCRIPT" "$TMP/work/album"
+  [ "$status" -eq 0 ]
+  echo edited >"$TMP/work/album/a.mp4"
+  touch -t 200101010000 "$TMP/work/album/a.mp4"
+  rm "$TMP/work/album/inner/b.jpg"
+  echo new >"$TMP/work/album/c.txt"
+  run "$SCRIPT" --open "$TMP/work/album.tar.age"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"differs from the sealed list"* ]]
+  [[ "$output" == *"changed (size, mtime, sha256): album/a.mp4"* ]]
+  [[ "$output" == *"not in the sealed list: album/c.txt"* ]]
+  [[ "$output" != *"b.jpg"* ]]
+}
+
+@test "a name with a tab or a backslash goes through the list and still matches" {
+  mkdir "$TMP/work/odd"
+  echo t >"$TMP/work/odd/$(printf 'a\tb')"
+  echo s >"$TMP/work/odd/c\\d"
+  run "$SCRIPT" "$TMP/work/odd"
+  [ "$status" -eq 0 ]
+  tail -n +2 "$TMP/work/odd.tar.age" | tar -xOf - ./.seal-contents >"$TMP/list"
+  grep -qF 'odd/a\tb' "$TMP/list"
+  grep -qF 'odd/c\\d' "$TMP/list"
+  mkdir "$TMP/out"
+  run "$SCRIPT" --open "$TMP/work/odd.tar.age" "$TMP/out"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"all 3 entries match"* ]]
+}
+
+@test "a file named like the list, deep in the folder, is still sealed and unpacked" {
+  echo mine >"$TMP/work/album/inner/.seal-contents"
+  run "$SCRIPT" "$TMP/work/album"
+  [ "$status" -eq 0 ]
+  mkdir "$TMP/out"
+  run "$SCRIPT" --open "$TMP/work/album.tar.age" "$TMP/out"
+  [ "$status" -eq 0 ]
+  [ "$(cat "$TMP/out/album/inner/.seal-contents")" = mine ]
+  [[ "$output" == *"all 5 entries match"* ]]
+}
+
+@test "bsdtar too keeps a file named like the list, and leaves the list itself out" {
+  command -v bsdtar >/dev/null || skip "bsdtar is not installed"
+  printf '#!/bin/bash\nexec bsdtar "$@"\n' >"$TMP/bin/tar"
+  chmod +x "$TMP/bin/tar"
+  echo mine >"$TMP/work/album/inner/.seal-contents"
+  run "$SCRIPT" "$TMP/work/album"
+  [ "$status" -eq 0 ]
+  mkdir "$TMP/out"
+  run "$SCRIPT" --open "$TMP/work/album.tar.age" "$TMP/out"
+  [ "$status" -eq 0 ]
+  [ "$(cat "$TMP/out/album/inner/.seal-contents")" = mine ]
+  [ "$(ls -A "$TMP/out")" = album ]
+  [[ "$output" == *"all 5 entries match"* ]]
+}
+
+@test "an archive sealed before the list existed still opens, and says nothing was compared" {
+  { echo "age-encryption.org/v1 stub-age -r age1stubrecipient"; tar -cf - -C "$TMP/work" ./album; } >"$TMP/old.tar.age"
+  mkdir "$TMP/out"
+  run "$SCRIPT" --open "$TMP/old.tar.age" "$TMP/out"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"no contents list"* ]]
+  diff -r "$TMP/work/album" "$TMP/out/album"
+}

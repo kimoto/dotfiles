@@ -15,6 +15,12 @@
 # --remove uses rm, not the Trash: the Trash would keep the very plaintext
 # this is meant to get rid of.
 #
+# The archive carries a contents list (each file's size, mtime and sha256)
+# inside the encryption, so file names never sit beside it in the clear.
+# --open compares what is on disk afterwards with that list and names each
+# file that differs; a file kept because it was already there is one. The
+# exit status stays 0 for a difference: the open itself worked.
+#
 # --public-only trusts age and checks only what can be checked without
 # decrypting: age and tar succeeded and the file starts with age's header. It
 # never derives the public key from the secret one, and it never removes PATH:
@@ -95,24 +101,118 @@ recipient_args() {
     fi
 }
 
-# Every file below PATH with its size and mtime, to tell whether anything was
-# written there while it was being sealed. perl, because BSD and GNU find and
-# stat print these apart.
-snapshot() {
-    perl -MFile::Find -e '
-        find({ no_chdir => 1, wanted => sub {
-            my @s = lstat($_) or return;
-            print "$File::Find::name\t$s[7]\t$s[9]\n";
-        }}, $ARGV[0]);
-    ' "$1" | sort
+# The tar member that holds the contents list, beside "./BASE" at the top.
+list_member=.seal-contents
+
+# The contents list: its shape is decided here and nowhere else, so the list
+# sealed in the archive and the one made from what --open unpacked compare
+# line for line. A header, then one line per entry at or below BASE, sorted:
+#   TYPE  PATH  SIZE  MTIME  SHA256        (tab-separated)
+# TYPE is f (file), d (folder), l (link, its target in the SHA256 column) or o.
+# A folder has no size or mtime ("-"): tar does not promise to restore a
+# folder's mtime, and a list that always differs would teach people to skip it.
+# PATH is relative to PARENT, with "\", tab and newline escaped.
+# perl, because BSD and GNU find, stat and sha256 tools print these apart.
+#   list PARENT BASE [hash]   without "hash", only the first four columns:
+#                             enough to see a write, without reading it all again
+#   compare SEALED ONDISK     names what differs; exits 1 if anything does
+#   base SEALED               the BASE the list was made for
+contents_list() {
+    perl -e '
+        use strict;
+        use warnings;
+        my $header = "#seal-contents v1";
+        sub esc { my $s = shift; $s =~ s/([\\\t\n])/$1 eq "\t" ? "\\t" : $1 eq "\n" ? "\\n" : "\\\\"/ge; $s }
+        sub unesc { my $s = shift; $s =~ s/\\(.)/$1 eq "t" ? "\t" : $1 eq "n" ? "\n" : $1/ge; $s }
+        sub load {
+            my %e;
+            open(my $fh, "<", $_[0]) or die "seal: cannot read $_[0]\n";
+            while (<$fh>) {
+                chomp;
+                next if /^#/;
+                my ($type, $path, @rest) = split /\t/, $_, -1;
+                $e{$path} = [$type, @rest];
+            }
+            return \%e;
+        }
+        my $mode = shift;
+        if ($mode eq "list") {
+            require File::Find;
+            require Digest::SHA;
+            my ($parent, $base, $hash) = @ARGV;
+            chdir $parent or die "seal: cannot enter $parent\n";
+            my %line;
+            File::Find::find({ no_chdir => 1, wanted => sub {
+                my $n = $File::Find::name;
+                my @s = lstat($n) or return;
+                my @f;
+                if (-l _) {
+                    @f = ("l", "-", "-", esc(readlink($n) // ""));
+                } elsif (-d _) {
+                    @f = ("d", "-", "-", "-");
+                } elsif (-f _) {
+                    my $sha = "-";
+                    $sha = Digest::SHA->new(256)->addfile($n, "b")->hexdigest if $hash;
+                    @f = ("f", $s[7], $s[9], $sha);
+                } else {
+                    @f = ("o", "-", "-", "-");
+                }
+                pop @f unless $hash;
+                $line{esc($n)} = join("\t", $f[0], esc($n), @f[1 .. $#f]);
+            }}, $base);
+            print "$header\n";
+            print "$line{$_}\n" for sort keys %line;
+        } elsif ($mode eq "compare") {
+            my ($sealed, $disk) = (load($ARGV[0]), load($ARGV[1]));
+            my @col = ("type", "size", "mtime", "sha256");
+            my %all = (%$sealed, %$disk);
+            my $n = 0;
+            for my $p (sort keys %all) {
+                if (!$sealed->{$p}) {
+                    print "  not in the sealed list: $p\n";
+                } elsif (!$disk->{$p}) {
+                    print "  missing: $p\n";
+                } else {
+                    my @d = grep { ($sealed->{$p}[$_] // "") ne ($disk->{$p}[$_] // "") } 0 .. $#col;
+                    next unless @d;
+                    print "  changed (", join(", ", @col[@d]), "): $p\n";
+                }
+                $n++;
+            }
+            exit($n ? 1 : 0);
+        } elsif ($mode eq "base") {
+            my ($base) = grep { !m{/} } keys %{ load($ARGV[0]) };
+            $base = unesc($base // "");
+            die "seal: the contents list names no folder or file\n"
+                if $base eq "" || $base eq "." || $base eq ".." || $base =~ m{/};
+            print $base;
+        } else {
+            die "seal: contents_list: unknown mode $mode\n";
+        }
+    ' "$@"
+}
+
+gnu_tar() {
+    tar --version 2>/dev/null | grep -q 'GNU tar'
 }
 
 # GNU tar counts a file already there as an error under -k; bsdtar skips it.
 keep_old_flag() {
-    if tar --version 2>/dev/null | grep -q 'GNU tar'; then
+    if gnu_tar; then
         echo --skip-old-files
     else
         echo -k
+    fi
+}
+
+# Leaves the contents list out of what --open unpacks, and only the top-level
+# one: bsdtar matches an exclude at any depth unless it starts with "^", and
+# GNU tar takes that "^" literally.
+skip_list_flag() {
+    if gnu_tar; then
+        echo "--exclude=./$list_member"
+    else
+        echo "--exclude=^./$list_member"
     fi
 }
 
@@ -135,19 +235,42 @@ open_sealed() {
     need_identity
     mkdir -p -- "$dir"
     t=$(mktemp -d)
-    mkfifo "$t/tar"
+    mkfifo "$t/tar" "$t/list"
     hash_stream <"$t/tar" >"$t/hash" &
+    # The contents list comes out of the same stream into $t, never into DIR.
+    # An archive sealed before there was a list has none; tar's complaint
+    # about that is not an error here.
+    { tar -x -f - -C "$t" "./$list_member" 2>/dev/null || true; cat >/dev/null; } <"$t/list" &
     # tar may stop at its end marker before the stream ends; the rest is
     # drained so the hash covers all of it and tee never gets SIGPIPE.
-    if ! decrypt "$file" | tee "$t/tar" |
-        { tar -x "$(keep_old_flag)" -f - -C "$dir" && cat >/dev/null; }; then
+    if ! decrypt "$file" | tee "$t/tar" "$t/list" |
+        { tar -x "$(keep_old_flag)" "$(skip_list_flag)" -f - -C "$dir" && cat >/dev/null; }; then
         wait || true
         rm -rf "$t"
         die "could not open $file"
     fi
     wait
     echo "opened: $file -> $dir (tar sha256 $(cat "$t/hash"))"
+    report_contents "$t/$list_member" "$dir"
     rm -rf "$t"
+}
+
+# Compares what DIR now holds with the contents list sealed in the archive.
+report_contents() {
+    local sealed="$1" dir="$2" base n
+    if [ ! -s "$sealed" ]; then
+        echo "contents: no contents list in this archive (sealed before seal.sh kept one); nothing compared"
+        return 0
+    fi
+    base=$(contents_list base "$sealed") || die "could not read the contents list"
+    contents_list list "$dir" "$base" hash >"$sealed.disk" || die "could not list what was unpacked"
+    if contents_list compare "$sealed" "$sealed.disk" >"$sealed.diff"; then
+        n=$(grep -vc '^#' "$sealed" || true)
+        echo "contents: all $n entries match the sealed list"
+    else
+        echo "contents: $dir differs from the sealed list:"
+        cat "$sealed.diff"
+    fi
 }
 
 # MODE is check (decrypt it again), remove (check, then delete PATH) or
@@ -191,11 +314,13 @@ seal() {
     # name that starts with "-" from being read as an option.
     fifo="$tmp/tar"
     mkfifo "$fifo"
-    snapshot "$abs" >"$tmp/before"
+    [ "$base" != "$list_member" ] || die "$list_member is the name seal.sh keeps its contents list under"
+    contents_list list "$parent" "$base" hash >"$tmp/$list_member" ||
+        die "could not list $abs; it is untouched"
     hash_stream <"$fifo" >"$tmp/in" &
     # The sealed bytes are hashed on their way to disk too: the file sha256 is
     # what a copy elsewhere (an upload, a download back) is compared with.
-    if ! tar -cf - -C "$parent" "./$base" | tee "$fifo" | age "$rflag" "$rvalue" |
+    if ! tar -cf - -C "$parent" "./$base" -C "$tmp" "./$list_member" | tee "$fifo" | age "$rflag" "$rvalue" |
         tee "$part" | hash_stream >"$tmp/out"; then
         wait || true
         die "could not seal $abs"
@@ -223,7 +348,7 @@ seal() {
     if [ "$mode" = remove ]; then
         # The archive is on disk before its plaintext goes.
         sync
-        if ! snapshot "$abs" | cmp -s - "$tmp/before"; then
+        if ! contents_list list "$parent" "$base" | cmp -s - <(cut -f1-4 "$tmp/$list_member"); then
             die "$abs changed while it was sealed; kept it (the sealed copy is $out)"
         fi
         rm -rf -- "$path"
@@ -250,7 +375,7 @@ case "${1:-}" in
         seal "$1" public
         ;;
     -h | --help)
-        sed -n '3,31p' "$0" | sed 's/^# \{0,1\}//'
+        sed -n '3,37p' "$0" | sed 's/^# \{0,1\}//'
         ;;
     "")
         die "usage: seal.sh [--remove | --public-only] PATH | --open FILE.tar.age [DIR]"
