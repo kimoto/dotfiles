@@ -104,6 +104,15 @@ attrs() {
   [ "$(jq -r 'has("usage.seven_day_pct")' <<<"$a")" = false ]
 }
 
+@test "a generic OTLP endpoint without TELEMETRY_URL sends nothing and says why on stderr" {
+  export OTEL_EXPORTER_OTLP_LOGS_ENDPOINT=https://other.example/v1/logs
+  unset TELEMETRY_URL
+  run --separate-stderr "$REPORT"
+  [ "$status" -eq 0 ]
+  [[ $stderr == *"TELEMETRY_URL is not set"* ]]
+  [ ! -e "$SENT.claude-args" ]
+}
+
 @test "nothing is sent where the receiver is not set up" {
   unset TELEMETRY_INGEST_TOKEN
   run "$REPORT"

@@ -25,6 +25,8 @@ word='^[a-z][a-z0-9_]{0,31}$'
 token=${TELEMETRY_INGEST_TOKEN:-}
 endpoint=""
 [ -z "${TELEMETRY_URL:-}" ] || endpoint="${TELEMETRY_URL%/}/v1/logs"
+[ -n "$token" ] && [ -z "${TELEMETRY_URL:-}" ] && [ -n "${OTEL_EXPORTER_OTLP_LOGS_ENDPOINT:-}" ] &&
+  echo "$0: TELEMETRY_URL is not set, so nothing is sent (OTEL_EXPORTER_OTLP_LOGS_ENDPOINT is not used)" >&2
 [ -n "$token" ] && [[ $endpoint == https://* ]] || exit 0
 command -v jq >/dev/null 2>&1 && command -v curl >/dev/null 2>&1 || exit 0
 

@@ -61,6 +61,16 @@ report() {
   ! grep -q other.example "$SENT.args"
 }
 
+@test "a generic OTLP endpoint without TELEMETRY_URL sends nothing and says why on stderr" {
+  export OTEL_EXPORTER_OTLP_LOGS_ENDPOINT=https://other.example/v1/logs
+  unset TELEMETRY_URL
+  run --separate-stderr "$REPORT" review_gate pr_text
+  [ "$status" -eq 0 ]
+  [[ $stderr == *"TELEMETRY_URL is not set"* ]]
+  sleep 0.3
+  [ ! -e "$SENT.args" ]
+}
+
 @test "nothing is sent without a token, without https, or with words that are not plain" {
   for case in no-token http text session; do
     rm -f "$SENT".*
