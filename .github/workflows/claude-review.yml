@@ -127,8 +127,9 @@ jobs:
             A must-fix finding holds the merge until a push fixes it, so use it
             only when you would bet on it.
           - nit: anything else worth saying (an unlikely edge, a doubt you
-            cannot pin to a concrete case). Nits never hold the merge. Look at the changed lines through these
-          viewpoints (from the repository's correctness reviewer, in Japanese):
+            cannot pin to a concrete case). Nits never hold the merge.
+          Look at the changed lines through these viewpoints (from the
+          repository's correctness reviewer, in Japanese):
 
           $correctness
 
