@@ -97,7 +97,7 @@ form .actions button { width: auto; height: auto; padding: 5px 14px; border: 1px
 form .actions button[type=submit] { background: var(--fg); color: var(--bg); }
 form #s-signin { justify-self: start; width: auto; height: auto; padding: 5px 14px; border: 1px solid var(--line);
   color: var(--fg); }
-form #s-signin[hidden], form label[hidden] { display: none; }
+form #s-signin[hidden], form label[hidden], form select[hidden] { display: none; }
 </style></head><body><div class="card">
 <header>
   <span class="title">{{TITLE}}</span><span class="status busy" id="status"></span>
@@ -126,6 +126,8 @@ form #s-signin[hidden], form label[hidden] { display: none; }
   <p class="hint" id="s-base-env" hidden></p>
   <label for="s-model">モデル</label><input id="s-model">
   <p class="hint" id="s-model-env" hidden></p>
+  <label for="s-auth" id="s-auth-label">認証</label>
+  <select id="s-auth"><option value="">PAT</option><option value="sign-in">OAuth（ant のサインイン）</option></select>
   <label for="s-key">PAT</label><input id="s-key" type="password">
   <label for="s-signin" id="s-signin-label">OAuth</label>
   <button type="button" id="s-signin">ブラウザでサインイン</button>
@@ -254,9 +256,14 @@ function placeholders() {
   // The ant sign-in stands in for the key at Anthropic's own address only, as translate.py's can_sign_in().
   const canSignIn = !openai && !field('base').value.trim() && !envUrl;
   field('signin').hidden = field('signin-label').hidden = !canSignIn;
+  // OAuth is offered where the sign-in may go; elsewhere the choice is PAT, whatever was saved.
+  field('auth').hidden = field('auth-label').hidden = !canSignIn;
+  if (!canSignIn) field('auth').value = '';
+  const oauth = field('auth').value === 'sign-in';
   field('signin').textContent = current.signed_in ? 'サインインし直す' : 'ブラウザでサインイン';
   const signedIn = current.signed_in && canSignIn;
-  field('key').placeholder = signedIn ? '空欄で可（ant でサインイン済み）'
+  field('key').placeholder = oauth ? '使わない（OAuth を選択中・保存済みの PAT は残る）'
+    : signedIn && !current.keys[provider] ? '空欄で可（ant でサインイン済み）'
     : moved ? '必須（API か endpoint を変えたため）'
     : current.keys[provider] ? '保存済み（変えるときだけ入力）' : '必須';
   fit();
@@ -274,6 +281,7 @@ function showSettings(settings) {
   field('provider').value = settings.provider || 'anthropic';
   field('base').value = settings.base_url;
   field('model').value = settings.model;
+  field('auth').value = settings.auth || '';
   hint('model-env', envModel && 'いまは環境変数 ' + MODEL_VAR + '（' + envModel + '）が優先されます');
   field('key').value = '';
   placeholders();
@@ -296,8 +304,7 @@ function settingsNote(text, error) {
 function signInDone(text, error) {
   field('signin').disabled = false;
   if (form.hidden) { showStatus(text.split('\n')[0], error ? 'error' : 'done'); return; }
-  // A stored key still wins over the sign-in, as in translate.py's connect().
-  if (!error) { current.signed_in = !current.keys.anthropic; placeholders(); }
+  if (!error) { current.signed_in = true; placeholders(); }
   settingsNote(text, error);
 }
 function hideSettings() {
@@ -322,6 +329,7 @@ function languageHint() {
 field('language').onchange = languageHint;
 field('provider').onchange = placeholders;
 field('base').oninput = placeholders;
+field('auth').onchange = placeholders;
 document.getElementById('gear').onclick = () => { settingsWanted = true; post({ settings: true }); };
 field('cancel').onclick = () => { hideSettings(); post({ settingsClosed: true }); };
 field('signin').onclick = () => {
@@ -335,7 +343,8 @@ form.onsubmit = (e) => {
   settingsNote('保存しています…', false);
   save.disabled = true;
   post({ saveSettings: { language: field('language').value, provider: field('provider').value,
-    base_url: field('base').value, model: field('model').value, key: field('key').value } });
+    base_url: field('base').value, model: field('model').value, key: field('key').value,
+    auth: field('auth').hidden ? '' : field('auth').value } });
 };
 post({ ready: true });
 </script></body></html>
