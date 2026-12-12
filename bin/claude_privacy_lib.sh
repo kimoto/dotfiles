@@ -40,17 +40,36 @@ judge() {
 
 # is_public <owner> <repo>: true only when GitHub says so without credentials,
 # cached for a week. Unknown counts as not public.
+# A failed lookup is remembered for 10 minutes: offline, every commit and push
+# would otherwise wait the full 3 s timeout again.
 is_public() {
-  local cache="${XDG_STATE_HOME:-$HOME/.local/state}/public-privacy-check/$1%$2" v
+  local dir="${XDG_STATE_HOME:-$HOME/.local/state}/public-privacy-check" v
+  local cache="$dir/$1%$2"
   if [ -n "$(find "$cache" -mtime -7 2>/dev/null)" ]; then
     [ "$(cat "$cache")" = public ]
     return
   fi
+  [ -z "$(find "$cache.failed" -mmin -10 2>/dev/null)" ] || return 1
   v=$(curl -fsS --max-time 3 "https://api.github.com/repos/$1/$2" 2>/dev/null |
-    jq -r 'if .private == false then "public" else "private" end' 2>/dev/null) || return 1
-  [ -n "$v" ] || return 1
-  mkdir -p "$(dirname "$cache")" && printf '%s\n' "$v" >"$cache"
+    jq -r 'if .private == false then "public" else "private" end' 2>/dev/null)
+  mkdir -p "$dir" || return 1
+  if [ -z "$v" ]; then
+    : >"$cache.failed"
+    return 1
+  fi
+  rm -f "$cache.failed"
+  printf '%s\n' "$v" >"$cache"
   [ "$v" = public ]
+}
+
+# reviewed_key <tree> <message>: names a commit the commit-msg review already
+# passed, by what it publishes. Same tree and message is the same content, so
+# pre-push need not ask the model about it again.
+reviewed_dir() {
+  printf '%s/public-privacy-check/reviewed' "${XDG_STATE_HOME:-$HOME/.local/state}"
+}
+reviewed_key() {
+  { printf '%s\n' "$1"; git stripspace <<<"$2"; } | git hash-object --stdin
 }
 
 # owner_repo <url>: "owner repo" of a github.com remote URL, in any spelling
