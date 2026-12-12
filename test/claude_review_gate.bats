@@ -707,6 +707,7 @@ EOF"; do
 # An escaped backslash is a literal one, so the << after it is a real opener
 # and the body's push is text, not a command.
 @test "an escaped backslash before << still opens a here-document" {
+  forget_stops
   pre_bash "cat \\\\<<EOF
 git push -u origin feat/x
 EOF"
