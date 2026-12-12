@@ -1,14 +1,15 @@
 ---
 name: claude-review
-# A second reader for every PR. A must-fix finding turns claude-review-gate
+# A second reader for class C PRs (docs/routine-prs.md), the ones the owner
+# reads before merging. A must-fix finding turns claude-review-gate
 # red, so auto-merge waits until a push leaves none; nits only comment.
 # Whoever opened the PR is expected to fix: the session watching it, or the
 # daily pick that sweeps red PRs nobody watches.
 on:
   # pull_request, never pull_request_target: a fork PR then gets no OIDC
   # token, and the review job skips forks before that matters.
-  # edited: a PR becomes class C (reviewed by the larger model) when the box
-  # is added to its body after opening, and a new base changes the diff. The
+  # edited: a PR becomes class C when the box is added to its body after
+  # opening, and a new base changes the diff. The
   # review job's `if:` keeps every other edit from paying for a rerun.
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review, edited]
@@ -18,6 +19,8 @@ permissions:
 
 jobs:
   review:
+    # Class C is marked by its box, ticked or not: the owner may tick it before
+    # a must-fix finding is fixed, and the gate still holds the merge then.
     # The PR's author decides who is reviewed: the actor is whoever caused
     # this run, which says nothing about who opened the PR. The actor is
     # checked too, because the action refuses to run for a bot actor.
@@ -29,6 +32,8 @@ jobs:
       && github.event.pull_request.user.type != 'Bot'
       && !endsWith(github.event.pull_request.user.login, '[bot]')
       && !endsWith(github.actor, '[bot]')
+      && (contains(github.event.pull_request.body, '- [ ] Owner read the diff')
+          || contains(github.event.pull_request.body, '- [x] Owner read the diff'))
       && (github.event.action != 'edited'
           || github.event.changes.base != null
           || (github.event.changes.body != null
@@ -176,12 +181,6 @@ jobs:
           ORG: ${{ vars.ANTHROPIC_ORGANIZATION_ID }}
           ACCOUNT: ${{ vars.ANTHROPIC_SERVICE_ACCOUNT_ID }}
           WORKSPACE: ${{ vars.ANTHROPIC_WORKSPACE_ID }}
-          # Every PR is now reviewed, so the smaller model reads most of them;
-          # a class C PR, which the owner reads before merging, gets the larger,
-          # ticked box or not.
-          MODEL: >-
-            ${{ contains(github.event.pull_request.body, 'Owner read the diff')
-                && 'claude-opus-5-5' || 'claude-sonnet-5-5' }}
         shell: python3 -I {0}
         run: |
           import json, os, urllib.error, urllib.request
@@ -249,7 +248,9 @@ jobs:
               raise SystemExit(0)
 
           answer = call(API + "/v1/messages", {
-              "model": os.environ["MODEL"],
+              # Opus: the owner reads these PRs before merging, and one call a
+              # push is cheap next to a missed bug.
+              "model": "claude-opus-5-5",
               # Room for 20 findings, the security list and every file name;
               # a cut answer is not JSON, and the warning below names the cut.
               "max_tokens": 16000,
@@ -260,7 +261,7 @@ jobs:
 
           # Token counts only, so the cost of reviewing every PR can be read from the log.
           usage = answer.get("usage") or {}
-          print(f"::notice::{os.environ['MODEL']}: {usage.get('input_tokens')} input, "
+          print(f"::notice::{usage.get('input_tokens')} input, "
                 f"{usage.get('output_tokens')} output tokens")
           text = "".join(b.get("text", "") for b in answer.get("content", []) if b.get("type") == "text")
           try:

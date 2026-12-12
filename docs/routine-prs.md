@@ -62,13 +62,13 @@ repo the required `require-checklist` status then stays pending, holding the mer
 owner ticks it; elsewhere, leave auto-merge off. Security is not reviewed in CI; run review-security locally before
 ticking the box.
 
-On every PR, `claude-review.yml` keeps one summary comment and puts each correctness finding on its line of the diff,
+On these PRs, `claude-review.yml` keeps one summary comment and puts each correctness finding on its line of the diff,
 once the owner has set the workload identity federation variables (`ANTHROPIC_FEDERATION_RULE_ID`,
 `ANTHROPIC_ORGANIZATION_ID`, `ANTHROPIC_SERVICE_ACCOUNT_ID`, and `ANTHROPIC_WORKSPACE_ID` unless the rule targets one
-workspace; no API key is stored). A class C PR is read by the larger model, the rest by the smaller. Each finding is
-`must-fix` or `nit`: while a must-fix finding stands, `claude-review-gate` is red and auto-merge waits, so whoever
-opened the PR pushes a fix. When no review of the head comes back (no variables, a refusal, no credit left) the
-gate passes. PRs from bots and forks are not reviewed, and their gate passes. Each
+workspace; no API key is stored). Each finding is `must-fix` or `nit`: while a must-fix finding stands,
+`claude-review-gate` is red and the merge waits even after the box is ticked, so whoever opened the PR pushes a fix.
+When no review of the head comes back (no variables, a refusal, no credit left) the gate passes, as it does on PRs
+without the box and on PRs from bots and forks. Each
 run is one billed review: opening, each push, reopening, marking ready, a new base, and the edit that adds the box.
 
 - Security or workflow changes that *loosen*: widen a permission, drop a check,
