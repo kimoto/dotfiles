@@ -30,7 +30,10 @@ jobs:
     # this run, which says nothing about who opened the PR. The actor is
     # checked too, because the action refuses to run for a bot actor.
     # For `edited`, run only when the base changed, or this edit added the
-    # box to the body; changes.body is absent when only the title changed.
+    # box to the body (ticked or not before, it was there already); changes.body
+    # is absent when only the title changed.
+    # A reply counts only from someone who can push: a stranger's reply could
+    # otherwise argue a finding away.
     if: >-
       github.event.pull_request.draft == false
       && github.event.pull_request.head.repo.full_name == github.repository
@@ -42,10 +45,13 @@ jobs:
       && (github.event.action != 'edited'
           || github.event.changes.base != null
           || (github.event.changes.body != null
-              && !contains(github.event.changes.body.from, '- [ ] Owner read the diff')))
+              && !contains(github.event.changes.body.from, '- [ ] Owner read the diff')
+              && !contains(github.event.changes.body.from, '- [x] Owner read the diff')))
       && (github.event_name != 'pull_request_review_comment'
           || (github.event.comment.in_reply_to_id != null
-              && github.event.comment.user.type != 'Bot'))
+              && github.event.comment.user.type != 'Bot'
+              && contains(fromJSON('["OWNER", "MEMBER", "COLLABORATOR"]'),
+                          github.event.comment.author_association)))
     # Job level, not workflow level: a run whose job the `if:` skips (an
     # unrelated edit, the owner ticking the box) never cancels a live review.
     concurrency:
