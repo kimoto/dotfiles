@@ -317,6 +317,8 @@ exit 22
   done
   for c in "gh pr comment 3 --body secretword" "gh api repos/o/pub/issues -f title=secretword" \
     "gh api -X PATCH repos/o/pub/issues/3" "gh pr view 3 && gh issue create --title secretword" \
+    "gh api -X GET -X POST repos/o/pub/issues -f title=secretword" \
+    "gh api --method GET --method PATCH repos/o/pub/issues/3 -f title=secretword" \
     "gh api repos/o/pub/issues -ftitle=secretword" "gh pr list -q .[].number | xargs -n1 gh pr comment -b secretword" \
     "gh pr list; GH_REPO=o/pub gh issue create -t secretword"; do
     rm -f "$ASKED"

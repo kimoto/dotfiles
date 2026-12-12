@@ -70,6 +70,16 @@ attrs() {
     <<<"$(grep '^{' "$SENT.args")")" = claude-usage ]
 }
 
+# The token goes wherever the endpoint says, so a generic OTLP variable that
+# some other tool or an opened repo's settings points elsewhere must not move it.
+@test "the generic OTLP endpoint does not redirect the token away from TELEMETRY_URL" {
+  export OTEL_EXPORTER_OTLP_LOGS_ENDPOINT=https://other.example/v1/logs
+  run "$REPORT"
+  [ "$status" -eq 0 ]
+  grep -qx 'https://receiver.example/v1/logs' "$SENT.args"
+  ! grep -q other.example "$SENT.args"
+}
+
 @test "the probe runs without the owner's settings, tools or MCP servers" {
   run "$REPORT"
   grep -qx -- '--setting-sources' "$SENT.claude-args"

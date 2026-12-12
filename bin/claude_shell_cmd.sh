@@ -66,6 +66,8 @@ shell_cmd_drop_heredocs() {
       # A here-string is not a here-document, and nor is a shift: past ((
       # or let, nothing on the line is read for one.
       gsub(/<<</, "", s)
+      # An escaped < is a literal one.
+      gsub(/\\</, "", s)
       sub(/\(\(.*/, "", s)
       sub(/(^|[;&|( \t])let[ \t].*/, "", s)
       # <<'\''EOF'\'' and <<"EOF" read as <<EOF, before quoted text is dropped.
@@ -77,6 +79,8 @@ shell_cmd_drop_heredocs() {
       }
       gsub(q "[^" q "]*" q, "", s)
       gsub("\"[^\"]*\"", "", s)
+      # A comment is text: its << opens nothing.
+      sub(/(^|[ \t;&|(])#.*/, "", s)
       while (match(s, "<<-?[ \t]*" word)) {
         tok = substr(s, RSTART, RLENGTH)
         s = substr(s, RSTART + RLENGTH)

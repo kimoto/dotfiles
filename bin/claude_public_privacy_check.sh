@@ -32,7 +32,8 @@ gh_reads_only() {
   while IFS= read -r call; do
     if [[ $call =~ ^gh[[:space:]]+api([[:space:]]|$) ]]; then
       # GET unless a method says otherwise; fields make gh default to POST.
-      if [[ $call =~ (-X|--method)[[:space:]=]*([A-Za-z]+) ]]; then
+      # The leading .* makes the match the last method flag, the one gh uses.
+      if [[ $call =~ .*(-X|--method)[[:space:]=]*([A-Za-z]+) ]]; then
         [[ ${BASH_REMATCH[2]} =~ ^(GET|get|HEAD|head)$ ]] || return 1
       elif [[ $call =~ [[:space:]](-[fF]|--field|--raw-field|--input) ]]; then
         return 1
