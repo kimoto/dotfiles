@@ -59,14 +59,16 @@ go to `optional` or `required` by direction (below).
 
 A `review: required` PR carries one unticked box, `- [ ] Owner read the diff`. In this
 repo the required `require-checklist` status then stays pending, holding the merge, until the
-owner ticks it; elsewhere, leave auto-merge off. While the box is unticked, `claude-review.yml` keeps one
-summary comment on the PR and puts each finding on its line of the diff, once the owner has set the workload identity
-federation variables (`ANTHROPIC_FEDERATION_RULE_ID`, `ANTHROPIC_ORGANIZATION_ID`,
-`ANTHROPIC_SERVICE_ACCOUNT_ID`, and `ANTHROPIC_WORKSPACE_ID` unless the rule
-targets one workspace; no API key is stored). Each run is one billed review: opening, each push, reopening, marking
-ready, a new base, and the edit that adds the box. It is not a required check
-and posts correctness findings only; run review-security locally before
+owner ticks it; elsewhere, leave auto-merge off. Security is not reviewed in CI; run review-security locally before
 ticking the box.
+
+On every PR, `claude-review.yml` keeps one summary comment and puts each correctness finding on its line of the diff,
+once the owner has set the workload identity federation variables (`ANTHROPIC_FEDERATION_RULE_ID`,
+`ANTHROPIC_ORGANIZATION_ID`, `ANTHROPIC_SERVICE_ACCOUNT_ID`, and `ANTHROPIC_WORKSPACE_ID` unless the rule targets one
+workspace; no API key is stored). A class C PR is read by the larger model, the rest by the smaller. Each finding is
+`must-fix` or `nit`: while a must-fix finding stands, `claude-review-gate` is red and auto-merge waits, so whoever
+opened the PR pushes a fix. When no review comes back (no variables, a refusal, no credit left) the gate passes. Each
+run is one billed review: opening, each push, reopening, marking ready, a new base, and the edit that adds the box.
 
 - Security or workflow changes that *loosen*: widen a permission, drop a check,
   unpin, add a network fetch.
