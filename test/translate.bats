@@ -263,15 +263,15 @@ signed_in() {
   [[ "$output" == *"ant のサインインを使えません"* ]]
 }
 
-@test "a refused Keychain key says to remove it when the ant sign-in would work" {
+@test "a refused Keychain key says to switch to the ant sign-in when it would work" {
   signed_in
   export STUB_ERROR=AuthenticationError
   run python3 "$SCRIPT" --quiet "hello"
   [ "$status" -eq 1 ]
-  [[ "$output" == *"security delete-generic-password -s desktop-translate -a anthropic" ]]
+  [[ "$output" == *"認証を OAuth にして保存"* ]]
   rm "$ANT_DIR/configs/work.json"
   run python3 "$SCRIPT" --quiet "hello"
-  [[ "$output" != *"delete-generic-password"* ]]
+  [[ "$output" != *"OAuth"* ]]
 }
 
 @test "the sign-in is not suggested where it would not be used" {
@@ -287,6 +287,34 @@ signed_in() {
   run python3 "$SCRIPT" --quiet "hello"
   [ "$status" -eq 0 ]
   [ "$(cat "$REQUEST.key")" = "sk-from-keychain:anthropic" ]
+}
+
+@test "auth = sign-in uses the ant sign-in even with a key in the Keychain" {
+  signed_in
+  printf 'auth = "sign-in"\n' >"$CONFIG"
+  run python3 "$SCRIPT" --quiet "hello"
+  [ "$status" -eq 0 ]
+  [ "$(cat "$REQUEST.key")" = "profile:$STUB_SIGNED_IN" ]
+}
+
+@test "auth = sign-in without a sign-in says to sign in and never falls back to the key" {
+  printf 'auth = "sign-in"\n' >"$CONFIG"
+  run python3 "$SCRIPT" --quiet "hello"
+  [ "$status" -eq 1 ]
+  [ ! -e "$REQUEST.key" ]
+  [[ "$output" == *"ブラウザでサインイン"* ]]
+}
+
+@test "auth = sign-in with a custom endpoint, or an unknown auth, is refused" {
+  signed_in
+  printf 'auth = "sign-in"\nbase_url = "https://llm.example/v1"\n' >"$CONFIG"
+  run python3 "$SCRIPT" --quiet "hello"
+  [ "$status" -eq 1 ]
+  [ ! -e "$REQUEST.key" ]
+  printf 'auth = "magic"\n' >"$CONFIG"
+  run python3 "$SCRIPT" --quiet "hello"
+  [ "$status" -eq 1 ]
+  [ ! -e "$REQUEST.key" ]
 }
 
 @test "the ant sign-in never goes to a custom endpoint, from the config or the environment" {
@@ -759,6 +787,21 @@ print(d["provider"], d["base_url"], d["model"], d["keys"]["openai"], d["keys"]["
   ! grep -q base_url "$CONFIG"
 }
 
+@test "--save-settings switches to the ant sign-in with a key still stored, at the default endpoint only" {
+  stateful_keychain
+  touch "$TMP/stored-anthropic"
+  run save_settings '{"provider":"anthropic","base_url":"","model":"","key":"","auth":"sign-in"}'
+  [ "$status" -eq 0 ]
+  grep -q '^auth = "sign-in"' "$CONFIG"
+  run python3 "$SCRIPT" --settings
+  [ "$(printf '%s' "$output" | python3 -c 'import json, sys; print(json.load(sys.stdin)["auth"])')" = sign-in ]
+  run save_settings '{"provider":"anthropic","base_url":"","model":"","key":"","auth":""}'
+  [ "$status" -eq 0 ]
+  ! grep -q '^auth' "$CONFIG"
+  run save_settings '{"provider":"anthropic","base_url":"https://llm.example/v1","key":"sk-new","auth":"sign-in"}'
+  [ "$status" -eq 1 ]
+}
+
 @test "--save-settings never moves a stored key to the default endpoint on the strength of an ant sign-in" {
   stateful_keychain
   touch "$TMP/stored-anthropic"
@@ -1026,13 +1069,13 @@ STUB
   [ ! -e "$TMP/ant-argv" ]
 }
 
-@test "--sign-in with a key in the Keychain says the key still wins, and how to remove it" {
+@test "--sign-in with a key in the Keychain says the key still wins, and how to switch" {
   stateful_keychain
   touch "$TMP/stored-anthropic"
   stub_ant
   run python3 "$SCRIPT" --sign-in
   [ "$status" -eq 0 ]
-  [[ "$output" == *"security delete-generic-password -s desktop-translate -a anthropic"* ]]
+  [[ "$output" == *"認証を OAuth にして保存"* ]]
 }
 
 @test "--sign-in stopped while it waits on the browser stops ant too" {
