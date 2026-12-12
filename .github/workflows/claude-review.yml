@@ -14,10 +14,12 @@ on:
   # review job's `if:` keeps every other edit from paying for a rerun.
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review, edited]
-  # A reply to a line finding. The prompt step drops a reply to anything that
-  # is not one of the reviewer's own line comments.
-  pull_request_review_comment:
-    types: [created]
+  # A reply to a line finding arrives as a review. Not pull_request_review_comment:
+  # GitHub does not count that event's checks toward a PR's required checks,
+  # so a reply could never clear the gate. The prompt step drops a review that
+  # brings no new reply to a finding.
+  pull_request_review:
+    types: [submitted]
 
 permissions:
   contents: read
@@ -32,7 +34,7 @@ jobs:
     # For `edited`, run only when the base changed, or this edit added the
     # box to the body (ticked or not before, it was there already); changes.body
     # is absent when only the title changed.
-    # A reply counts only from someone who can push: a stranger's reply could
+    # A review counts only from someone who can push: a stranger's reply could
     # otherwise argue a finding away.
     if: >-
       github.event.pull_request.draft == false
@@ -47,15 +49,16 @@ jobs:
           || (github.event.changes.body != null
               && !contains(github.event.changes.body.from, '- [ ] Owner read the diff')
               && !contains(github.event.changes.body.from, '- [x] Owner read the diff')))
-      && (github.event_name != 'pull_request_review_comment'
-          || (github.event.comment.in_reply_to_id != null
-              && github.event.comment.user.type != 'Bot'
+      && (github.event_name != 'pull_request_review'
+          || (github.event.review.user.type != 'Bot'
               && contains(fromJSON('["OWNER", "MEMBER", "COLLABORATOR"]'),
-                          github.event.comment.author_association)))
+                          github.event.review.author_association)))
     # Job level, not workflow level: a run whose job the `if:` skips (an
     # unrelated edit, the owner ticking the box) never cancels a live review.
     concurrency:
-      group: claude-review-${{ github.event.pull_request.number }}
+      # By event too: a review that turns out to bring no reply must not
+      # cancel a push's review of a new head.
+      group: claude-review-${{ github.event_name }}-${{ github.event.pull_request.number }}
       cancel-in-progress: true
     runs-on: ubuntu-24.04
     timeout-minutes: 15  # a review takes a few minutes; only a hang reaches this
@@ -103,30 +106,43 @@ jobs:
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           PR: ${{ github.event.pull_request.number }}
           EVENT: ${{ github.event_name }}
-          PARENT: ${{ github.event.comment.in_reply_to_id }}
         run: |
           # The reviewer's line findings, one JSON object a line, and the
           # replies under them: the conversation a new review has to answer.
+          # A failed fetch reviews without the conversation rather than not at all.
           gh api --paginate "repos/$REPO/pulls/$PR/comments?per_page=100" \
-            --jq '.[] | {id, in_reply_to_id, login: .user.login, body, path, line: (.line // .original_line)}' \
-            >"$RUNNER_TEMP/comments.jsonl"
+            --jq '.[] | {id, in_reply_to_id, login: .user.login, assoc: .author_association,
+                         created_at, body, path, line: (.line // .original_line)}' \
+            >"$RUNNER_TEMP/comments.jsonl" || : >"$RUNNER_TEMP/comments.jsonl"
           finding='.login == "github-actions[bot]" and .in_reply_to_id == null
             and (.body | startswith("**Claude ("))'
-          if [ "$EVENT" = pull_request_review_comment ] \
-            && ! jq -se --argjson p "$PARENT" "any(.[]; .id == \$p and $finding)" \
-              "$RUNNER_TEMP/comments.jsonl" >/dev/null; then
-            echo "::notice::The reply is not to a review finding; nothing to review again."
-            exit 0
+          # Only someone who can push argues a finding away.
+          trusted='(.assoc | IN("OWNER", "MEMBER", "COLLABORATOR"))'
+          if [ "$EVENT" = pull_request_review ]; then
+            # A review counts when it holds a reply to a finding made after
+            # the last review was posted; anything else is not for this job.
+            since="$(gh api --paginate "repos/$REPO/issues/$PR/comments" \
+              --jq '.[] | select(.user.login == "github-actions[bot]"
+                    and (.body | startswith("<!-- claude-review -->"))) | .updated_at' | head -n 1)"
+            if ! jq -se --arg since "$since" "
+              (map(select($finding) | .id)) as \$ids
+              | any(.[]; (.in_reply_to_id as \$p | \$ids | index(\$p)) and $trusted
+                    and .created_at > \$since)" "$RUNNER_TEMP/comments.jsonl" >/dev/null; then
+              echo "::notice::This review holds no new reply to a finding; nothing to review again."
+              exit 0
+            fi
           fi
           # The 20 latest answered findings, cut to 20 kB with the diff's 70.
-          replies="$(jq -rs "
+          # Through a file: head closing a pipe early would kill jq under pipefail.
+          jq -rs "
             map(select($finding)) as \$roots
-            | [\$roots[] as \$r | {r: \$r, replies: [.[] | select(.in_reply_to_id == \$r.id)]}
+            | [\$roots[] as \$r | {r: \$r, replies: [.[] | select(.in_reply_to_id == \$r.id and $trusted)]}
                | select(.replies | length > 0)]
             | .[-20:][]
             | \"Earlier finding at \\(.r.path):\\(.r.line): \\(.r.body[0:600])\",
               (.replies[] | \"  Reply by \\(.login): \\(.body[0:1500])\"), \"\"
-          " "$RUNNER_TEMP/comments.jsonl" | head -c 20000 | { iconv -c -f UTF-8 -t UTF-8 || true; })"
+          " "$RUNNER_TEMP/comments.jsonl" >"$RUNNER_TEMP/replies.txt"
+          replies="$(head -c 20000 "$RUNNER_TEMP/replies.txt" | { iconv -c -f UTF-8 -t UTF-8 || true; })"
 
           # The text under one `## ` heading of a file on the default branch.
           section() {
@@ -380,7 +396,7 @@ jobs:
         run: |
           # A reply that brought no new review leaves the last one standing,
           # so an outage or a stray reply never clears a must-fix finding.
-          if [ "$EVENT" = pull_request_review_comment ] && [ "$STATUS" != ok ]; then
+          if [ "$EVENT" = pull_request_review ] && [ "$STATUS" != ok ]; then
             exit 0
           fi
           marker='<!-- claude-review -->'
