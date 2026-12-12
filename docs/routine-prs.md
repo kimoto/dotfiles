@@ -66,7 +66,9 @@ On these PRs, `claude-review.yml` keeps one summary comment and puts each correc
 once the owner has set the workload identity federation variables (`ANTHROPIC_FEDERATION_RULE_ID`,
 `ANTHROPIC_ORGANIZATION_ID`, `ANTHROPIC_SERVICE_ACCOUNT_ID`, and `ANTHROPIC_WORKSPACE_ID` unless the rule targets one
 workspace; no API key is stored). Each finding is `must-fix` or `nit`: while a must-fix finding stands,
-`claude-review-gate` is red and the merge waits even after the box is ticked, so whoever opened the PR pushes a fix.
+`claude-review-gate` is red and the merge waits even after the box is ticked. Whoever opened the PR answers every
+finding, nits included: a push that fixes it, or a reply on its line saying why not. A reply runs the review again
+with the earlier findings and their replies, and the reviewer drops a finding the reply settles.
 When no review of the head comes back (no variables, a refusal, no credit left) the gate passes, as it does on PRs
 without the box and on PRs from bots and forks. Each
 run is one billed review: opening, each push, reopening, marking ready, a new base, and the edit that adds the box.
