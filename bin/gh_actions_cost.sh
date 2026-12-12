@@ -11,6 +11,8 @@
 # minute, and six 30-second jobs cost 6 where one 3-minute job costs 3.
 # `breakdown` shows that rounding as "waste", which is where the minutes go.
 #
+# The projection is minutes used so far + the last week's daily pace x days left.
+#
 # Why forecast exists: GitHub mails at 90% and 100% of included minutes, but
 # by 90% the month is already lost (Sep 2026: 90% on the 22nd). A linear
 # projection from full days so far says the same thing much earlier.
@@ -30,6 +32,9 @@ WARN_PERCENT=100
 # Included minutes are counted in Linux-minute equivalents; grossAmount at the
 # Linux rate converts other runners (Windows 2x, macOS 10x) the same way.
 LINUX_RATE=0.006
+# The month-end projection runs on the last week's pace, not the month's average:
+# a pace that had dropped kept warning for days when averaged from the 1st. 7 days spans every weekday once.
+RECENT_DAYS=7
 
 usage() {
     sed -n '3,6p' "$0" | sed 's/^# \{0,1\}//' >&2
@@ -72,7 +77,7 @@ forecast() {
     out=$(jq -rn \
         --argjson usage "$usage" --argjson repos "$repos" --arg today "$day" \
         --argjson included "$INCLUDED_MINUTES" --argjson warn "$WARN_PERCENT" \
-        --argjson rate "$LINUX_RATE" '
+        --argjson rate "$LINUX_RATE" --argjson window "$RECENT_DAYS" '
         ([$repos[] | select(.isPrivate) | .name]) as $private
         | ($today | strptime("%Y-%m-%d")) as $t
         | ($t[2]) as $dom
@@ -87,19 +92,24 @@ forecast() {
             "used \($used | floor) of \($included) private minutes; too early in the month to project\nstatus: ok"
           else
             ([$items[] | select(.day < $today) | .min] | add // 0) as $done
-            | ($done / $full_days) as $per_day
-            | ($per_day * $days_in_month) as $proj
+            | ($done / $full_days) as $avg_day
+            | ([$window, $full_days] | min) as $win
+            | ($dom - $win) as $from
+            | def recent: [.[] | select(.day < $today and (.day[8:10] | tonumber) >= $from) | .min] | add // 0;
+              ($items | recent / $win) as $per_day
+            | ($days_in_month - $full_days) as $left
+            | ($done + $per_day * $left) as $proj
             | ($proj * 100 / $included) as $pct
             | [
                 "used \($used | floor) of \($included) private minutes"
-                    + " (full days: \($full_days), \($per_day | floor)/day)",
+                    + " (full days: \($full_days), month avg \($avg_day | floor)/day, last \($win) days \($per_day | floor)/day)",
                 "projected month-end: \($proj | floor) (\($pct | floor)% of included)",
                 (if $proj > $included then
-                    "projected to run out on day \(($included / $per_day) | ceil) of \($days_in_month)"
+                    "projected to run out on day \((if $per_day > 0 then $full_days + (($included - $done) / $per_day) else $full_days end) | ceil) of \($days_in_month)"
                  else empty end),
                 "top repos (projected):",
                 ($items | map(select(.day < $today)) | group_by(.repo)
-                    | map({repo: .[0].repo, p: (([.[].min] | add) / $full_days * $days_in_month)})
+                    | map(. as $r | {repo: $r[0].repo, p: (([$r[].min] | add) + ($r | recent / $win) * $left)})
                     | sort_by(-.p) | .[:5][] | "  \(.p | floor)\t\(.repo)"),
                 "status: \(if $pct >= $warn then "WARN" else "ok" end)"
               ] | join("\n")
