@@ -158,7 +158,7 @@ Mac: Ghostty. Windows: Windows Terminal. Same keys on both.
 ## Launcher
 
 Source:
-- Mac: Raycast, in-app; `hammerspoon/init.lua` for Ctrl+3 (give Raycast no Ctrl+3 hotkey, or it takes the key first)
+- Mac: Raycast, in-app; `hammerspoon/app_toggle.lua` for Ctrl+1..3 (give Raycast no Ctrl+1..3 hotkey, or it takes the key first and the key is not counted)
 - Windows: PowerToys Command Palette and Advanced Paste, AutoHotkey (`windows/autohotkey/mac-keys.ahk`) for Ctrl+1..3, in-app
 
 | Key | Action |
