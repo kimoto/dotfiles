@@ -71,7 +71,8 @@ finding, nits included: a push that fixes it, or a reply on its line saying why 
 with the earlier findings and their replies, and the reviewer drops a finding the reply settles.
 When no review of the head comes back (no variables, a refusal, no credit left) the gate passes, as it does on PRs
 without the box and on PRs from bots and forks. Each
-run is one billed review: opening, each push, reopening, marking ready, a new base, and the edit that adds the box.
+run is one billed review: opening, each push, reopening, marking ready, a new base, the edit that adds the box, and
+each reply to a finding.
 
 - Security or workflow changes that *loosen*: widen a permission, drop a check,
   unpin, add a network fetch.

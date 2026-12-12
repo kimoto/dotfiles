@@ -43,12 +43,14 @@ jobs:
       && !endsWith(github.event.pull_request.user.login, '[bot]')
       && !endsWith(github.actor, '[bot]')
       && (contains(github.event.pull_request.body, '- [ ] Owner read the diff')
-          || contains(github.event.pull_request.body, '- [x] Owner read the diff'))
+          || contains(github.event.pull_request.body, '- [x] Owner read the diff')
+          || contains(github.event.pull_request.body, '- [X] Owner read the diff'))
       && (github.event.action != 'edited'
           || github.event.changes.base != null
           || (github.event.changes.body != null
               && !contains(github.event.changes.body.from, '- [ ] Owner read the diff')
-              && !contains(github.event.changes.body.from, '- [x] Owner read the diff')))
+              && !contains(github.event.changes.body.from, '- [x] Owner read the diff')
+              && !contains(github.event.changes.body.from, '- [X] Owner read the diff')))
       && (github.event_name != 'pull_request_review'
           || (github.event.review.user.type != 'Bot'
               && contains(fromJSON('["OWNER", "MEMBER", "COLLABORATOR"]'),
@@ -132,13 +134,14 @@ jobs:
               exit 0
             fi
           fi
-          # The 20 latest answered findings, cut to 20 kB with the diff's 70.
+          # The 20 latest answered findings, newest first so the 20 kB cut
+          # (beside the diff's 70) drops the oldest, never the reply at hand.
           # Through a file: head closing a pipe early would kill jq under pipefail.
           jq -rs "
             map(select($finding)) as \$roots
             | [\$roots[] as \$r | {r: \$r, replies: [.[] | select(.in_reply_to_id == \$r.id and $trusted)]}
                | select(.replies | length > 0)]
-            | .[-20:][]
+            | .[-20:] | reverse | .[]
             | \"Earlier finding at \\(.r.path):\\(.r.line): \\(.r.body[0:600])\",
               (.replies[] | \"  Reply by \\(.login): \\(.body[0:1500])\"), \"\"
           " "$RUNNER_TEMP/comments.jsonl" >"$RUNNER_TEMP/replies.txt"
