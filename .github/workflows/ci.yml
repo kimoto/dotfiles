@@ -92,6 +92,15 @@ jobs:
         run: ./bin/lint_shell.sh
       - name: Run unit tests (bats)
         run: ./bin/run_tests.sh
+      # The tests where git itself runs the privacy hook need config hooks
+      # (Git 2.54+) and skip on an older runner Git; say so on the run page
+      # rather than let a green run imply that path was exercised.
+      - name: Flag the git-hook tests a too-old Git skipped
+        run: |
+          read -r maj min < <(git --version | sed -nE 's/^git version ([0-9]+)\.([0-9]+).*/\1 \2/p')
+          if [ "$maj" -lt 2 ] || { [ "$maj" -eq 2 ] && [ "$min" -lt 54 ]; }; then
+            echo "::warning::git $maj.$min has no config hooks; the tests where git runs the privacy hook skipped"
+          fi
       - name: Lint zsh syntax
         run: ./bin/lint_zsh.sh
       - name: Lint lua syntax

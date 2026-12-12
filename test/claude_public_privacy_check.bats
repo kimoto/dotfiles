@@ -243,9 +243,30 @@ hook_on_git() {
     [ "$status" -eq 0 ]
     [ -e "$TMP/curl-ran" ]  # the lookup was tried, not skipped
     [ ! -e "$ASKED" ]
-    # Not cached, so the next call asks GitHub again.
+    # Not cached as an answer: once the failure is old, GitHub is asked again.
     [ ! -e "$XDG_STATE_HOME/public-privacy-check/o%unknown" ]
+    rm "$XDG_STATE_HOME/public-privacy-check/o%unknown.failed"
   done
+}
+
+@test "a failed visibility lookup is not retried for a while, so offline commits do not wait" {
+  mkrepo o/unknown
+  mkdir -p "$TMP/bin"
+  printf '#!/bin/sh
+: >"%s"
+exit 22
+' "$TMP/curl-ran" >"$TMP/bin/curl"
+  chmod +x "$TMP/bin/curl"
+  PATH="$TMP/bin:$PATH" bash_hook "git commit --allow-empty -m x"
+  [ -e "$TMP/curl-ran" ]
+  rm "$TMP/curl-ran"
+  PATH="$TMP/bin:$PATH" bash_hook "git commit --allow-empty -m y"
+  [ "$status" -eq 0 ]
+  [ ! -e "$TMP/curl-ran" ]
+  # Older than 10 minutes: asked again.
+  touch -t 202001010000 "$XDG_STATE_HOME/public-privacy-check/o%unknown.failed"
+  PATH="$TMP/bin:$PATH" bash_hook "git commit --allow-empty -m z"
+  [ -e "$TMP/curl-ran" ]
 }
 
 @test "an unrelated command never asks the reviewer" {

@@ -150,6 +150,33 @@ ZERO=0000000000000000000000000000000000000000
   [ "$status" -ne 0 ]
 }
 
+@test "push: a commit commit-msg already passed is not judged again; a changed one is" {
+  mkrepo o/pub
+  visibility o pub public
+  printf 'a\n' >"$REPO/a.txt"
+  git -C "$REPO" add a.txt
+  printf 'add a\n\n# the template git adds\n' >"$TMP/msg"
+  run bash -c 'cd "$1" && "$2" commit-msg "$3"' _ "$REPO" "$HOOK" "$TMP/msg"
+  [ "$status" -eq 0 ]
+  git -C "$REPO" commit -q -F "$TMP/msg" --cleanup=strip
+  base=$(git -C "$REPO" rev-parse HEAD~1)
+  rm "$ASKED"
+  pre_push https://github.com/o/pub.git "$(git -C "$REPO" rev-parse HEAD)" "$base"
+  [ "$status" -eq 0 ]
+  [ ! -e "$ASKED" ]
+  # Same tree, another message: never reviewed, so it is read.
+  git -C "$REPO" commit -q --amend -m "add the secretword"
+  pre_push https://github.com/o/pub.git "$(git -C "$REPO" rev-parse HEAD)" "$base"
+  [ "$status" -ne 0 ]
+  # Two commits, one reviewed: only the other one reaches the judge.
+  git -C "$REPO" commit -q --amend -F "$TMP/msg" --cleanup=strip
+  git -C "$REPO" commit -q --allow-empty -m "fix: a typo"
+  pre_push https://github.com/o/pub.git "$(git -C "$REPO" rev-parse HEAD)" "$base"
+  [ "$status" -eq 0 ]
+  grep -q "fix: a typo" "$ASKED"
+  ! grep -q "add a" "$ASKED"
+}
+
 @test "push: what a merge itself wrote, resolving a conflict, is read" {
   mkrepo o/priv
   visibility o pub public

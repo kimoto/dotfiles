@@ -39,6 +39,18 @@ refused() {
   exit 1
 }
 
+# unreviewed <git rev-list range...>: the commits in it that commit-msg has
+# not already passed, newest first, capped like commits_text.
+unreviewed() {
+  local d sha tree msg
+  d=$(reviewed_dir)
+  git rev-list --max-count=100 "$@" 2>/dev/null | while read -r sha; do
+    tree=$(git rev-parse "$sha^{tree}")
+    msg=$(git log -1 --format=%B "$sha")
+    [ -e "$d/$(reviewed_key "$tree" "$msg")" ] || echo "$sha"
+  done
+}
+
 case "${1:-}" in
   commit-msg)
     public_url "$(git remote get-url origin 2>/dev/null)" || exit 0
@@ -50,6 +62,14 @@ case "${1:-}" in
         git diff --cached --no-color --no-ext-diff 2>/dev/null | grep '^[+@]' | section "change to commit"
     )
     privacy_verdict <<<"$text" || refused
+    # Remember what passed, so pre-push does not judge it a second time. A
+    # merge is left out: its staged change was not read here.
+    if [ ! -e "$(git rev-parse --git-path MERGE_HEAD)" ] && tree=$(git write-tree 2>/dev/null); then
+      d=$(reviewed_dir)
+      mkdir -p "$d" && : >"$d/$(reviewed_key "$tree" "$(grep -v '^#' "$2")")"
+      find "$d" -type f -mtime +30 -delete 2>/dev/null
+    fi
+    exit 0
     ;;
   pre-push)
     public_url "${3:-}" || exit 0
@@ -63,8 +83,11 @@ case "${1:-}" in
         # Any remote: a fork's new branch starts from upstream commits others wrote.
         range=("$local_sha" --not --remotes)
       fi
-      commits_text "${range[@]}"
+      unreviewed "${range[@]}"
     done)
+    [ -n "$commits" ] || exit 0
+    # shellcheck disable=SC2086 # one sha per word
+    commits=$(commits_text --no-walk=unsorted $commits)
     [ -n "$commits" ] || exit 0
     section "commits to push" <<<"$commits" | privacy_verdict || refused
     ;;
