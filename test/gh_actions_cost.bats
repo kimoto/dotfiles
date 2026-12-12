@@ -181,3 +181,14 @@ STUB
     [ "$status" -eq 2 ]
     [[ "$output" == *"SINCE must be YYYY-MM-DD"* ]]
 }
+
+@test "forecast: a pace that dropped is projected from the last week, not the month average" {
+    # Heavy early, light since: the month average (170/day) would warn at 170%,
+    # but the last days run at 20/day, so the month ends near 760.
+    usage_items secret-app:01:400 secret-app:02:400 secret-app:03:20 secret-app:04:20 secret-app:05:20 \
+        secret-app:06:20 secret-app:07:20 secret-app:08:20 secret-app:09:20 secret-app:10:20
+    GH_ACTIONS_COST_TODAY=2030-04-11 run "$SCRIPT" forecast someone
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"status: ok"* ]]
+    [[ "$output" == *"last 7 days 20/day"* ]]
+}
