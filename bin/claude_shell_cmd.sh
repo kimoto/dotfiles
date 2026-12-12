@@ -66,7 +66,8 @@ shell_cmd_drop_heredocs() {
       # A here-string is not a here-document, and nor is a shift: past ((
       # or let, nothing on the line is read for one.
       gsub(/<<</, "", s)
-      # An escaped < is a literal one.
+      # An escaped < is a literal one; an escaped backslash is not an escape.
+      gsub(/\\\\/, "", s)
       gsub(/\\</, "", s)
       sub(/\(\(.*/, "", s)
       sub(/(^|[;&|( \t])let[ \t].*/, "", s)
