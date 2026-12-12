@@ -93,6 +93,8 @@ transcripts or a cloud session's events. Its output quotes the start of each
 message, so it goes to private places only.
 `ai-usage-loop` reads it for a real example before acting on a weekly number,
 since anyone holding the intake token can move those numbers.
+Its verdicts go to the project memory's `ai-usage-loop.md`, never to the PR:
+a verdict only tells the next run what was already judged.
 
 ## Trends
 
