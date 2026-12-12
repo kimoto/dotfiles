@@ -63,6 +63,8 @@ exported ANTHROPIC_API_KEY also switches Claude Code to API billing.
 With no key in the Keychain, the sign-in `ant auth login` left on disk is used
 instead, for Anthropic's own API only: the sign-in's token never goes to a
 custom endpoint. The gear's ブラウザでサインイン runs it (--sign-in).
+auth = "sign-in" in config.toml (the gear's 認証: OAuth) uses the sign-in even
+with a key in the Keychain, so switching back and forth never deletes the key.
 
 Optional: extra instructions (a glossary, a register) in
 ~/.local/share/desktop-translate/instructions.txt are appended to the system
@@ -247,6 +249,11 @@ def load_config() -> dict:
         fail(f"provider は {' か '.join(PROVIDERS)} です（{CONFIG}）。")
     if config["provider"] == "openai" and not config.get("model"):
         fail(f'provider = "openai" には model が要ります（{CONFIG}）。')
+    config.setdefault("auth", "")
+    if config["auth"] not in AUTHS:
+        fail(f'auth は "sign-in" か、書かないかです（{CONFIG}）。')
+    if config["auth"] == "sign-in" and not can_sign_in(config):
+        fail(f'auth = "sign-in" は Anthropic・endpoint 空欄のときだけ使えます（{CONFIG}）。')
     config.setdefault("language", DEFAULT_LANGUAGE)
     # A TOML list or table cannot be looked up in a dict at all: type first.
     if not isinstance(config["language"], str) or config["language"] not in LANG_NAMES:
@@ -318,7 +325,10 @@ def has_key(provider: str) -> bool:
 
 
 # The popup's settings form: these keys only, each left out to take the default.
-SETTINGS_KEYS = ("provider", "base_url", "model", "language")
+SETTINGS_KEYS = ("provider", "base_url", "model", "language", "auth")
+# auth = "sign-in" uses the ant sign-in even with a key in the Keychain, so switching to it never
+# means deleting the key. Unset, a stored key wins and the sign-in only stands in for a missing one.
+AUTHS = ("", "sign-in")
 # What else decides those, for the form to show: the model variable wins over
 # the file (model_for), and each SDK reads its base URL variable when the file
 # names none.
@@ -347,8 +357,8 @@ def current_settings() -> dict:
         config = {}  # the form can still write a fresh one; a run says what is wrong
     settings = {k: str(config.get(k, "")) for k in SETTINGS_KEYS}
     settings["keys"] = {p: has_key(p) for p in PROVIDERS}
-    # The SDK import this takes (a few tenths of a second) is paid only by a form with no key stored.
-    settings["signed_in"] = not settings["keys"]["anthropic"] and signed_in() is not None
+    # Whether a sign-in is there, used or not: the form names its button and the PAT/OAuth choice from it.
+    settings["signed_in"] = signed_in() is not None
     settings["default_model"] = ANTHROPIC_MODEL
     # [code, label, the counterpart's label], so the form's hint says what instruction() does.
     settings["languages"] = [[code, label, LANGUAGES[counterpart(code)][1]] for code, (_, label) in LANGUAGES.items()]
@@ -423,6 +433,10 @@ def save_settings(form: dict) -> None:
         values["language"] = ""
     if values["base_url"]:
         check_endpoint(values["base_url"])
+    if values["auth"] not in AUTHS:
+        fail('auth は "sign-in" か空欄です。')
+    if values["auth"] and not can_sign_in(values):
+        fail("OAuth（ant のサインイン）は Anthropic・endpoint 空欄のときだけ使えます。")
     if key and not KEY_PATTERN.fullmatch(key):
         fail("PAT に使えない文字が入っています（英数字と . _ ~ + / = : - だけ）。")
     saved = current_settings()
@@ -431,7 +445,9 @@ def save_settings(form: dict) -> None:
     # cannot send the key somewhere new.
     moved = (provider, values["base_url"]) != (saved["provider"] or "anthropic", saved["base_url"])
     # Only with no key stored: a stored key would be what goes to the new address.
-    sign_in = not key and not has_key(provider) and can_sign_in(values) and signed_in() is not None
+    # With auth = sign-in the stored key is not sent at all, so it moves nowhere.
+    sign_in = (values["auth"] == "sign-in" and not key) or \
+        (not key and not has_key(provider) and can_sign_in(values) and signed_in() is not None)
     if not key and moved and not sign_in:
         fail("API か endpoint を変えるときは、PAT も入れ直してください。")
     if not key and not has_key(provider) and not sign_in:
@@ -495,9 +511,8 @@ def sign_in() -> str:
         fail("サインインできませんでした。" + (f"\n{reason}" if reason else ""))
     if signed_in() is None:
         fail("ant はサインインを終えましたが、ここからは読めませんでした。ターミナルで ant auth status を確かめてください。")
-    if settings["keys"]["anthropic"]:
-        return ("サインインしました。ただし Keychain のキーが優先されます。サインインを使うなら、ターミナルで:\n"
-                f"security delete-generic-password -s {KEYCHAIN_SERVICE} -a anthropic")
+    if settings["keys"]["anthropic"] and settings["auth"] != "sign-in":
+        return "サインインしました。Keychain の PAT が残っているので、使うなら認証を OAuth にして保存してください。"
     return "サインインしました。PAT なしで使えます。"
 
 
@@ -616,9 +631,15 @@ def connect(config: dict):
         import openai
         return openai.OpenAI(api_key=api_key("openai"), base_url=config.get("base_url"))
     import anthropic
-    key = stored_key("anthropic")
-    sign_in = not key and can_sign_in(config)
-    profile = signed_in() if sign_in else None
+    if config.get("auth") == "sign-in":
+        key, sign_in = "", True
+        profile = signed_in()
+        if not profile:
+            fail("ant のサインインがありません。歯車の「ブラウザでサインイン」を押すか、ターミナルで ant auth login。")
+    else:
+        key = stored_key("anthropic")
+        sign_in = not key and can_sign_in(config)
+        profile = signed_in() if sign_in else None
     if profile:
         # An explicit profile: the SDK then takes no key or token from the
         # environment. Its endpoint it still would, which can_sign_in ruled out.
@@ -674,8 +695,7 @@ def drop_key_hint(sdk) -> str:
     sign-in could replace has to be taken out of the way."""
     if sdk.__name__ != "anthropic" or not can_sign_in(load_config()) or not signed_in():
         return ""
-    return ("\n\nant のサインインを使うなら、Keychain のキーを消してください:\n"
-            f"security delete-generic-password -s {KEYCHAIN_SERVICE} -a anthropic")
+    return "\n\nant のサインインを使うなら、歯車の認証を OAuth にして保存してください。"
 
 
 @contextlib.contextmanager
