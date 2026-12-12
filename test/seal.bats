@@ -153,7 +153,20 @@ teardown() {
   [ "$status" -eq 0 ]
   echo edited >"$TMP/work/album/a.mp4"
   run "$SCRIPT" --open "$TMP/work/album.tar.age"
+  [ "$status" -eq 1 ]
+  [ "$(cat "$TMP/work/album/a.mp4")" = edited ]
+}
+
+@test "--open exits 1 when a kept file differs, and still unpacks the rest" {
+  run "$SCRIPT" "$TMP/work/album"
   [ "$status" -eq 0 ]
+  echo edited >"$TMP/work/album/a.mp4"
+  rm "$TMP/work/album/inner/b.jpg"
+  run "$SCRIPT" --open "$TMP/work/album.tar.age"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"opened: "* ]]
+  [[ "$output" == *"changed ("*"sha256): album/a.mp4"* ]]
+  [ "$(cat "$TMP/work/album/inner/b.jpg")" = two ]
   [ "$(cat "$TMP/work/album/a.mp4")" = edited ]
 }
 
@@ -332,7 +345,7 @@ teardown() {
   rm "$TMP/work/album/inner/b.jpg"
   echo new >"$TMP/work/album/c.txt"
   run "$SCRIPT" --open "$TMP/work/album.tar.age"
-  [ "$status" -eq 0 ]
+  [ "$status" -eq 1 ]
   [[ "$output" == *"differs from the sealed list"* ]]
   [[ "$output" == *"changed (size, mtime, sha256): album/a.mp4"* ]]
   [[ "$output" == *"not in the sealed list: album/c.txt"* ]]

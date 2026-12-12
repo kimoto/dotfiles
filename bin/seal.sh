@@ -18,8 +18,8 @@
 # The archive carries a contents list (each file's size, mtime and sha256)
 # inside the encryption, so file names never sit beside it in the clear.
 # --open compares what is on disk afterwards with that list and names each
-# file that differs; a file kept because it was already there is one. The
-# exit status stays 0 for a difference: the open itself worked.
+# file that differs; a file kept because it was already there is one. Any
+# difference exits 1 once all is unpacked; an archive with no list exits 0.
 #
 # --public-only trusts age and checks only what can be checked without
 # decrypting: age and tar succeeded and the file starts with age's header. It
@@ -251,11 +251,14 @@ open_sealed() {
     fi
     wait
     echo "opened: $file -> $dir (tar sha256 $(cat "$t/hash"))"
-    report_contents "$t/$list_member" "$dir"
+    local differs=0
+    report_contents "$t/$list_member" "$dir" || differs=1
     rm -rf "$t"
+    return "$differs"
 }
 
-# Compares what DIR now holds with the contents list sealed in the archive.
+# Compares what DIR now holds with the contents list sealed in the archive;
+# returns 1 if anything differs, so a script calling --open can tell.
 report_contents() {
     local sealed="$1" dir="$2" base n
     if [ ! -s "$sealed" ]; then
@@ -270,6 +273,7 @@ report_contents() {
     else
         echo "contents: $dir differs from the sealed list:"
         cat "$sealed.diff"
+        return 1
     fi
 }
 
