@@ -102,10 +102,13 @@ forecast() {
             | ($proj * 100 / $included) as $pct
             | [
                 "used \($used | floor) of \($included) private minutes"
-                    + " (full days: \($full_days), month avg \($avg_day | floor)/day, last \($win) days \($per_day | floor)/day)",
+                    + " (full days: \($full_days), month avg \($avg_day | floor)/day,"
+                    + " last \($win) days \($per_day | floor)/day)",
                 "projected month-end: \($proj | floor) (\($pct | floor)% of included)",
                 (if $proj > $included then
-                    "projected to run out on day \((if $per_day > 0 then $full_days + (($included - $done) / $per_day) else $full_days end) | ceil) of \($days_in_month)"
+                    (if $per_day > 0 then $full_days + (($included - $done) / $per_day) else $full_days end
+                        | ceil) as $out_day
+                    | "projected to run out on day \($out_day) of \($days_in_month)"
                  else empty end),
                 "top repos (projected):",
                 ($items | map(select(.day < $today)) | group_by(.repo)
