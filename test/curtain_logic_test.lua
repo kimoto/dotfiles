@@ -287,6 +287,7 @@ eq("nudge: hint while the key is new", N.should_hint(nil), true)
 eq("nudge: hint until the limit", N.should_hint(N.LIMIT - 1), true)
 eq("nudge: no hint once the key is a habit", N.should_hint(N.LIMIT), false)
 eq("nudge: text", N.hint_text("Caps Lock+T"), "次は Caps Lock+T")
+eq("nudge: sits at the bottom edge, apart from the centred plain alerts", N.STYLE.atScreenEdge, 2)
 
 if fails > 0 then os.exit(1) end
 print("ok")

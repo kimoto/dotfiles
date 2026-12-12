@@ -39,6 +39,20 @@ end
 
 function M.hint_text(key) return "次は " .. key end
 
+-- A hint drawn like the plain centred alerts reads as "config reloaded" and is skimmed past, so it
+-- gets its own look: small, low on the screen, and coloured like a key cap.
+M.STYLE = {
+   atScreenEdge = 2,
+   textSize = 22,
+   radius = 10,
+   padding = 14,
+   strokeWidth = 2,
+   strokeColor = { white = 1, alpha = 0.9 },
+   fillColor = { red = 0.12, green = 0.32, blue = 0.62, alpha = 0.92 },
+   textColor = { white = 1, alpha = 1 },
+   fadeInDuration = 0.1,
+}
+
 local function file() return M.dir .. "/counts.tsv" end
 
 local function load()
@@ -71,7 +85,7 @@ end
 -- Returns true when the hint was shown, so a caller can log it and see whether hints still show.
 function M.slow(id, key, limit)
    if not M.should_hint(load()[id], limit) then return false end
-   if hs and hs.alert then hs.alert.show(M.hint_text(key), M.SECONDS) end
+   if hs and hs.alert then hs.alert.show(M.hint_text(key), M.STYLE, hs.screen.mainScreen(), M.SECONDS) end
    return true
 end
 
