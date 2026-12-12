@@ -66,7 +66,11 @@ hs.hotkey.bind({"ctrl"}, "3", function()
    -- With no window open, a hide would change nothing on screen, so open one.
    if front and front:bundleID() == claudeBundleID and front:mainWindow() then
       front:hide()
-   elseif not hs.application.launchOrFocusByBundleID(claudeBundleID) then
+   elseif hs.application.launchOrFocusByBundleID(claudeBundleID) then
+      -- Read by an optional usage logger loaded from ~/.hammerspoon.local, so
+      -- it can tell this key from other ways the app came forward.
+      appHotkeyAt = { app = "Claude", at = hs.timer.secondsSinceEpoch() }
+   else
       hs.alert.show("Claude app not found: " .. claudeBundleID)
    end
 end)
