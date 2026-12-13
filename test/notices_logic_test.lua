@@ -146,6 +146,13 @@ eq("pending: missing", L.pending_count(nil, nil, T), nil)
 
 eq("object step: title", L.step_from_object({ title = "do the thing", why = "x" }).text, "do the thing")
 eq("object step: no title", L.step_from_object({ why = "x" }), nil)
+-- A present or a surprise is shown to the room only as a stand-in, never as its title.
+eq("private: present title is masked", L.step_from_object({ title = "クリスマスの買い物" }).text, L.PRIVATE_NOTE)
+eq("private: plain file is masked", L.next_step("Buy a birthday gift\napp=Safari\n").text, L.PRIVATE_NOTE)
+eq("private: case does not hide it", L.next_step("XMAS order").text, L.PRIVATE_NOTE)
+eq("private: morning card too", L.card_from_object({ title = "Wrap a present", minutes = 15 }),
+   "急ぎ: " .. L.PRIVATE_NOTE .. "（15分）")
+eq("private: ordinary title stays", L.next_step("資料を送る").text, "資料を送る")
 eq("object step: not a table", L.step_from_object("x"), nil)
 
 -- Card from the curtain's next-task object: the task and the waiting-card count.
