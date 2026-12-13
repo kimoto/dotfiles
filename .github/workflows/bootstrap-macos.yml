@@ -66,6 +66,12 @@ jobs:
             'Brewfile.extra', 'Brewfile.macos') }}-v2
           restore-keys: ${{ steps.image.outputs.os }}-brew-dl-
 
+      # The cache is for bottles and casks, not Homebrew's index of them. `brew
+      # bundle` reads a cached index without refreshing it, so a cask added to
+      # Homebrew after that cache was saved reads as "No Cask with this name".
+      - name: Drop the cached Homebrew index
+        run: rm -rf ~/Library/Caches/Homebrew/api
+
       - name: Restore tmux plugins
         id: cache-tmux-plugins
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
