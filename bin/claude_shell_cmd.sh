@@ -132,3 +132,78 @@ git_config_hook_runs() {
   done < <(git -C "$1" config --get-regexp '^hook\..*\.command$' 2>/dev/null | grep -F "$2")
   return 1
 }
+
+
+# unquote: stdin with a quote taken off each end.
+unquote() { sed -E "s/^['\"]//; s/['\"]\$//"; }
+
+# resolve <p>: a path as the shell would read it, as far as a hook can: ~ and $HOME expand,
+# any other variable leaves it unknown (empty).
+resolve() {
+  local p=$1
+  # shellcheck disable=SC2016 # matching the literal text $HOME
+  case $p in
+    '~' | '$HOME' | '${HOME}') p=$HOME ;;
+    \~/*) p="$HOME/${p#\~/}" ;;
+    '$HOME/'*) p="$HOME/${p#\$HOME/}" ;;
+    '${HOME}/'*) p="$HOME/${p#\$\{HOME\}/}" ;;
+  esac
+  case $p in *'$'*) return ;; esac
+  printf '%s' "$p"
+}
+
+# walk <dir> <p>: dir after a cd or git -C to p: an absolute p replaces it, a relative one is
+# taken from it, and one resolve cannot read leaves it as it was. Absolute is
+# /… or, on Windows, a drive: C:/… or C:\….
+walk() {
+  local p
+  p=$(resolve "$2")
+  case $p in
+    '') printf '%s' "$1" ;;
+    /* | [A-Za-z]:[/\\]*) printf '%s' "$p" ;;
+    *) printf '%s/%s' "$1" "$p" ;;
+  esac
+}
+
+# shell_mask_quoted: stdin with the blanks and ; & | inside each quoted
+# string swapped for control bytes, quotes kept: a quoted path stays one word,
+# and a commit message that names git commit or cd no longer reads as one.
+# shell_unmask turns them back.
+shell_mask_quoted() {
+  awk '{
+    out = ""; q = ""
+    for (i = 1; i <= length($0); i++) {
+      c = substr($0, i, 1)
+      if (q == "") { if (c == "\047" || c == "\"") q = c }
+      else if (c == q) q = ""
+      else if (c == " ") c = "\001"
+      else if (c == "\t") c = "\002"
+      else if (c == ";") c = "\003"
+      else if (c == "&") c = "\004"
+      else if (c == "|") c = "\005"
+      out = out c
+    }
+    print out
+  }'
+}
+shell_unmask() { tr '\001\002\003\004\005' ' \t;&|'; }
+
+# git_sub_dir <command> <cwd> <sub>: the directory the command's last git <sub>
+# (a regex: commit, push) runs in: the last cd before it, then its own -C, each
+# taken from the one before. The cwd when it names neither.
+git_sub_dir() {
+  local cmd dir=$2 before cd_dir c_dir word="[^[:space:];&|]+"
+  local re="^(.*)git([[:space:]][^;&|]*)?[[:space:]]($3)([[:space:];&|)]|\$)"
+  cmd=$(shell_mask_quoted <<<"$1")
+  cmd=${cmd//$'\n'/; }
+  if [[ $cmd =~ $re ]]; then
+    before=${BASH_REMATCH[1]}
+    cd_dir=$(printf '%s' "$before" | grep -oE "(^|[;&|])[[:space:]]*cd[[:space:]]+$word" | tail -n 1 |
+      sed -E 's/^[;&|]?[[:space:]]*cd[[:space:]]+//' | unquote | shell_unmask)
+    dir=$(walk "$dir" "$cd_dir")
+    c_dir=$(printf '%s' "${BASH_REMATCH[0]#"$before"}" | grep -oE "git[[:space:]]+-C[[:space:]]+$word" |
+      head -n 1 | sed -E 's/^git[[:space:]]+-C[[:space:]]+//' | unquote | shell_unmask)
+    dir=$(walk "$dir" "$c_dir")
+  fi
+  printf '%s\n' "${dir:-.}"
+}
