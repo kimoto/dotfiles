@@ -72,7 +72,7 @@
         ]
       },
       {
-        "matcher": "mcp__hearthbot__(post_message|edit_message|request_decision)",
+        "matcher": "mcp__.*__(post_message|edit_message|request_decision)",
         "hooks": [
           {
             "type": "command",
