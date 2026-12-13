@@ -117,6 +117,7 @@ _Source: `Brewfile.macos`._
 | `nikitabobko/tap/aerospace` | AeroSpace is an i3-like tiling window manager for macOS |
 | [raycast](https://formulae.brew.sh/cask/raycast) | Control your tools with a few keystrokes |
 | [rectangle](https://formulae.brew.sh/cask/rectangle) | Move and resize windows using keyboard shortcuts or snap areas |
+| [rex-app](https://formulae.brew.sh/cask/rex-app) | Terminal multiplexer with persistent sessions |
 
 ## Linux
 

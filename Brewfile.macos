@@ -38,3 +38,7 @@ cask "nikitabobko/tap/aerospace"
 cask "raycast"
 # Move and resize windows using keyboard shortcuts or snap areas
 cask "rectangle"
+# On trial beside ghostty: the same libghostty core, with tmux-style sessions
+# and agent status built in. Proprietary but free; drop it if the trial ends.
+# Terminal multiplexer with persistent sessions
+cask "rex-app"
