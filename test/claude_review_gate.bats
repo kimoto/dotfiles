@@ -727,3 +727,78 @@ A
 text"
   [ -z "$output" ]
 }
+
+# A # inside a quote that runs over several lines is text, so the << after it
+# still opens a here-document, and a << inside such a quote opens none.
+@test "a quote over several lines decides what is a comment and what is a here-document" {
+  forget_stops
+  pre_bash "echo \"a
+b # c\" <<EOF
+git push -u origin feat/x
+EOF"
+  [ -z "$output" ]
+  forget_stops
+  pre_bash "gh issue comment 1 --body \"see
+<<EOF\"
+git push -u origin feat/x
+EOF"
+  [ "$(decision)" = deny ]
+}
+
+# A backslash before a line break joins the two lines with nothing between.
+@test "a push continued over a line break is still a push" {
+  for c in "git \\
+push -u origin feat/x" "git pu\\
+sh -u origin feat/x"; do
+    forget_stops
+    pre_bash "$c"
+    [ "$(decision)" = deny ] || { echo "passed: $c"; false; }
+  done
+  mkdir "$TMP/elsewhere"
+  forget_stops
+  pre_bash "cd $REPO && \\
+  git push -u origin feat/x" "$TMP/elsewhere"
+  [ "$(decision)" = deny ]
+}
+
+# What the shell runs is a push however its words are quoted, and a
+# substitution runs its own command.
+@test "a push spelled with quotes or inside a substitution is still a push" {
+  for c in "git 'push' -u origin feat/x" "g\"it\" push -u origin feat/x" \
+    "echo \"\$(git push -u origin feat/x)\"" "echo \`git push -u origin feat/x\`" \
+    "if true; then git push -u origin feat/x; fi"; do
+    forget_stops
+    pre_bash "$c"
+    [ "$(decision)" = deny ] || { echo "passed: $c"; false; }
+  done
+}
+
+# Text that names a push is not one, wherever its quotes put the blanks.
+@test "a push named only in quoted text is not a push" {
+  for c in "echo 'git push -u origin feat/x'" "git commit -m \"run git push
+later\"" "echo git\\ push"; do
+    forget_stops
+    pre_bash "$c"
+    [ -z "$output" ] || { echo "stopped: $c"; false; }
+  done
+}
+
+# A refspec, a redirect, an arithmetic loop or an expansion around a push does
+# not hide it.
+@test "a push with a redirect, a substituted branch or arithmetic before it is still a push" {
+  for c in 'git push -u origin "$(git branch --show-current)"' "git push 2>&1" "git push >/dev/null" \
+    "for ((i=1; i<=1<<3; i++)); do :; done
+git push -u origin feat/x" 'echo ${x:-"}"} ; git push -u origin feat/x ; echo "a"' "((git push -u origin feat/x) )" \
+    "echo \$((git push -u origin feat/x) )" 'git pu"sh" -u origin feat/x' "git &>/dev/null push"; do
+    forget_stops
+    pre_bash "$c"
+    [ "$(decision)" = deny ] || { echo "passed: $c"; false; }
+  done
+  for c in '$r = @(git push -u origin feat/x)' "echo 'x’; git push -u origin feat/x; echo ’y'" \
+    'git pu`
+sh -u origin feat/x'; do
+    forget_stops
+    TOOL=PowerShell pre_bash "$(printf "$c")"
+    [ "$(decision)" = deny ] || { echo "passed: $c"; false; }
+  done
+}

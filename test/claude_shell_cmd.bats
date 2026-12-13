@@ -1,0 +1,173 @@
+#!/usr/bin/env bats
+
+# Tests for bin/claude_shell_cmd.sh: shell_cmd_read prints a command as the
+# shell reads it, one line, with the words git and gh will get. In the output
+# here a blank that quoting kept in a word shows as _, and any other
+# character quoting made text, as ~.
+
+setup() {
+  REPO_ROOT="$(cd "$BATS_TEST_DIRNAME/.." && pwd)"
+  # shellcheck source=/dev/null
+  . "$REPO_ROOT/bin/git_fixture_helpers.sh"
+  # Nothing here runs git, but the commands read do name it.
+  isolate_git_env
+  # shellcheck source=/dev/null
+  . "$REPO_ROOT/bin/claude_shell_cmd.sh"
+}
+
+# read_as <expected> <command> [tool]
+read_as() {
+  local got
+  got=$(shell_cmd_read "${3:-Bash}" "$2" | tr '\037\036' '_~')
+  [ "$got" = "$1" ] || { printf 'command:  %s\nexpected: %s\ngot:      %s\n' "$2" "$1" "$got"; return 1; }
+}
+
+@test "quotes and escapes are resolved, and a quoted blank keeps a word whole" {
+  read_as "git push -u origin x" "git 'pu'sh -u origin \"x\""
+  read_as "gh api x --field=t=a_b" "gh api x '--field=t=a b'"
+  read_as "echo git_push" 'echo git\ push'
+  read_as "echo a~b" "echo 'a;b'"
+}
+
+@test "a backslash before a line break leaves nothing behind" {
+  read_as "gh api x -f a=b" $'gh api x -\\\nf a=b'
+  read_as "git push" $'git \\\npush'
+  read_as "echo a~" $'echo "a\\\n;"'
+}
+
+@test "a substitution keeps a \$ in its word, and its commands run first" {
+  read_as "( echo POST ) ; gh api x -X \$~" 'gh api x -X "$(echo POST)"'
+  read_as "( git push ) ; echo \$~" 'echo `git push`'
+  read_as "( ( git push ) ; echo \$~ ) ; echo \$~" 'echo $(echo $(git push))'
+  read_as "( git push ) ; diff ~ y" 'diff <(git push) y'
+  read_as "echo \$~ ; git push" 'echo $(( (1<<n) + 1 )); git push'
+  read_as "~ ; git push" '(( x << 2 )); git push'
+}
+
+@test "a \$ that quoting made text is not an expansion" {
+  read_as "gh api x --jq ~ENV.X" "gh api x --jq '\$ENV.X'"
+  read_as "echo ~HOME \$HOME" "echo \\\$HOME \"\$HOME\""
+}
+
+@test "a comment is gone, and a # inside a word or a quote is not one" {
+  read_as "echo a" "echo a # git push"
+  read_as "echo a#b \${#x}" 'echo a#b ${#x}'
+  read_as "echo a_b_#_c" $'echo "a\nb # c"'
+}
+
+@test "a here-document body is gone, and what follows it is read" {
+  read_as "cat << A << B ; git push -u" $'cat <<A <<"B"\ngit push\nA\ngh pr\nB\ngit push -u'
+  read_as "cat <<- EOF ; echo after" $'cat <<-EOF\n\tgit push\n\tEOF\necho after'
+  read_as "echo a_b_#_c << EOF ; echo after" $'echo "a\nb # c" <<EOF\ngit push\nEOF\necho after'
+  read_as "gh issue comment 1 --body see_~~EOF ; git push ; EOF" \
+    $'gh issue comment 1 --body "see\n<<EOF"\ngit push\nEOF'
+  read_as "cat \\ << EOF" $'cat \\\\<<EOF\ngit push\nEOF'
+  read_as "echo ~ <EOF ; git push" $'echo \\<<EOF\ngit push'
+}
+
+@test "an expanded here-document body still runs its substitutions" {
+  read_as "( git push ) ; cat << EOF" $'cat <<EOF\n$(git push)\nEOF'
+  read_as "cat << EOF" $'cat <<\'EOF\'\n$(git push)\nEOF'
+}
+
+@test "after a keyword the next word starts a command" {
+  read_as "if ; true ; then ; git push ; fi" "if true; then git push; fi"
+  read_as "echo if then" "echo if then"
+}
+
+@test "a quote that never closes hides nothing after it" {
+  read_as "echo \" ; git push" $'echo "\ngit push'
+  read_as "echo ' ; git push" $'echo \'\ngit push'
+}
+
+@test "PowerShell: a backtick escapes, a backslash does not, and names ignore case" {
+  read_as "echo C:\\temp\\ ; gh issue create" 'echo "C:\temp\"; gh issue create' PowerShell
+  read_as "git push origin feat/x" $'git push origin `\nfeat/x' PowerShell
+  read_as "git push ; cd C:\\x ; git push" 'g`it pu`sh; Set-Location -Path C:\x; Git push' PowerShell
+  read_as "& git push" "& 'C:\\Program Files\\Git\\cmd\\git.exe' push" PowerShell
+  read_as "echo it's_a ; git push" "echo 'it''s a'; git push" PowerShell
+  read_as "echo a\"b" 'echo "a`"b"' PowerShell
+}
+
+@test "PowerShell: comments, here-strings and subexpressions" {
+  read_as "echo a" 'echo a # git push' PowerShell
+  read_as "echo a" $'<# git push\n#> echo a' PowerShell
+  read_as "echo git_push_x ; git commit" $'echo @\'\ngit push x\n\'@\ngit commit' PowerShell
+  read_as "( git push ) ; echo \$~" 'echo "$(git push)"' PowerShell
+}
+
+@test "the shell reads what looks like arithmetic or a brace as it does" {
+  read_as "echo \${x:-~}~} ; git push" 'echo ${x:-"}"} ; git push'
+  read_as "( ( git push ) )" '((git push) )'
+  read_as "for ~ ; do ; : ; done ; git push" $'for ((i=1; i<=1<<3; i++)); do :; done\ngit push'
+  read_as "( git push ) ; echo \$~" 'echo $(( $(git push) ))'
+  read_as "( git push ) ; for ~ ; do ; : ; done" 'for ((i=$(git push); i<1; i++)); do :; done'
+  read_as "( git push ) ; echo \${x:-\$~git_push~}" 'echo ${x:-$(git push)}'
+  read_as "( git push ) ; \$r = \$~" '$r = @(git push)' PowerShell
+  read_as "echo a ; git push ; b" "$(printf "echo 'a\342\200\233 ; git push ; \342\200\233b'")" PowerShell
+  read_as "echo x ; git push ; echo y" "$(printf "echo 'x\342\200\231; git push; echo \342\200\231y'")" PowerShell
+}
+
+@test "a redirection is one word, never a separator" {
+  read_as "git push 2>&1 | tail" 'git push 2>&1 | tail'
+  read_as "git push >/dev/null 2>err &>>log ; echo" 'git push > /dev/null 2>err &>>log; echo'
+  read_as "git push 2>&1 *>x" 'git push 2>&1 *> x' PowerShell
+}
+
+# sub_dir_is <expected> <command>: where the command's git push runs, from
+# $W, a repo that holds every directory named here.
+sub_dir_is() {
+  local got
+  got=$(git_sub_dir "$(shell_cmd_read Bash "$2")" "$W" push)
+  [ "$got" = "$1" ] || { printf 'command: %s\nexpected: %s\ngot: %s\n' "$2" "$1" "$got"; return 1; }
+}
+
+@test "the directory of a git command follows cd and -C as the shell and git do" {
+  W="$BATS_TEST_TMPDIR/w"
+  git init -q "$W"
+  mkdir -p "$W/my repo" "$W/x" "$W/r/sub" "$W/h"
+  HOME="$W/h"
+  sub_dir_is "$W/my repo" "cd \"$W/my repo\" && git push"
+  sub_dir_is "$W/h" 'cd && git push'
+  sub_dir_is "$W/x" "cd -- $W/x && git push"
+  sub_dir_is "$W" 'cd - && git push'
+  sub_dir_is "$W/r/sub" "git -c a=b -C $W/r -C sub push"
+  sub_dir_is "$W/my repo" "git -C 'my repo' push"
+  sub_dir_is "$W/x" "git &>/dev/null -C x push"
+  sub_dir_is "$W/x" "cd -P $W/x; git commit -m \"cd /\"; git push"
+  sub_dir_is "$W/x" "{ cd $W/x; } && git push"
+  sub_dir_is "$W/new" "git init $W/new && git -C $W/new push"
+}
+
+# A cd the shell does not run here, or one that leaves every repo, is not
+# followed: the hooks judge cwd rather than nothing.
+@test "a cd in a subshell, a pipeline or another command, or one that fails, keeps cwd" {
+  W="$BATS_TEST_TMPDIR/w"
+  git init -q "$W"
+  mkdir -p "$W/x"
+  for c in "(make && cd $W/x); git push" "cd $W/x | cat; git push" "cd $W/x & git push" \
+    "cdk synth && git push" "cd /nonexistent; git push" "echo | cd $W/x; git push" \
+    "case a in a) :;; esac; (cd $W/x); git push"; do
+    sub_dir_is "$W" "$c"
+  done
+}
+
+@test "a word quoted inside another word does not start one" {
+  ! git_hooks_tampered "$(shell_cmd_read Bash 'git commit -m "Bump env"')"
+  git_hooks_tampered "$(shell_cmd_read Bash 'env X=1 git commit -m x')"
+}
+
+# Every hook reads every shell call through this; a long here-document body,
+# as a PR body often is, must not make a call wait (latency.md). Timed in CPU
+# seconds, which a busy machine does not stretch.
+@test "a 20 KB command is read in well under a second" {
+  local body out cpu
+  body=$(seq 1 400 | sed 's/^/line of text with "quotes" and $vars /')
+  out=$({ TIMEFORMAT='%U %S'; time shell_cmd_read Bash "cat >b.md <<'EOF'
+$body
+EOF
+gh pr view --json body" >"$BATS_TEST_TMPDIR/out"; } 2>&1)
+  [ "$(cat "$BATS_TEST_TMPDIR/out")" = "cat >b.md << EOF ; gh pr view --json body" ]
+  cpu=$(awk '{ print ($1 + $2 < 0.5) }' <<<"$out")
+  [ "$cpu" = 1 ]
+}

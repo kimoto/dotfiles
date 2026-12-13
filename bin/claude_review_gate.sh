@@ -94,8 +94,9 @@ payload=$(cat)
 # PR create.
 # shellcheck source=bin/claude_shell_cmd.sh
 . "${0%/*}/claude_shell_cmd.sh" || exit 1
+shell_cmd_squeeze "$payload"
 shopt -s nocasematch
-case "${payload//\`/}" in
+case "$REPLY" in
   *create_pull_request* | *push* | *pr*create*) ;;
   *) exit 0 ;;
 esac
@@ -135,43 +136,10 @@ skill_ref() {
   printf 'the review-branch skill (%s)' "$f"
 }
 
-# Lines come through jq as \x1f, as read takes one line per field. The gate
-# reads a line break as "; ", once here-document bodies are gone.
+# Lines come through jq as \x1f, as read takes one line per field.
 cmd=${cmd//$'\x1f'/$'\n'}
-[ "$tool" != Bash ] || cmd=$(shell_cmd_drop_heredocs <<<"$cmd")
-cmd=${cmd//$'\n'/; }
-cmd=$(shell_cmd_plain "$tool" "$cmd")
-bare=$(printf '%s' "$cmd" | sed -E "s/'[^']*'//g; s/\"[^\"]*\"//g")
+cmd=$(shell_cmd_read "$tool" "$cmd")
 starts='(^|[;&|(]|&&|\|\|)[[:space:]]*([A-Za-z_][A-Za-z0-9_]*=[^[:space:]]*[[:space:]]+)*'
-unquote() { sed -E "s/^['\"]//; s/['\"]\$//"; }
-
-# A path as the shell would read it, as far as a hook can: ~ and $HOME expand,
-# any other variable leaves it unknown (empty).
-resolve() {
-  local p=$1
-  # shellcheck disable=SC2016 # matching the literal text $HOME
-  case $p in
-    '~' | '$HOME' | '${HOME}') p=$HOME ;;
-    \~/*) p="$HOME/${p#\~/}" ;;
-    '$HOME/'*) p="$HOME/${p#\$HOME/}" ;;
-    '${HOME}/'*) p="$HOME/${p#\$\{HOME\}/}" ;;
-  esac
-  case $p in *'$'*) return ;; esac
-  printf '%s' "$p"
-}
-
-# dir after a cd or git -C to p: an absolute p replaces it, a relative one is
-# taken from it, and one resolve cannot read leaves it as it was. Absolute is
-# /… or, on Windows, a drive: C:/… or C:\….
-walk() {
-  local p
-  p=$(resolve "$2")
-  case $p in
-    '') printf '%s' "$1" ;;
-    /* | [A-Za-z]:[/\\]*) printf '%s' "$p" ;;
-    *) printf '%s/%s' "$1" "$p" ;;
-  esac
-}
 
 # Lines a push may carry past the last review before it is stopped again. A
 # CI fix fits; a new piece of work does not. 50 would have stopped a third of
@@ -229,30 +197,25 @@ judge_branch() {
 # such as sudo or bash -c is not followed: the gate stops forgetting, not
 # evasion.
 push_gate() {
-  local dir=$cwd pre cd_dir c_dir w skip=0 tags=0 src b i
-  local re='^(.*)git([[:space:]][^;&|]*)?[[:space:]]push([[:space:];&|)]|$)'
-  local -a words=() branches=()
-  # What the shell runs before the (last) push: its last cd, outside a
-  # subshell, sets the directory, and git -C is taken relative to that.
+  local dir rest w skip=0 tags=0 src b i
+  local re='^(.*)git(([[:space:]]+([^;&|[:space:]]|>&|&>)+)*)[[:space:]]+push([[:space:];&|)]|$)'
+  local -a args=() words=() branches=()
   [[ $cmd =~ $re ]] || return 0
-  pre=${BASH_REMATCH[1]}
-  cd_dir=$(printf '%s' "$pre" | grep -oE "(^|[;&|])[[:space:]]*cd[[:space:]]+('[^']*'|\"[^\"]*\"|[^[:space:];&|]+)" | tail -1 \
-    | sed -E 's/^[;&|]?[[:space:]]*cd[[:space:]]+//' | unquote)
-  dir=$(walk "$dir" "$cd_dir")
-  c_dir=$(printf '%s' "${BASH_REMATCH[0]#"$pre"}" | grep -oE "git[[:space:]]+-C[[:space:]]+('[^']*'|\"[^\"]*\"|[^[:space:]]+)" \
-    | head -1 | sed -E 's/^git[[:space:]]+-C[[:space:]]+//' | unquote)
-  dir=$(walk "$dir" "$c_dir")
+  rest=${cmd:${#BASH_REMATCH[0]}}
+  [[ ${BASH_REMATCH[5]} =~ ^[[:space:]]$ ]] || rest=""
+  dir=$(git_sub_dir "$cmd" "$cwd" push)
   dir=$(git -C "$dir" rev-parse --show-toplevel 2>/dev/null) || return 0
 
   # What is pushed: every refspec whose source is a local branch, else the
-  # branch checked out. A delete or a tags-only push carries no commits.
-  set -f
-  # shellcheck disable=SC2046 # split the push's own words
-  set -- $(printf '%s' "$bare" | sed -E 's/.*[[:space:]]push([[:space:];&|)]|$)/\1/; s/[;&|)].*//')
-  set +f
-  for w in "$@"; do
+  # branch checked out. A delete or a tags-only push carries no commits. A
+  # refspec the shell expands at run time is taken for the branch checked
+  # out, the push it most often is.
+  read -ra args <<<"$rest"
+  for w in ${args[@]+"${args[@]}"}; do
     if [ "$skip" -eq 1 ]; then skip=0; continue; fi
     case $w in
+      ';' | '&' | '&&' | '|' | '||' | '|&' | ')' | ';;') break ;;
+      [0-9]*'>'* | [0-9]*'<'* | '>'* | '<'* | '&>'* | '*>'*) ;;
       --delete | -d | :*) return 0 ;;
       --tags) tags=1 ;;
       -o | --push-option | --repo | --receive-pack | --exec) skip=1 ;;
@@ -263,7 +226,7 @@ push_gate() {
   # Indexed, not "${words[@]:1}": bash 3.2 calls an empty array unbound.
   for ((i = 1; i < ${#words[@]}; i++)); do
     src=${words[i]#+} src=${src%%:*} src=${src#refs/heads/}
-    if [ -z "$src" ] || [ "$src" = HEAD ]; then
+    if [ -z "$src" ] || [ "$src" = HEAD ] || [[ $src == *'$'* ]]; then
       b=$(git -C "$dir" symbolic-ref --short -q HEAD) && branches+=("$b")
     elif git -C "$dir" rev-parse -q --verify "refs/heads/$src" >/dev/null; then
       branches+=("$src")
@@ -278,8 +241,8 @@ push_gate() {
 
 # PowerShell: Claude Code's other shell tool on Windows, where git and gh are
 # typed the same way.
-if [[ "$tool" == Bash || "$tool" == PowerShell ]] && printf '%s' "$bare" \
-  | grep -qE "${starts}git([[:space:]]+-[^[:space:]]+([[:space:]]+[^[:space:]-][^[:space:]]*)?)*[[:space:]]+push([[:space:];&|)]|\$)"; then
+if [[ "$tool" == Bash || "$tool" == PowerShell ]] && printf '%s' "$cmd" \
+  | grep -qE "${starts}git${SHELL_CMD_GIT_OPTS}[[:space:]]+push([[:space:];&|)]|\$)"; then
   push_gate
 fi
 
@@ -291,7 +254,7 @@ dir=$(git -C "$cwd" rev-parse --show-toplevel 2>/dev/null || printf '<the repo d
 if [[ "$tool" == *__create_pull_request ]]; then
   where=$gh_repo tip=""
 else
-  printf '%s' "$bare" | grep -qE "${starts}gh[[:space:]]+pr[[:space:]]+create([[:space:];&|)]|\$)" || exit 0
+  printf '%s' "$cmd" | grep -qE "${starts}gh[[:space:]]+pr[[:space:]]+create([[:space:];&|)]|\$)" || exit 0
   head=$(printf '%s' "$cmd" | grep -oE '(--head|-H)[= ]+[^[:space:]]+' | head -1 | sed -E 's/^(--head|-H)[= ]+//')
   [ -n "$head" ] || head=$(git -C "$cwd" symbolic-ref --short -q HEAD 2>/dev/null)
   where=$dir tip=$(git -C "$cwd" rev-parse -q --verify "refs/heads/$head" 2>/dev/null)

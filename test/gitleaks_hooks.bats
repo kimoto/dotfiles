@@ -155,6 +155,22 @@ commit_scan() {
   [ "$status" -eq 2 ]
 }
 
+@test "commit: git -C with a quoted path points the scan at that repo" {
+  command -v gitleaks >/dev/null || skip "gitleaks not installed"
+  mkrepo
+  printf 'token = "%s"\n' "$TOKEN" >"$REPO/creds.txt"
+  commit_scan "git -C \"$REPO\" commit -am add" "$TMP"
+  [ "$status" -eq 2 ]
+}
+
+@test "commit: a cd before the commit points the scan at that repo" {
+  command -v gitleaks >/dev/null || skip "gitleaks not installed"
+  mkrepo
+  printf 'token = "%s"\n' "$TOKEN" >"$REPO/creds.txt"
+  commit_scan "cd \"$REPO\" && git commit -am 'add it; cd /'" "$TMP"
+  [ "$status" -eq 2 ]
+}
+
 @test "commit: git.exe through the PowerShell tool is scanned the same way" {
   command -v gitleaks >/dev/null || skip "gitleaks not installed"
   mkrepo

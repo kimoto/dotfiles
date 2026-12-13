@@ -1,34 +1,79 @@
 #!/bin/bash
-# shell_cmd_plain <tool> <command>: a shell tool's command rewritten so the
-# hooks' bash-shaped patterns read it as git and gh would run. This file is
-# *sourced*, not executed, by the review gate, the secret scan, the privacy
-# check and the PR reminder, so all four see the same command.
+# The command a shell tool is about to run, read once the way the shell reads
+# it, so the hooks' bash-shaped patterns see the words git and gh will get.
+# This file is *sourced*, not executed, by the review gate, the secret scan,
+# the privacy check and the PR reminder, so all four see the same command.
 #
-# Either shell: git.exe and gh.exe, or a path to them, are git and gh.
-# PowerShell only: names ignore case, a backtick escapes the next character
-# (g`it is git; one before a line break continues the line), the call
-# operator runs a quoted name or path (& "git"), and Set-Location, sl,
-# Push-Location and pushd at the start of a command move as cd does.
-# Bracket classes, not sed's I flag: BSD sed has no I.
-# Not read: a command run through another one (cmd /c, Start-Process, iex).
-# The hooks are help for an agent's own judgement, not a wall.
-# A hook's quick exit tests the payload without backticks and under
-# nocasematch, so it does not skip a spelling this function reads.
+# shell_cmd_read <tool> <command> prints it on one line:
+# - commands are joined by " ; ", and each word is printed with its quotes,
+#   escapes and line continuations resolved: git 'pu'sh is git push;
+# - a blank, a line break or a ;&|()<> that quoting made part of a word is
+#   \x1f (a blank) or \x1e (the rest), so "a b" stays one word and a quoted
+#   git push is not a push; a $ or ` that quoting made text is \x1e too, so a
+#   $ left in the output is always an expansion the hook cannot know;
+# - a comment and a here-document body are gone; a command substitution,
+#   process substitution or backquote is \x1e in its word, and its commands
+#   run first, in a subshell: ( cmd ) ; before the line that holds it;
+# - after if, then, do, else, elif, while, until, ! and {, a " ; " is added,
+#   so the next word starts a command as a pattern expects.
+#
+# ★One scanner keeps its state across lines: a quote, a here-document or a
+#  continued line changes how the next line reads, which a pattern applied
+#  line by line cannot know.
+# Bash and PowerShell are read apart: PowerShell escapes with a backtick, has
+# no here-document and treats \ as a plain character. Either shell: git.exe
+# and gh.exe, or a path to them, are git and gh. PowerShell only: names ignore
+# case, the call operator runs a quoted name or path (& "git"), and
+# Set-Location, sl, Push-Location and pushd at the start of a command move as
+# cd does.
+# Not read: a command run through another one (bash -c, cmd /c, eval, iex,
+# Start-Process), a here-document fed to a shell, a PowerShell here-string's
+# subexpressions or --%, a case pattern inside $(...), or the escapes in
+# $'...' (\x70 stays x70). The hooks are help for an
+# agent's own judgement, not a wall.
+# A hook's quick exit tests shell_cmd_squeeze of the payload under
+# nocasematch, so it does not skip a spelling this file reads.
+# The two bytes shell_cmd_read writes for text inside a word. A pattern that
+# looks for the start of a word leaves them out of its boundary class, so a
+# word quoted inside another is not one: [^A-Za-z0-9_$SHELL_CMD_TEXT-].
+SHELL_CMD_TEXT=$'\x1f\x1e'
+
+# git's own options in shell_cmd_read output, up to its subcommand: -C dir,
+# -c x=y, --no-pager, and a redirection, which may sit anywhere in a command.
+# shellcheck disable=SC2034 # read by the hooks that source this file
+SHELL_CMD_GIT_OPTS='([[:space:]]+(-[^[:space:]]+([[:space:]]+[^[:space:]-][^[:space:]]*)?'
+SHELL_CMD_GIT_OPTS+='|([0-9*]*[<>]|&>)[^[:space:]]*))*'
+
+shell_cmd_read() {
+  shell_cmd_plain "$1" "$(shell_cmd_scan "$1" <<<"$2")"
+}
+
+# shell_cmd_squeeze <payload>: sets REPLY to the hook payload with the
+# characters the scanner may take out of a word (quotes, escapes, line
+# continuations) taken out, so a substring test on it misses nothing the
+# scanner would find. Kept in bash: it runs before every shell call.
+shell_cmd_squeeze() {
+  REPLY=$1
+  REPLY=${REPLY//'\\\n'/} REPLY=${REPLY//'`\n'/} REPLY=${REPLY//\\\"/} REPLY=${REPLY//\\\\/}
+  REPLY=${REPLY//\`/} REPLY=${REPLY//\'/}
+  local q
+  for q in $'\xe2\x80\x98' $'\xe2\x80\x99' $'\xe2\x80\x9a' $'\xe2\x80\x9b' \
+    $'\xe2\x80\x9c' $'\xe2\x80\x9d' $'\xe2\x80\x9e'; do
+    REPLY=${REPLY//"$q"/}
+  done
+}
+
+# shell_cmd_plain <tool> <scanned>: the names git and gh in the scanner's
+# output, however the shell let them be spelled. Bracket classes, not sed's I
+# flag: BSD sed has no I.
 shell_cmd_plain() {
-  local c=${2//$'\r'/}
+  local c=$2
   local git='[Gg][Ii][Tt]' gh='[Gg][Hh]' exe='\.[Ee][Xx][Ee]'
   if [ "$1" = PowerShell ]; then
-    local nl='
-'
-    # The gate reads a line break as "; ".
-    c=${c//\`$nl/ } c=${c//\`; / } c=${c//\`/}
     local loc='[Ll][Oo][Cc][Aa][Tt][Ii][Oo][Nn]' push='[Pp][Uu][Ss][Hh]'
     local cd_words="[Ss][Ee][Tt]-$loc|[Ss][Ll]|$push-$loc|${push}[Dd]|[Cc][Dd]|[Cc][Hh][Dd][Ii][Rr]"
-    # Two expressions, not one with a backreference to the quote: POSIX ERE
-    # has none in a pattern.
     c=$(sed -E \
-      -e "s/&[[:space:]]*\"([^\"]*[\\\\/])?($git|$gh)($exe)?\"/\\& \\2/g" \
-      -e "s/&[[:space:]]*'([^']*[\\\\/])?($git|$gh)($exe)?'/\\& \\2/g" \
+      -e "s/&[[:space:]]*([^[:space:];&|]*[\\\\/])?($git|$gh)($exe)?([[:space:]]|\$)/\\& \\2\\4/g" \
       -e "s/(^|[;&|({])([[:space:]]*)($cd_words)[[:space:]]+(-[A-Za-z]+(:|[[:space:]]+))?/\\1\\2cd /g" \
       -e "s/(^|[;&|({[:space:]])$git([[:space:]]|\$)/\\1git\\2/g" \
       -e "s/(^|[;&|({[:space:]])$gh([[:space:]]|\$)/\\1gh\\2/g" \
@@ -40,59 +85,449 @@ shell_cmd_plain() {
     <<<"$c"
 }
 
+# shell_cmd_scan <tool>: stdin, the command as typed, read as shell_cmd_read
+# describes, before the names are made plain. A quote that never closes is
+# taken as a plain character, so it hides nothing after it.
+shell_cmd_scan() {
+  local ps=0
+  [ "$1" = PowerShell ] && ps=1
+  # PowerShell takes the curly quotes for quotes too; awk may count bytes, not
+  # characters, so they become plain ones before it reads them.
+  if [ "$ps" = 1 ]; then
+    sed -e $'s/\xe2\x80\x98/\'/g; s/\xe2\x80\x99/\'/g; s/\xe2\x80\x9a/\'/g; s/\xe2\x80\x9b/\'/g' \
+      -e $'s/\xe2\x80\x9c/"/g; s/\xe2\x80\x9d/"/g; s/\xe2\x80\x9e/"/g'
+  else
+    cat
+  fi | awk -v ps="$ps" -v Q="'" '
+    # The frame of the command being read; nested saves and restores it
+    # around a substitution. W: the word so far; INW: a word has begun (an
+    # empty "" begins one); WQ: some of it was quoted; LINE: the words of the
+    # line; SUBS: the substitutions it holds, to print before it; OUT: the
+    # lines done; CMDPOS: the next word starts a command; DEPTH: ( open
+    # inside a substitution; LASTW: the last word, unquoted. hd_*: the
+    # here-documents opened on the current line, read at its end.
+    BEGIN { DQ = "\""; BQ = "`"; SP = "\037"; OP = "\036"; hd_n = 0 }
+    { sub(/\r$/, ""); text = text $0 "\n" }
+    END { n = length(text); i = 1; printf "%s", scan("") }
 
-# shell_cmd_drop_heredocs: stdin with the body of each here-document removed,
-# so a script or file a command feeds to another program is not read as
-# commands. The line that opens one stays, with whatever follows it. A body
-# that never closes is kept: what opened it may have been text (a quote over
-# several lines), and hiding the rest would hide a push. Not read: a body run
-# as a script (bash <<EOF); the hooks stop forgetting, not evasion.
-shell_cmd_drop_heredocs() {
-  awk -v q="'" '
-    function shift_delim(  i) {
-      for (i = 1; i < n; i++) { delim[i] = delim[i + 1]; tabs[i] = tabs[i + 1] }
-      n--
+    # lit: a character that quoting or an escape made part of a word.
+    function lit(c) {
+      if (c == " " || c == "\t" || c == "\n") return SP
+      if (index(";&|()<>$" BQ, c)) return OP
+      return c
     }
-    n > 0 {
-      body = body $0 "\n"
-      line = $0
-      if (tabs[1]) sub(/^\t+/, "", line)
-      if (line == delim[1]) { shift_delim(); body = "" }
-      next
+    function addc(s) { W = W s; INW = 1 }
+    # tok: a word or an operator onto the line. A redirection is one word with
+    # its fd and its target (2>&1, >/dev/null), so it is never read as a
+    # separator or an argument: redir starts it, and the next word joins it.
+    function tok(s) {
+      if (GLUE) { LINE = LINE s; GLUE = 0; return }
+      LINE = (LINE == "") ? s : LINE " " s
     }
-    {
-      print
-      s = $0
-      # A here-string is not a here-document, and nor is a shift: past ((
-      # or let, nothing on the line is read for one.
-      gsub(/<<</, "", s)
-      # An escaped < is a literal one; an escaped backslash is not an escape.
-      gsub(/\\\\/, "", s)
-      gsub(/\\</, "", s)
-      sub(/\(\(.*/, "", s)
-      sub(/(^|[;&|( \t])let[ \t].*/, "", s)
-      # <<'\''EOF'\'' and <<"EOF" read as <<EOF, before quoted text is dropped.
-      word = "[A-Za-z_][^ \t;&|<>()" q "\"]*"
-      while (match(s, "<<-?[ \t]*[" q "\"]" word "[" q "\"]")) {
-        seg = substr(s, RSTART, RLENGTH)
-        gsub("[" q "\"]", "", seg)
-        s = substr(s, 1, RSTART - 1) seg substr(s, RSTART + RLENGTH)
+    function redir(op,   fd) {
+      if (INW && !WQ && W ~ /^([0-9]+|\*)$/) { fd = W; W = ""; INW = 0 }
+      flush(); GLUE = 0; tok(fd op); GLUE = (op !~ /&[0-9]$/)
+    }
+    function flush() {
+      if (!INW) return
+      tok(W)
+      LASTW = WQ ? "" : W
+      if (CMDPOS && !WQ && !ps && W ~ /^(if|then|do|else|elif|while|until|!|\{)$/) tok(";")
+      else if (!(CMDPOS && W ~ /^[A-Za-z_][A-Za-z0-9_]*=/)) CMDPOS = 0
+      W = ""; INW = 0; WQ = 0
+    }
+    function endline(   piece) {
+      flush()
+      piece = SUBS LINE
+      sub(/ ; $/, "", piece)
+      if (piece != "") OUT = (OUT == "") ? piece : OUT " ; " piece
+      LINE = ""; SUBS = ""; CMDPOS = 1
+    }
+    # nested: the commands of a substitution, read from i to its end, run
+    # before the line that holds it.
+    function nested(stop,   sW, sI, sQ, sL, sS, sO, sC, sD, sX, sG, r) {
+      sW = W; sI = INW; sQ = WQ; sL = LINE; sS = SUBS; sO = OUT; sC = CMDPOS; sD = DEPTH; sX = LASTW; sG = GLUE
+      r = scan(stop)
+      W = sW; INW = sI; WQ = sQ; LINE = sL; SUBS = sS; OUT = sO; CMDPOS = sC; DEPTH = sD; LASTW = sX; GLUE = sG
+      if (r != "") SUBS = SUBS "( " r " ) ; "
+    }
+    # skip_parens: i moves past the ) that closes the ( at i.
+    function skip_parens(   d, c) {
+      d = 0
+      while (i <= n) {
+        c = substr(text, i++, 1)
+        if (c == "(") d++
+        else if (c == ")" && --d == 0) return
       }
-      gsub(q "[^" q "]*" q, "", s)
-      gsub("\"[^\"]*\"", "", s)
-      # A comment is text: its << opens nothing.
-      sub(/(^|[ \t;&|(])#.*/, "", s)
-      while (match(s, "<<-?[ \t]*" word)) {
-        tok = substr(s, RSTART, RLENGTH)
-        s = substr(s, RSTART + RLENGTH)
-        n++
-        tabs[n] = (substr(tok, 3, 1) == "-")
-        sub(/^<<-?[ \t]*/, "", tok)
-        delim[n] = tok
+    }
+    # arith: the (( at i is arithmetic, closed by )); else it is two ( and
+    # what is inside runs as commands, as in ((git push) ).
+    # starts_sub: a $( that opens a command substitution, not arithmetic, is at i.
+    function starts_sub() { return substr(text, i, 2) == "$(" && substr(text, i + 2, 1) != "(" }
+    # arith_body: i moves past the ) that closes the ( at i, as skip_parens,
+    # but a substitution inside still runs.
+    function arith_body(   d, c) {
+      d = 0
+      while (i <= n) {
+        c = substr(text, i, 1)
+        if (starts_sub()) { i += 2; nested(")"); continue }
+        if (c == BQ && !ps) { i++; nested(BQ); continue }
+        i++
+        if (c == "(") d++
+        else if (c == ")" && --d == 0) return
       }
     }
-    END { printf "%s", body }
+    function arith(   i0, ok) {
+      i0 = i; i++; skip_parens()
+      ok = (substr(text, i, 1) == ")")
+      i = i0
+      return ok
+    }
+    function scan(stop) {
+      W = ""; INW = 0; WQ = 0; LINE = ""; SUBS = ""; OUT = ""; CMDPOS = 1; DEPTH = 0; LASTW = ""; GLUE = 0
+      while (i <= n) {
+        if (ps ? ps_step(stop) : sh_step(stop)) { endline(); return OUT }
+      }
+      endline()
+      return OUT
+    }
+
+    # dq: a double-quoted string from the quote at i; 0, with nothing
+    # consumed, when it never closes. esc is the escape character.
+    function dq(esc,   c, d, i0, sW, sS, sQ) {
+      i0 = i; sW = W; sS = SUBS; sQ = WQ
+      i++
+      while (i <= n) {
+        c = substr(text, i, 1)
+        if (c == DQ && ps && substr(text, i + 1, 1) == DQ) { addc(DQ); i += 2; continue }
+        if (c == DQ) { i++; INW = 1; WQ = 1; return 1 }
+        if (c == esc) {
+          d = substr(text, i + 1, 1)
+          if (d == "\n") { i += 2; continue }
+          if (ps || index("$" BQ DQ "\\", d)) { addc(lit(d)); i += 2; continue }
+          addc(c); i++; continue
+        }
+        if (c == "$") { dollar(1); continue }
+        if (c == BQ && !ps) { i++; nested(BQ); addc("$" OP); continue }
+        addc(lit(c)); i++
+      }
+      i = i0; W = sW; SUBS = sS; WQ = sQ
+      return 0
+    }
+    # dollar: the expansion that starts with the $ at i. One the hook cannot
+    # know keeps its $, so a reader can tell it is not plain text.
+    function dollar(inq,   d, j, seg) {
+      d = substr(text, i + 1, 1)
+      if (d == "(") {
+        if (!ps && substr(text, i + 2, 1) == "(") {
+          i++
+          if (arith()) { arith_body(); addc("$" OP); return }
+          i--
+        }
+        i += 2; nested(")"); addc("$" OP); return
+      }
+      if (d == "{") {
+        j = brace_end(i + 2)
+        if (!j) { addc("$"); i++; return }
+        seg = substr(text, i, j - i)
+        gsub(/[ \t\n]/, SP, seg); gsub(/[;&|()<>`'\''"]/, OP, seg)
+        addc(seg)
+        # A substitution in the default or replacement still runs.
+        i += 2
+        while (i < j - 1) {
+          d = substr(text, i, 1)
+          if (starts_sub()) { i += 2; nested(")"); continue }
+          if (d == BQ && !ps) { i++; nested(BQ); continue }
+          i += (d == "\\" && !ps) ? 2 : 1
+        }
+        if (i < j) i = j
+        return
+      }
+      if (!inq && !ps && d == Q) {
+        i += 2
+        while (i <= n) {
+          d = substr(text, i, 1)
+          if (d == Q) { i++; WQ = 1; INW = 1; return }
+          if (d == "\\") { addc(lit(substr(text, i + 1, 1))); i += 2; continue }
+          addc(lit(d)); i++
+        }
+        return
+      }
+      if (!inq && !ps && d == DQ) { i++; if (!dq("\\")) addc("$"); return }
+      addc("$"); i++
+    }
+    # brace_end: the index just past the } that closes a ${ whose body
+    # starts at j, past quotes and nested ${ inside it; 0 when none does.
+    function brace_end(j,   d, c, k) {
+      d = 1
+      while (j <= n) {
+        c = substr(text, j, 1)
+        if ((!ps && c == "\\") || (ps && c == BQ)) { j += 2; continue }
+        if (c == Q || c == DQ) {
+          k = index(substr(text, j + 1), c)
+          if (!k) return 0
+          j += k + 1; continue
+        }
+        if (c == "$" && substr(text, j + 1, 1) == "{") { d++; j += 2; continue }
+        if (c == "}" && --d == 0) return j + 1
+        j++
+      }
+      return 0
+    }
+    # single: a single-quoted string from the quote at i; PowerShell writes
+    # a quote in it as two.
+    function single(   j, c) {
+      j = i + 1
+      while (j <= n) {
+        c = substr(text, j, 1)
+        if (c == Q && ps && substr(text, j + 1, 1) == Q) { j += 2; continue }
+        if (c == Q) break
+        j++
+      }
+      if (j > n) { addc(Q); i++; return }
+      seg = substr(text, i + 1, j - i - 1)
+      if (ps) gsub(Q Q, Q, seg)
+      gsub(/[ \t\n]/, SP, seg); gsub(/[;&|()<>$`]/, OP, seg)
+      addc(seg); WQ = 1; i = j + 1
+    }
+
+    # sh_step: one step of bash; 1 when stop, the end of a substitution, is
+    # reached.
+    function sh_step(stop,   c, d, op) {
+      c = substr(text, i, 1)
+      if (c == "\\") {
+        d = substr(text, i + 1, 1); i += 2
+        if (d == "\n") return 0
+        addc(d == "" ? c : lit(d)); WQ = 1; return 0
+      }
+      if (c == Q) { single(); return 0 }
+      if (c == DQ) { if (!dq("\\")) { addc(c); i++ } ; return 0 }
+      if (c == "$") { dollar(0); return 0 }
+      if (c == BQ) {
+        i++
+        if (stop == BQ) return 1
+        nested(BQ); addc("$" OP); return 0
+      }
+      if (c == "#" && !INW) { while (i <= n && substr(text, i, 1) != "\n") i++; return 0 }
+      if (c == " " || c == "\t") { flush(); i++; return 0 }
+      if (c == "\n") { flush(); i++; bodies(); endline(); return 0 }
+      if (!index(";&|<>()", c)) { addc(c); i++; return 0 }
+      d = substr(text, i + 1, 1)
+      if ((c == "<" || c == ">") && d == "(") { i += 2; nested(")"); addc(OP); return 0 }
+      if ((c == "<" || c == ">") && substr(text, i, 3) != "<<<" && substr(text, i, 2) != "<<") {
+        op = c
+        if (d == c || d == "&" || d == "|" || d == ">") op = c d
+        i += length(op); redir(op); return 0
+      }
+      if (c == "&" && d == ">") {
+        op = (substr(text, i + 2, 1) == ">") ? "&>>" : "&>"
+        i += length(op); redir(op); return 0
+      }
+      flush()
+      if (c == "(") {
+        if ((CMDPOS || LASTW == "for") && d == "(" && arith()) { arith_body(); tok(OP); CMDPOS = 0; return 0 }
+        tok(c); DEPTH++; CMDPOS = 1; i++; return 0
+      }
+      if (c == ")") {
+        i++
+        if (stop == ")" && DEPTH == 0) return 1
+        DEPTH--; tok(c); return 0
+      }
+      if (c == "<" && substr(text, i, 3) == "<<<") { tok("<<<"); i += 3; return 0 }
+      if (c == "<" && d == "<") {
+        i += 2; op = "<<"
+        if (substr(text, i, 1) == "-") { op = "<<-"; i++ }
+        tok(op); heredoc(op == "<<-"); return 0
+      }
+      op = c
+      if (d == c || (c == "|" && d == "&") || (c == ";" && d == "&")) op = c d
+      if (op == ";;" && substr(text, i + 2, 1) == "&") op = ";;&"
+      tok(op); i += length(op); CMDPOS = 1; return 0
+    }
+    # heredoc: the word after << names where a body ends; quoting any of it
+    # means the body is not expanded.
+    function heredoc(tabs,   c, w, quoted, j) {
+      while (substr(text, i, 1) == " " || substr(text, i, 1) == "\t") i++
+      w = ""; quoted = 0
+      while (i <= n) {
+        c = substr(text, i, 1)
+        if (index(" \t\n;&|<>()", c)) break
+        if (c == "\\") { w = w substr(text, i + 1, 1); i += 2; quoted = 1; continue }
+        if (c == Q || c == DQ) {
+          j = index(substr(text, i + 1), c)
+          if (!j) break
+          w = w substr(text, i + 1, j - 1); i += j + 1; quoted = 1; continue
+        }
+        w = w c; i++
+      }
+      if (w == "" && !quoted) return
+      tok(w)
+      hd_n++; hd_delim[hd_n] = w; hd_tabs[hd_n] = tabs; hd_exp[hd_n] = !quoted
+    }
+    # bodies: the bodies of the here-documents opened on the line just
+    # ended. A body that is expanded still runs its substitutions.
+    # The list is copied out and emptied first: a substitution in a body is
+    # read by scan, which reads here-documents of its own.
+    function bodies(   k, m, e, L) {
+      m = hd_n; hd_n = 0
+      for (k = 1; k <= m; k++) { bd[k] = hd_delim[k]; bt[k] = hd_tabs[k]; be[k] = hd_exp[k] }
+      for (k = 1; k <= m; k++) {
+        while (i <= n) {
+          e = index(substr(text, i), "\n")
+          L = e ? substr(text, i, e - 1) : substr(text, i)
+          if (bt[k]) sub(/^\t+/, "", L)
+          if (L == bd[k]) { i = e ? i + e : n + 1; break }
+          if (be[k]) body_line()
+          else i = e ? i + e : n + 1
+        }
+      }
+    }
+    function body_line(   c) {
+      while (i <= n) {
+        c = substr(text, i, 1)
+        if (c == "\n") { i++; return }
+        if (c == "\\") { i += 2; continue }
+        if (starts_sub()) {
+          i += 2; nested(")"); continue
+        }
+        if (c == BQ) { i++; nested(BQ); continue }
+        i++
+      }
+    }
+
+    # ps_step: one step of PowerShell.
+    function ps_step(stop,   c, d, j, seg, op) {
+      c = substr(text, i, 1)
+      d = substr(text, i + 1, 1)
+      if (c == BQ) {
+        i += 2
+        if (d == "\n") return 0
+        addc(d == "" ? c : lit(d)); WQ = 1; return 0
+      }
+      if (c == Q) { single(); return 0 }
+      if (c == "@" && !INW && (d == Q || d == DQ) && substr(text, i + 2, 1) == "\n") {
+        j = index(substr(text, i + 3), "\n" d "@")
+        if (j) {
+          seg = substr(text, i + 3, j - 1)
+          gsub(/[ \t\n]/, SP, seg); gsub(/[;&|()<>`]/, OP, seg)
+          if (d == Q) gsub(/\$/, OP, seg)
+          addc(seg); WQ = 1; i += j + 5; return 0
+        }
+      }
+      if (c == DQ) { if (!dq(BQ)) { addc(c); i++ } ; return 0 }
+      if (c == "@" && d == "(") c = "$"
+      if (c == "$") { dollar(0); return 0 }
+      if (c == "<" && d == "#") {
+        j = index(substr(text, i + 2), "#>")
+        i = j ? i + j + 3 : n + 1; return 0
+      }
+      if (c == "#" && !INW) { while (i <= n && substr(text, i, 1) != "\n") i++; return 0 }
+      if (c == " " || c == "\t") { flush(); i++; return 0 }
+      if (c == "\n") { i++; endline(); return 0 }
+      if ((c == "{" || c == "}") && INW) { addc(c); i++; return 0 }
+      if (!index(";&|>(){}", c)) { addc(c); i++; return 0 }
+      if (c == ">") {
+        op = (d == ">") ? ">>" : ">"
+        if (substr(text, i + length(op), 1) == "&" && substr(text, i + length(op) + 1, 1) ~ /[0-9]/)
+          op = op substr(text, i + length(op), 2)
+        i += length(op); redir(op); return 0
+      }
+      flush()
+      if (c == "(" || c == "{") { tok(c); DEPTH++; CMDPOS = 1; i++; return 0 }
+      if (c == ")" || c == "}") {
+        i++
+        if (stop == ")" && c == ")" && DEPTH == 0) return 1
+        DEPTH--; tok(c); return 0
+      }
+      op = (d == c) ? c d : c
+      tok(op); i += length(op); CMDPOS = 1; return 0
+    }
   '
+}
+
+# resolve <p>: a path as the shell would read it, as far as a hook can: ~ and $HOME expand,
+# any other variable leaves it unknown (empty). A blank quoted into it is one
+# again.
+resolve() {
+  local p=${1//$'\x1f'/ }
+  # shellcheck disable=SC2016 # matching the literal text $HOME
+  case $p in
+    '~' | '$HOME' | '${HOME}') p=$HOME ;;
+    \~/*) p="$HOME/${p#\~/}" ;;
+    '$HOME/'*) p="$HOME/${p#\$HOME/}" ;;
+    '${HOME}/'*) p="$HOME/${p#\$\{HOME\}/}" ;;
+  esac
+  case $p in *'$'* | '~'*) return ;; esac
+  printf '%s' "$p"
+}
+
+# walk <dir> <p>: dir after a cd or git -C to p: an absolute p replaces it, a relative one is
+# taken from it, and one resolve cannot read leaves it as it was. Absolute is
+# /… or, on Windows, a drive: C:/… or C:\….
+walk() {
+  local p
+  p=$(resolve "$2")
+  case $p in
+    '') printf '%s' "$1" ;;
+    /* | [A-Za-z]:[/\\]*) printf '%s' "$p" ;;
+    *) printf '%s/%s' "$1" "$p" ;;
+  esac
+}
+
+
+# git_sub_dir <scanned> <cwd> <sub>: the directory the command's last git <sub>
+# (an ERE: commit, push) runs in: the last cd before it that the shell itself
+# runs (not in a subshell, a pipeline or the background), then each -C among
+# git's own options, each taken from the one before. A bare cd goes home; cd -
+# and a path the hook cannot read leave the directory as it was, and so does a
+# cd to a directory that does not exist. Not followed: a cd inside a function
+# or in the same subshell as git.
+git_sub_dir() {
+  local dir=$2 w skip="" depth=0 start=1 piped="" moved="" i j
+  local re="^(.*)git(([[:space:]]+([^;&|[:space:]]|>&|&>)+)*)[[:space:]]+($3)([[:space:];&|)]|\$)"
+  local -a ws=() before=() args=()
+  [[ $1 =~ $re ]] || { printf '%s\n' "$2"; return; }
+  read -ra before <<<"${BASH_REMATCH[1]}"
+  read -ra ws <<<"${BASH_REMATCH[2]}"
+  for ((i = 0; i < ${#before[@]}; i++)); do
+    w=${before[i]}
+    case $w in
+      '(') depth=$((depth + 1)) start=1; continue ;;
+      '{' | '}') start=1; continue ;;
+      ')') [ "$depth" -eq 0 ] || depth=$((depth - 1)) start=1; continue ;;
+      '|' | '|&') start=1 piped=1; continue ;;
+      ';' | '&&' | '||' | '&') start=1 piped=""; continue ;;
+    esac
+    if [ "$start" = 1 ] && [ "$depth" -eq 0 ] && [ -z "$piped" ] && [ "$w" = cd ]; then
+      args=()
+      for ((j = i + 1; j < ${#before[@]}; j++)); do
+        case ${before[j]} in ';' | '&&' | '||' | '&' | '|' | '|&' | ')' | '}') break ;; esac
+        args+=("${before[j]}")
+      done
+      case ${before[j]:-} in '|' | '|&' | '&') ;; *) dir=$(cd_target "$dir" ${args[@]+"${args[@]}"}) moved=1 ;; esac
+    fi
+    start=0
+  done
+  for w in ${ws[@]+"${ws[@]}"}; do
+    case $skip in
+      C) dir=$(walk "$dir" "$w") skip="" ; continue ;;
+      c) skip="" ; continue ;;
+    esac
+    case $w in -C) skip=C ;; -c | --config-env | --exec-path | --git-dir | --work-tree | --namespace) skip=c ;; esac
+  done
+  # A cd to a directory that is not there failed, and the shell stayed put.
+  [ -z "$moved" ] || [ -d "$dir" ] || dir=$2
+  printf '%s\n' "${dir:-.}"
+}
+
+# cd_target <dir> [cd's words]: dir after that cd.
+cd_target() {
+  local dir=$1
+  shift
+  while [ $# -gt 0 ]; do
+    case $1 in --) shift; break ;; -?*) shift ;; *) break ;; esac
+  done
+  case ${1:-} in '') printf '%s' "$HOME" ;; -) printf '%s' "$dir" ;; *) walk "$dir" "$1" ;; esac
 }
 
 # git_skips_hooks <bare> <commit|push>: the command's git commit (or push)
@@ -109,8 +544,9 @@ git_skips_hooks() {
 # unset, or git's -c / --config-env — so a git hook is not to be counted on.
 git_hooks_tampered() {
   local assigns='(^|[;&|(]|&&|\|\|)[[:space:]]*[A-Za-z_][A-Za-z0-9_]*='
-  grep -qE "$assigns|(^|[^A-Za-z0-9_./-])(env|export|unset)([[:space:]]|\$)" <<<"$1" && return 0
-  grep -qE '(^|[^A-Za-z0-9_./-])git([[:space:]]+[^;&|[:space:]]+)*[[:space:]]+(-c|--config-env)([[:space:]=]|$)' <<<"$1"
+  grep -qE "$assigns|(^|[^A-Za-z0-9_./$SHELL_CMD_TEXT-])(env|export|unset)([[:space:]]|\$)" <<<"$1" && return 0
+  local opts='([[:space:]]+[^;&|[:space:]]+)*[[:space:]]+(-c|--config-env)([[:space:]=]|$)'
+  grep -qE "(^|[^A-Za-z0-9_./$SHELL_CMD_TEXT-])git$opts" <<<"$1"
 }
 
 # git_config_hook_runs <dir> <script> <event> [enabled]: Git 2.54+ runs

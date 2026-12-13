@@ -68,6 +68,22 @@ bash_hook() {
   [ "$status" -eq 2 ]
 }
 
+@test "commit: git -C with a quoted path judges the repo it names" {
+  mkrepo o/pub
+  visibility o pub public
+  local c="git -C \"$REPO\" commit -m 'about the secretword'"
+  hook "$(jq -nc --arg d "$TMP" --arg c "$c" '{tool_name: "Bash", cwd: $d, tool_input: {command: $c}}')"
+  [ "$status" -eq 2 ]
+}
+
+@test "commit: a cd before the commit judges the repo it moves to" {
+  mkrepo o/pub
+  visibility o pub public
+  local c="cd $REPO && git commit --allow-empty -m 'about the secretword'"
+  hook "$(jq -nc --arg d "$TMP" --arg c "$c" '{tool_name: "Bash", cwd: $d, tool_input: {command: $c}}')"
+  [ "$status" -eq 2 ]
+}
+
 @test "commit: a staged change is reviewed" {
   mkrepo o/pub
   visibility o pub public
@@ -403,4 +419,78 @@ gh issue create --body-file notes.md"
     bash_hook "$c"
     [ -e "$ASKED" ]
   done
+}
+
+# The command is read as the shell reads it: a method from a substitution, a
+# flag continued over a line break, and a flag quoted with a blank in it are
+# all words gh sees, so each call is a write.
+@test "gh api: a write spelled through quotes, a substitution or a continued line is judged" {
+  mkrepo o/pub
+  visibility o pub public
+  for c in "gh api repos/o/pub/issues/3/comments -X \"\$(echo POST)\" -H 'X-Note: secretword'" \
+    "gh api repos/o/pub/issues -\\
+f title=secretword" \
+    "gh api repos/o/pub/issues '--field=title=a secretword'" \
+    "gh api repos/o/pub/issues \"-f\" title=secretword" \
+    "gh api repos/o/pub/issues -X GE\\
+T -X POST -H 'X: secretword'"; do
+    rm -f "$ASKED"
+    bash_hook "$c"
+    [ -e "$ASKED" ] || { echo "not judged: $c"; false; }
+  done
+}
+
+# A $ inside single quotes is text, not an expansion, so it does not make an
+# otherwise plain read count as a write.
+@test "gh api: a jq filter in single quotes keeps a read a read" {
+  mkrepo o/pub
+  visibility o pub public
+  bash_hook "gh api repos/o/pub/pulls --jq '.[] | \$ENV.X'"
+  [ "$status" -eq 0 ]
+  [ ! -e "$ASKED" ]
+}
+
+# PowerShell has no backslash escape: the quote after it closes the string.
+@test "PowerShell: a backslash before a quote does not hide what follows" {
+  mkrepo o/pub
+  visibility o pub public
+  TOOL=PowerShell bash_hook "echo \"C:\\temp\\\"; gh issue create -t secretword"
+  [ -e "$ASKED" ]
+}
+
+# A word quoted inside another word is text: gh in a search is not a call.
+@test "gh: a gh inside a quoted argument is not another call" {
+  mkrepo o/pub
+  visibility o pub public
+  bash_hook 'gh pr list --search "foo gh bar"'
+  [ "$status" -eq 0 ]
+  [ ! -e "$ASKED" ]
+}
+
+# A commit is judged in the repo it is made in, even with a push elsewhere
+# after it.
+@test "commit: a commit in another repo is judged there, before a push here" {
+  mkrepo o/pub
+  visibility o pub public
+  visibility o priv private
+  mkdir -p "$TMP/priv"
+  git -C "$TMP/priv" init -q
+  git -C "$TMP/priv" remote add origin https://github.com/o/priv.git
+  local c="git -C $REPO commit --allow-empty -m 'about the secretword'; git push"
+  hook "$(jq -nc --arg d "$TMP/priv" --arg c "$c" '{tool_name: "Bash", cwd: $d, tool_input: {command: $c}}')"
+  [ "$status" -eq 2 ]
+}
+
+# A push from a public repo after a commit in a private one is still judged.
+@test "push: a push here after a commit in another repo is judged here" {
+  mkrepo o/pub
+  visibility o pub public
+  visibility o priv private
+  git -C "$REPO" -c user.name=t -c user.email=t@example.com commit -q --allow-empty -m 'about the secretword'
+  mkdir -p "$TMP/priv"
+  git -C "$TMP/priv" init -q
+  git -C "$TMP/priv" remote add origin https://github.com/o/priv.git
+  local c="git -C $TMP/priv commit --allow-empty -m x; git push --no-verify"
+  hook "$(jq -nc --arg d "$REPO" --arg c "$c" '{tool_name: "Bash", cwd: $d, tool_input: {command: $c}}')"
+  [ "$status" -eq 2 ]
 }

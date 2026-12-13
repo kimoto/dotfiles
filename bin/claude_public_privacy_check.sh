@@ -19,25 +19,61 @@
 # leaves before the model is asked (latency.md: the wait is the check).
 set -uo pipefail
 
+# gh_method_flags_all_read <call>: 0 when every -X or --method in a gh api
+# call names GET or HEAD outright, 1 when any does not (another method, -X
+# bundled with other short flags), 2 when it gives none. Every one counts, as
+# gh uses the last.
+gh_method_flags_all_read() {
+  local -a w
+  local i m seen=""
+  read -ra w <<<"$1"
+  for ((i = 0; i < ${#w[@]}; i++)); do
+    case ${w[i]} in
+      -X | --method) i=$((i + 1)) m=${w[i]:-} ;;
+      -X*) m=${w[i]#-X} ;;
+      --method=*) m=${w[i]#--method=} ;;
+      --*) continue ;;
+      -*X*) return 1 ;;
+      *) continue ;;
+    esac
+    seen=1
+    case $m in GET | get | HEAD | head) ;; *) return 1 ;; esac
+  done
+  [ -n "$seen" ] || return 2
+}
+
+# gh_api_sends_fields <call>: the call passes a field or a body, alone or
+# bundled with other short flags, which makes gh default to POST.
+gh_api_sends_fields() {
+  local -a w
+  local x
+  read -ra w <<<"$1"
+  for x in "${w[@]}"; do
+    case $x in --field* | --raw-field* | --input*) return 0 ;; --*) ;; -*[fF]*) return 0 ;; esac
+  done
+  return 1
+}
+
 # gh_reads_only <command>: every gh call in it only reads, so it publishes
 # nothing and the reviewer's minute is spent for nothing. Listed are the reads;
 # a subcommand not listed counts as a write, so a new one is still judged. A gh
-# this cannot see the start of (after xargs, an env prefix, a do) counts as a
-# write too.
+# this cannot see the start of (after xargs, an env prefix) counts as a write
+# too. The command is shell_cmd_read output, one word per word gh gets.
 gh_reads_only() {
   local call calls words
   calls=$(grep -oE '(^|[;&|(])[[:space:]]*gh[[:space:]][^;&|)]*' <<<"$1" | sed -E 's/^[;&|(]?[[:space:]]*//')
-  words=$(grep -oE '(^|[^A-Za-z0-9_./-])gh[[:space:]]' <<<"$1" | wc -l)
+  words=$(grep -oE "(^|[^A-Za-z0-9_./$SHELL_CMD_TEXT-])gh[[:space:]]" <<<"$1" | wc -l)
   [ "$(printf '%s\n' "$calls" | grep -c .)" -eq "$words" ] || return 1
   while IFS= read -r call; do
     if [[ $call =~ ^gh[[:space:]]+api([[:space:]]|$) ]]; then
+      # An expansion the shell does at run time: its words are not known.
+      case $call in *'$'*) return 1 ;; esac
       # GET unless a method says otherwise; fields make gh default to POST.
-      # The leading .* makes the match the last method flag, the one gh uses.
-      if [[ $call =~ .*(-X|--method)[[:space:]=]*([A-Za-z]+) ]]; then
-        [[ ${BASH_REMATCH[2]} =~ ^(GET|get|HEAD|head)$ ]] || return 1
-      elif [[ $call =~ [[:space:]](-[fF]|--field|--raw-field|--input) ]]; then
-        return 1
-      fi
+      gh_method_flags_all_read "$call"
+      case $? in
+        1) return 1 ;;
+        2) ! gh_api_sends_fields "$call" || return 1 ;;
+      esac
     else
       [[ $call =~ ^gh[[:space:]]+(pr|issue|release)[[:space:]]+([a-z]+) ]] || return 1
       case ${BASH_REMATCH[2]} in view | list | status | diff | checks | checkout | download) ;; *) return 1 ;; esac
@@ -69,7 +105,7 @@ url_repos() {
 gh_write_targets() {
   local call calls t seen
   calls=$(grep -oE '(^|[;&|(])[[:space:]]*gh[[:space:]][^;&|)]*' <<<"$1" | sed -E 's/^[;&|(]?[[:space:]]*//')
-  seen=$(grep -oE '(^|[^A-Za-z0-9_./-])gh[[:space:]]' <<<"$1" | wc -l)
+  seen=$(grep -oE "(^|[^A-Za-z0-9_./$SHELL_CMD_TEXT-])gh[[:space:]]" <<<"$1" | wc -l)
   if [ "$(printf '%s\n' "$calls" | grep -c .)" -ne "$seen" ]; then
     printf '%s\n' "$2"
     repo_words " $1"
@@ -90,7 +126,7 @@ gh_write_targets() {
 # collect: print the text this call would publish; exit 0 when it publishes
 # nothing to a public repo.
 collect() {
-  local payload=$1 tool ran cmd cwd bare dir root target owner repo f kind=""
+  local payload=$1 tool ran cmd cwd dir root target owner repo f kind=""
   tool=$(jq -r '.tool_name // empty' <<<"$payload" 2>/dev/null | tr -d '\r')
   cwd=$(jq -r '.cwd // empty' <<<"$payload" 2>/dev/null | tr -d '\r')
 
@@ -119,51 +155,47 @@ collect() {
 
   ran=$(jq -r '.tool_input.command // empty' <<<"$payload" 2>/dev/null)
   # cmd is for matching; the reviewer reads what runs.
-  cmd=$(shell_cmd_plain "$tool" "$ran")
-  [ "$tool" != Bash ] || cmd=$(shell_cmd_drop_heredocs <<<"$cmd")
-  # Quoted text dropped, so a command that only mentions git push is not one.
-  bare=$(sed -E "s/'[^']*'//g; s/\"[^\"]*\"//g" <<<"$cmd")
+  cmd=$(shell_cmd_read "$tool" "$ran")
   local starts='(^|[;&|(]|&&|\|\|)[[:space:]]*([A-Za-z_][A-Za-z0-9_]*=[^[:space:]]*[[:space:]]+)*'
-  local gitopts='([[:space:]]+-[^[:space:]]+([[:space:]]+[^[:space:]-][^[:space:]]*)?)*'
   # has_git_sub <sub>: the command runs git <sub> (commit, push).
-  has_git_sub() { grep -qE "${starts}git${gitopts}[[:space:]]+$1([[:space:];&|)]|\$)" <<<"$bare"; }
+  has_git_sub() { grep -qE "${starts}git${SHELL_CMD_GIT_OPTS}[[:space:]]+$1([[:space:];&|)]|\$)" <<<"$cmd"; }
   if has_git_sub commit; then
     kind=commit
   elif has_git_sub push; then
     kind=push
-  elif grep -qE "${starts}gh[[:space:]]+(pr|issue|release|api)[[:space:]]" <<<"$bare" && ! gh_reads_only "$bare"; then
+  elif grep -qE "${starts}gh[[:space:]]+(pr|issue|release|api)[[:space:]]" <<<"$cmd" && ! gh_reads_only "$cmd"; then
     kind=gh
   fi
   [ -n "$kind" ] || exit 0
 
-  dir=$(grep -oE 'git[[:space:]]+-C[[:space:]]+[^[:space:];&|]+' <<<"$bare" | head -n 1 | awk '{print $3}')
-  case "$dir" in "") dir=${cwd:-.} ;; /* | [A-Za-z]:[/\\]*) ;; *) dir="${cwd:-.}/$dir" ;; esac
+  # A commit is judged in its own repo, even when a push elsewhere follows.
+  dir=$(git_sub_dir "$cmd" "${cwd:-.}" "$kind")
   root=$(git -C "$dir" rev-parse --show-toplevel 2>/dev/null)
   [ -n "$root" ] || [ "$kind" = gh ] || exit 0
   # Left to git when every commit and push in the command reaches git's hook
   # for it untouched; otherwise judged here, from the text. Options are read
   # with their quotes taken off, not dropped: '--no-verify' still skips hooks.
   # .gitconfig runs the hook from ~/bin, and does nothing where that is missing.
-  local opts
-  opts=$(tr -d "'\"" <<<"$cmd")
-  if [ "$kind" != gh ] && [ -x "$HOME/bin/git_hook_claude_privacy.sh" ] && ! git_hooks_tampered "$opts"; then
+  if [ "$kind" != gh ] && [ -x "$HOME/bin/git_hook_claude_privacy.sh" ] && ! git_hooks_tampered "$cmd"; then
     local judge_here="" sub event
     for sub in commit push; do
       has_git_sub "$sub" || continue
       event=commit-msg
       [ "$sub" = push ] && event=pre-push
-      git_skips_hooks "$opts" "$sub" && judge_here=1
+      git_skips_hooks "$cmd" "$sub" && judge_here=1
       git_config_hook_runs "$root" git_hook_claude_privacy.sh "$event" enabled || judge_here=1
     done
     [ -n "$judge_here" ] || exit 0
   fi
   [ -z "$root" ] || target=$(owner_repo "$(git -C "$root" remote get-url origin 2>/dev/null)")
-  # gh names its repo per call. A quoted word with no space in it, as an API
-  # path often is, is kept to be read; other quoted text is dropped.
-  if [ "$kind" = gh ]; then
-    target=$(gh_write_targets "$(sed -E "s/'([^'[:space:];&|]*)'/\\1/g; s/\"([^\"[:space:];&|]*)\"/\\1/g
-      s/'[^']*'//g; s/\"[^\"]*\"//g" <<<"$cmd")" "$target")
+  # A push after the commit may leave from another repo; both are judged.
+  local proot=$root
+  if [ "$kind" = commit ] && has_git_sub push; then
+    proot=$(git -C "$(git_sub_dir "$cmd" "${cwd:-.}" push)" rev-parse --show-toplevel 2>/dev/null)
+    [ -z "$proot" ] || [ "$proot" = "$root" ] ||
+      target+=$'\n'$(owner_repo "$(git -C "$proot" remote get-url origin 2>/dev/null)")
   fi
+  [ "$kind" != gh ] || target=$(gh_write_targets "$cmd" "$target")
   local public=""
   while read -r owner repo; do
     [ -n "$repo" ] && is_public "$owner" "$repo" && public=1 && break
@@ -180,8 +212,9 @@ collect() {
         section "untracked files"
       # A commit and a push in one command: the push carries what is already
       # committed, too.
-      has_git_sub push || return 0
-      (cd "$root" && commits_text HEAD --not --remotes) | section "commits to push"
+      has_git_sub push && [ -n "$proot" ] || return 0
+      # A repo with no commit yet has nothing to push; the commit is still judged.
+      (cd "$proot" && commits_text HEAD --not --remotes) | section "commits to push" || true
       ;;
     push)
       (cd "$root" && commits_text HEAD --not --remotes) | section "commits to push"
@@ -189,6 +222,7 @@ collect() {
     gh)
       # The body a PR or issue reads from a file.
       while IFS= read -r f; do
+        f=${f//$'\x1f'/ }
         case "$f" in /* | [A-Za-z]:[/\\]*) ;; *) f="${cwd:-.}/$f" ;; esac
         # shellcheck disable=SC2094 # the name is only a heading; nothing writes $f
         if [ -f "$f" ]; then section "$(basename "$f")" <"$f"; fi
@@ -204,8 +238,9 @@ payload=$(cat) || exit 0
 . "${0%/*}/claude_shell_cmd.sh" || exit 1
 # shellcheck source=bin/claude_privacy_lib.sh
 . "${0%/*}/claude_privacy_lib.sh" || exit 1
+shell_cmd_squeeze "$payload"
 shopt -s nocasematch
-case "${payload//\`/}" in *git*commit* | *git*push* | *gh\ * | *gh.exe* | *mcp__*github*) ;; *) exit 0 ;; esac
+case "$REPLY" in *git*commit* | *git*push* | *gh\ * | *gh.exe* | *mcp__*github*) ;; *) exit 0 ;; esac
 shopt -u nocasematch
 text=$(collect "$payload") || exit 0
 privacy_verdict <<<"$text" && exit 0
