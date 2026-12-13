@@ -5,14 +5,8 @@
 # rewrites it before the owner reads it. A rule in a prompt or a memory note
 # is followed only when it is remembered; this one holds every time.
 #
-# Times: the owner reads in their own zone, never UTC, so "06:08Z", "06:08 UTC",
-# "UTC 06:08", GMT or an ISO stamp ending in +00:00 goes back to be rewritten.
-# Ids: the prefixes below are the ones the project platform shows agents, and
-# none means anything to a person: cmsg_ (a message), trig_ (a scheduled task),
-# session_, chan_ (the project), toolu_ (a tool call). Inside a link target or
-# a URL they are the link and pass.
-#
-# Prints nothing to allow; a deny JSON with the reason to refuse.
+# Prints nothing to allow; a deny JSON with the reason to refuse. Without jq,
+# or on input it cannot read, it allows: it corrects wording, it guards nothing.
 set -uo pipefail
 # Bytes, not characters: in a UTF-8 locale kana count as word characters and
 # "06:08Zに" would have no word boundary after the Z.
@@ -27,27 +21,44 @@ case $(jq -r '.tool_name // empty' <<<"$payload" 2>/dev/null) in
   *) exit 0 ;;
 esac
 
-# Every string the owner sees, whatever shape the card's options take; the
-# message being edited and the attached files are addresses, not words.
-text=$(jq -r '[.tool_input | del(.message_id, .attached_outputs) | .. | strings] | join("\n")' \
-  <<<"$payload" 2>/dev/null) || exit 0
+# Only the fields the owner reads; ids in addressing fields are the tool's own.
+text=$(jq -r '.tool_input | [.text, .question, .reason,
+    (.options // [] | if type == "array" then .[] else . end
+      | if type == "object" then .label, .consequence, .description else . end)]
+  | map(strings) | join("\n")' <<<"$payload" 2>/dev/null) || exit 0
 [ -n "$text" ] || exit 0
 
 # Fenced blocks and code spans are quoted material (a log, a command), not the
-# agent's words.
+# agent's words. A fence left open quotes nothing: its lines are checked.
 # shellcheck disable=SC2016 # the backticks are Markdown, not a command substitution
-prose=$(awk '/^[[:space:]]*```/ { fenced = !fenced; next } !fenced' <<<"$text" | sed -E 's/`[^`]*`//g')
+prose=$(awk '
+  /^[[:space:]]*```[A-Za-z0-9_+-]*[[:space:]]*$/ { if (fenced) { fenced = 0; held = "" } else fenced = 1; next }
+  fenced { held = held $0 "\n"; next }
+  { print }
+  END { if (fenced) printf "%s", held }' <<<"$text" | sed -E 's/`[^`]*`//g')
 
 problems=()
-time_re='[0-9]{1,2}:[0-9]{2}(:[0-9]{2})?(\.[0-9]+)?'
-zone_re='(Z\b|[[:space:]]*\(?(UTC|GMT)\b|\+00:?00)'
-if grep -qE "${time_re}${zone_re}|\b(UTC|GMT)[[:space:]]*${time_re}" <<<"$prose"; then
+
+# "06:08Z", "06:08 UTC", "(GMT)", "+00:00" after a time, or "UTC 06:08" before
+# one; "GMT+9" names a local zone and passes.
+clock='[0-9]{1,2}:[0-9]{2}(:[0-9]{2})?(\.[0-9]+)?'
+utc_word='(UTC|GMT)\)?([^+A-Za-z0-9-]|$)'
+after_clock="${clock}([[:space:]]?Z\b|[[:space:]]*\(?${utc_word}|[[:space:]]*\+00:?00)"
+before_clock="\b(UTC|GMT)[[:space:]]*${clock}"
+if grep -qiE "${after_clock}|${before_clock}" <<<"$prose"; then
   problems+=("a time in UTC: write it in the owner's local time and drop the zone mark")
 fi
-ids=$(sed -E 's/\]\([^)]*\)/]()/g; s#https?://[^[:space:])>]+##g' <<<"$prose" \
-  | grep -oE '\b(cmsg|trig|session|chan|toolu)_[A-Za-z0-9]{6,}' | head -3 | paste -sd ' ' -)
+
+# The project platform's ids: a prefix, then "01" and a run of base-62. The
+# prefixes are the ones it shows agents: cmsg_ (a message), trig_ (a scheduled
+# task), session_, chan_ (the project), toolu_ (a tool call). Words such as
+# session_cookie do not start with 01 and pass.
+id_re='\b(cmsg|trig|session|chan|toolu)_01[A-Za-z0-9]{6,}'
+url_chars="[A-Za-z0-9._~:/?#@!\$&'*+,;=%-]"
+outside_links=$(sed -E "s/\]\([^)]*\)/]()/g; s#https?://${url_chars}+##g" <<<"$prose")
+ids=$(grep -oE "$id_re" <<<"$outside_links" | head -3 | paste -sd ' ' -)
 if [ -n "$ids" ]; then
-  problems+=("an internal id ($ids): name the thing by its title, or put the id in a link target")
+  problems+=("an internal id ($ids): name the thing by its title, put the id in a link target, or quote it as code")
 fi
 
 [ ${#problems[@]} -gt 0 ] || exit 0
