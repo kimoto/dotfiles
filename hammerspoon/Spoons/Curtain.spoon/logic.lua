@@ -236,6 +236,10 @@ function M.meter_color(left)
    return mix(WHITE, WHITE, 0)
 end
 
+-- Seconds between looks at the pointer. The look is a position read that returns at once when the
+-- pointer has not moved, so 60 Hz costs nothing at rest and stops the meter lagging a moving pointer.
+M.METER_FOLLOW_SECONDS = 1 / 60
+
 -- Whether the meter is up. "always" keeps it while any time is left; "marks" shows it for a flash at
 -- the first mark and then stays for the last minute, so the end is never a surprise.
 M.POINTER_LAST_SECONDS = 60
