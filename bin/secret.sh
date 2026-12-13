@@ -88,8 +88,8 @@ named_items() {
     jq --arg n "$1" '[.[] | select(.name == $n)]' <<<"$items"
 }
 
-# The same rule homeprobe-secrets reads an item by: the password field or the
-# notes, never both, so one item can serve both tools. ITEMS is named_items'.
+# The password field or the notes, never both, so one item reads the same to
+# any other tool that takes whichever of the two is set. ITEMS is named_items'.
 one_field() {
     if ! jq -e '.[0] | (.login.password // "") == "" or (.notes // "") == ""' <<<"$2" >/dev/null; then
         die "Bitwarden item \"$1\" has both a password and notes; keep only one"
