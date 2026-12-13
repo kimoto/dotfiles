@@ -1,4 +1,4 @@
--- Rex keybindings migrated from tmux (prefix ctrl+t).
+-- Rex keybindings that mirror the tmux ones (prefix ctrl+t).
 
 -- tmux: keys without the prefix
 rex.bind("alt+1", "client.tab.goto", { index = 1 })
