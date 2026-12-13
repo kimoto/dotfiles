@@ -54,9 +54,11 @@ ignore rule would apply in every repo on the machine.
   The `cloud-refresh` skill runs the same script mid-session and re-reads the
   rules it reports changed since the session started (Claude Code reloads
   settings on its own). Its
-  `UserPromptSubmit` hook is the context notice `mkworld.sh` registers on a
+  `UserPromptSubmit` hooks are the context notice `mkworld.sh` registers on a
   workstation (`bin/claude_context_check.sh`), reached through the same link
-  because a container never runs `mkworld.sh`. Its `PreToolUse` hook is
+  because a container never runs `mkworld.sh`, and the mark of which prompts
+  are a person's turn (`bin/claude_prompt_origin.sh`), cloud-only because
+  wakes from a claude.ai project reach only cloud sessions. Its `PreToolUse` hook is
   the gitleaks commit scan `install_claude_secret_scan_hook.sh` registers on a
   workstation, so a cloud session on any repo gets it too, beside the
   privacy review of public-repo writes the same installer registers
