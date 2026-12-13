@@ -109,12 +109,27 @@ function M.too_soon(last, now) return last ~= nil and now - last < M.AFTER_GAP e
 
 function M.after_curtain(what) return M.AFTER_CURTAIN[what] == true end
 
+-- The pointer and the morning card are seen by whoever is in the room, so a step about a present or a
+-- surprise shows only PRIVATE_NOTE: a stand-in that still says something is waiting, where hiding the
+-- title by hand left a banner nobody could read. Plain-text match, lower-cased, so "Xmas" counts too.
+M.PRIVATE_WORDS = { "クリスマス", "プレゼント", "サンタ", "サプライズ", "誕生日", "贈り物", "ギフト",
+   "xmas", "christmas", "gift", "present", "surprise", "birthday", "秘密", "内緒", "🤫" }
+M.PRIVATE_NOTE = "（内緒の1件）"
+function M.is_private(text)
+   local low = (text or ""):lower()
+   for _, w in ipairs(M.PRIVATE_WORDS) do
+      if low:find(w, 1, true) then return true end
+   end
+   return false
+end
+
 -- The next-step file: line 1 is the step in words; an optional line `app=NAME` names the app whose
 -- window the arrow points at. Returns { text, app } or nil when there is no step.
 function M.next_step(text)
    local first, rest = (text or ""):match("^([^\r\n]*)[\r\n]*(.*)$")
    first = (first or ""):gsub("^%s+", ""):gsub("%s+$", "")
    if first == "" then return nil end
+   if M.is_private(first) then first = M.PRIVATE_NOTE end
    if #first > M.NEXT_MAX then
       -- Cut on a character boundary: a UTF-8 continuation byte is 10xxxxxx.
       local cut = M.NEXT_MAX
