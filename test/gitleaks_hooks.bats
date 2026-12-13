@@ -56,6 +56,21 @@ commit_scan() {
   [[ "$output" != *"$TOKEN"* ]]
 }
 
+@test "git hook: a gitleaks error is reported as a scan failure, not a found secret" {
+  mkrepo
+  # A stand-in gitleaks that fails the way a mise shim does: exit 1, no finding.
+  mkdir -p "$TMP/bin"
+  printf '#!/bin/sh\necho "mise ERROR config is not trusted" >&2\nexit 1\n' >"$TMP/bin/gitleaks"
+  chmod +x "$TMP/bin/gitleaks"
+  printf 'hello\n' >"$REPO/a.txt"
+  git -C "$REPO" add a.txt
+  run env PATH="$TMP/bin:$PATH" bash -c 'cd "$1" && "$2"' _ "$REPO" "$GIT_HOOK"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"could not scan"* ]]
+  [[ "$output" == *"config is not trusted"* ]]
+  [[ "$output" != *"a secret is staged"* ]]
+}
+
 @test "git hook: a clean staged change passes" {
   command -v gitleaks >/dev/null || skip "gitleaks not installed"
   mkrepo
