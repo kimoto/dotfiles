@@ -1212,27 +1212,42 @@ function obj:keysBusy()
 end
 
 function obj:pick(t, note)
-   return { title = "  " .. self:clock(t) .. (note and ("（" .. note .. "）") or ""), checked = self.s.deadline == t,
+   return { title = self:clock(t) .. (note and ("（" .. note .. "）") or ""), checked = self.s.deadline == t,
             fn = function() self:setFromMenu(t) end }
 end
 
 -- Keys on the curtain, as KEYBINDINGS.md lists them.
-local CURTAIN_KEYS = { { "上げる", "Esc 長押し" }, { "終わった（自分で決めた時刻だけ）", "Enter" }, { "非常口", "exit と打つ" } }
+local CURTAIN_KEYS = {
+   { "続ける（1・2・3 = 5・10・15分、4 = 脇道5分）", "数字キー" },
+   { "上げる", "Esc 長押し" },
+   { "終わった（自分で決めた時刻だけ）", "Enter" },
+   { "非常口", "exit と打つ" },
+}
 -- Room for the longest label before the key column; the menu is as wide as this tab stop.
 local KEY_TAB = 300
 
--- A menu row with its key right-aligned, the way macOS shows a shortcut. Hammerspoon cannot attach a
--- global hotkey to a menu row, so the key is drawn as text after a right tab stop.
-function obj:keyItem(label, key, item)
+-- A menu row with its key right-aligned, the way macOS shows a shortcut, and under it one small grey line
+-- on what a press does (owner 2026-12-13: the menu did not say what its rows do). Hammerspoon cannot
+-- attach a global hotkey to a menu row, so the key is drawn as text after a right tab stop.
+function obj:keyItem(label, key, item, what)
    item = item or {}
+   item.tooltip = what
+   local head = key and (label .. "\t" .. key) or label
    if hs.styledtext then
       -- System colors and the menu font, so the row looks like the plain ones in light and dark mode.
+      local font = hs.styledtext.defaultFonts and hs.styledtext.defaultFonts.menu or nil
       local style = { paragraphStyle = { tabStops = { { location = KEY_TAB, tabStopType = "right" } } },
                       color = { list = "System", name = item.disabled and "secondaryLabelColor" or "labelColor" },
-                      font = hs.styledtext.defaultFonts and hs.styledtext.defaultFonts.menu or nil }
-      item.title = hs.styledtext.new(label .. "\t" .. key, style)
+                      font = font }
+      item.title = hs.styledtext.new(head, style)
+      if what then
+         local small = font and { name = font.name, size = math.max((font.size or 14) - 3, 10) } or { size = 11 }
+         item.title = item.title .. hs.styledtext.new("\n" .. what, {
+            color = { list = "System", name = item.disabled and "tertiaryLabelColor" or "secondaryLabelColor" },
+            font = small })
+      end
    else
-      item.title = label .. "　" .. key
+      item.title = (key and (label .. "　" .. key) or label) .. (what and ("\n" .. what) or "")
    end
    return item
 end
@@ -1241,15 +1256,19 @@ function obj:menuItems()
    local s, now = self.s, os.time()
    local label = s.from == "daily" and "・毎日の終わり"
       or self.fromLabels[s.from or ""] or ""
-   local head = s.deadline
-      and ("終わり " .. self:clock(s.deadline)
-           .. (s.deadline > now and ("（あと" .. L.left(now, s.deadline) .. "）") or "") .. label)
-      or "終わりの時刻は未設定"
-   local m = { { title = head, disabled = true } }
+   local m = {}
+   if s.deadline then
+      table.insert(m, self:keyItem("終わり " .. self:clock(s.deadline)
+         .. (s.deadline > now and ("（あと" .. L.left(now, s.deadline) .. "）") or "") .. label, nil,
+         { disabled = true }, "この時刻に黒い幕が下りて、画面が暗くなる"))
+   else
+      table.insert(m, self:keyItem("終わりの時刻は未設定", nil, { disabled = true },
+         "下で時刻を決めると、その時刻に黒い幕が下りる"))
+   end
    -- Pause keeps what is left; resume starts it again from now. The state is read again on click:
    -- a poll may have changed it while the menu was open.
    if s.paused and L.resume_plan(s, now, s.paused) ~= "wait" then
-      table.insert(m, { title = "▶ 再開（あと" .. L.left(0, s.paused) .. "）", fn = function()
+      table.insert(m, self:keyItem("▶ 再開（あと" .. L.left(0, s.paused) .. "）", nil, { fn = function()
          local now2, left = os.time(), s.paused
          if not left then return end
          local plan = L.resume_plan(s, now2, left)
@@ -1260,10 +1279,11 @@ function obj:menuItems()
          self:setDeadline(plan)
          -- The bar goes on from where it stopped, not full again.
          if total then s.set_at = plan - total; self:saveDeadline(); self:refreshMenu() end
-      end })
-      table.insert(m, { title = "⏸ を捨てる", fn = function() self:dropPause("manual") end })
+      end }, "取っておいた残りの時間から、また数え始める"))
+      table.insert(m, self:keyItem("⏸ を捨てる", nil, { fn = function() self:dropPause("manual") end },
+         "取っておいた残りを消す（幕は出ない）"))
    elseif L.can_pause(s, now) then
-      table.insert(m, { title = "⏸ 一時停止（残りを取っておく）", fn = function()
+      table.insert(m, self:keyItem("⏸ 一時停止", nil, { fn = function()
          if not L.can_pause(s, os.time()) then return end
          local left = s.deadline - os.time()
          s.paused, s.paused_at = left, os.time()
@@ -1271,40 +1291,60 @@ function obj:menuItems()
          self:savePaused()
          self:log("pause", L.left(0, left))
          self:clearDeadline("paused")
-      end })
+      end }, "残りの時間を取っておき、幕を止める（▶ でまた続ける）"))
    end
+   -- Choosing an end: the minutes and the times sit in submenus, so the top level stays short.
    table.insert(m, { title = "-" })
-   table.insert(m, { title = "あと何分で終わる", disabled = true })
+   local minutes = {}
    for _, min in ipairs(L.MINUTES) do
-      table.insert(m, { title = "  " .. L.left(0, min * 60),
-                        fn = function() self:setFromMenu(os.time() + min * 60) end })
+      table.insert(minutes, { title = L.left(0, min * 60),
+                              fn = function() self:setFromMenu(os.time() + min * 60) end })
    end
-   table.insert(m, { title = "-" })
-   table.insert(m, { title = "この時刻に終わる", disabled = true })
-   for _, t in ipairs(L.slots(now, self.tz, 6)) do table.insert(m, self:pick(t)) end
+   table.insert(m, { title = "あと何分で幕を下ろす", menu = minutes })
+   local times = {}
+   for _, t in ipairs(L.slots(now, self.tz, 6)) do table.insert(times, self:pick(t)) end
    for _, mk in ipairs(self.marks) do
       local t = L.parse_time(mk[1], now, self.tz)
-      if t and t - now >= 10 * 60 and t - now < 14 * 3600 then table.insert(m, self:pick(t, mk[2])) end
+      if t and t - now >= 10 * 60 and t - now < 14 * 3600 then table.insert(times, self:pick(t, mk[2])) end
    end
-   table.insert(m, self:keyItem("  分か時刻を打つ…", TIME_KEY, { fn = function()
+   table.insert(m, { title = "何時に幕を下ろす", menu = times })
+   table.insert(m, self:keyItem("分か時刻を打つ…", TIME_KEY, { fn = function()
       self:nudgeKey(NUDGE_TIME, TIME_KEY); self:askTime() end }))
+   -- Ending the end that is set.
    table.insert(m, { title = "-" })
+   table.insert(m, self:keyItem("終わった", DONE_KEY, { fn = function() self:doneEarly(false) end,
+                                disabled = not ((s.deadline and L.can_finish(s.from)) or s.paused) },
+                                "作業が済んだ。幕を出さずに終わりを消し、早く終われたと記録する"))
+   table.insert(m, self:keyItem("終わりを消す", nil, { fn = function() self:hide(); self:clearDeadline() end,
+                                disabled = not s.deadline }, "やめるだけ。幕は出ない（済んだとは数えない）"))
+   table.insert(m, self:keyItem("今すぐ暗くする", nil,
+                                { fn = function() self:setDeadline(os.time()); self:step() end },
+                                "いま幕を下ろす"))
    if self.focusing then
-      table.insert(m, self:keyItem("集中をやめる", FOCUS_KEY, { fn = function() self:stopFocus("owner") end }))
+      table.insert(m, self:keyItem("集中をやめる", FOCUS_KEY, { fn = function() self:stopFocus("owner") end },
+                                   "ほかのアプリを明るく戻す"))
    else
       -- The menu bar click leaves the app in front where it was, so this keeps the app being worked in.
-      table.insert(m, self:keyItem("集中（今のアプリだけ明るく）", FOCUS_KEY, { fn = function()
+      table.insert(m, self:keyItem("集中", FOCUS_KEY, { fn = function()
                                       if self:focus({}) then self:nudgeKey(NUDGE_FOCUS, FOCUS_KEY) end end,
-                                   disabled = not (s.deadline and s.deadline > now) }))
+                                   disabled = not (s.deadline and s.deadline > now) },
+                                   "今のアプリ以外を終わりまで暗くする（終わりを決めた時だけ）"))
    end
-   table.insert(m, { title = "マウスのそばのメーターを常に出す", checked = self:pointerMode() == "always",
-                     fn = function() self:setPointerMode(self:pointerMode() == "always" and "marks" or "always") end })
-   table.insert(m, { title = "アプリを替えた時にやることを出す", checked = self:flag("switch"),
-                     fn = function() self:setFlag("switch", not self:flag("switch")) end })
-   table.insert(m, { title = "戻ってきた時にやることを出す", checked = self:flag("return"),
-                     fn = function() self:setFlag("return", not self:flag("return")) end })
+   -- Settings, trials and the curtain's keys: looked up now and then, so each is one submenu.
+   table.insert(m, { title = "-" })
+   table.insert(m, { title = "表示の設定", menu = {
+      self:keyItem("マウスのそばのメーターを常に出す", nil, { checked = self:pointerMode() == "always",
+         fn = function() self:setPointerMode(self:pointerMode() == "always" and "marks" or "always") end },
+         "オフなら残り2分と1分の時だけ出す"),
+      self:keyItem("アプリを替えた時にやることを出す", nil, { checked = self:flag("switch"),
+         fn = function() self:setFlag("switch", not self:flag("switch")) end },
+         "別のアプリが前に来ると、決めた「やること」を3秒出す"),
+      self:keyItem("戻ってきた時にやることを出す", nil, { checked = self:flag("return"),
+         fn = function() self:setFlag("return", not self:flag("return")) end },
+         "5分以上離れて戻ると「さっきやってたこと」を6秒出す"),
+   } })
    -- Every look the curtain and the pointer can take, tried without waiting for an end. A trial changes no
-   -- state and logs nothing.
+   -- state and logs nothing. Extensions find this submenu by its title and add rows to it.
    local function hold(left) return function() self:previewMeter(left, 0, TRIAL_NOTE) end end
    table.insert(m, { title = "試す", menu = {
       { title = "幕", disabled = true },
@@ -1327,15 +1367,10 @@ function obj:menuItems()
       { title = "  戻ってきた時", fn = function() self.lastFlash = nil
          self:flashNote("さっきやってたこと: " .. TRIAL_NOTE, 6) end },
    } })
-   table.insert(m, { title = "今すぐ暗くする", fn = function() self:setDeadline(os.time()); self:step() end })
-   table.insert(m, self:keyItem("終わった", DONE_KEY, { fn = function() self:doneEarly(false) end,
-                                disabled = not ((s.deadline and L.can_finish(s.from)) or s.paused) }))
-   table.insert(m, { title = "終わりを消す", fn = function() self:hide(); self:clearDeadline() end,
-                     disabled = not s.deadline })
    -- The keys that work on the curtain itself, where they can be looked up before it comes.
-   table.insert(m, { title = "-" })
-   table.insert(m, { title = "幕が出ている時", disabled = true })
-   for _, k in ipairs(CURTAIN_KEYS) do table.insert(m, self:keyItem("  " .. k[1], k[2], { disabled = true })) end
+   local keys = {}
+   for _, k in ipairs(CURTAIN_KEYS) do table.insert(keys, self:keyItem(k[1], k[2], { disabled = true })) end
+   table.insert(m, { title = "幕が出た時のキー", menu = keys })
    return m
 end
 
