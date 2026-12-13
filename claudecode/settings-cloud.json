@@ -72,7 +72,7 @@
         ]
       },
       {
-        "matcher": "mcp__.*__(post_message|edit_message|request_decision)",
+        "matcher": "mcp__.*__(post_message|edit_message|request_decision|ask_decision)",
         "hooks": [
           {
             "type": "command",

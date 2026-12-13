@@ -17,7 +17,7 @@ payload=$(cat)
 
 # The server's name can change on reconnect, so only the tool's own name counts.
 case $(jq -r '.tool_name // empty' <<<"$payload" 2>/dev/null) in
-  mcp__*__post_message | mcp__*__edit_message | mcp__*__request_decision) ;;
+  mcp__*__post_message | mcp__*__edit_message | mcp__*__request_decision | mcp__*__ask_decision) ;;
   *) exit 0 ;;
 esac
 
@@ -32,7 +32,7 @@ text=$(jq -r '.tool_input | [.text, .question, .reason,
 # agent's words. A fence left open quotes nothing: its lines are checked.
 # shellcheck disable=SC2016 # the backticks are Markdown, not a command substitution
 prose=$(awk '
-  /^[[:space:]]*```[A-Za-z0-9_+-]*[[:space:]]*$/ { if (fenced) { fenced = 0; held = "" } else fenced = 1; next }
+  /^[[:space:]]*```+[^`]*$/ { if (fenced) { fenced = 0; held = "" } else fenced = 1; next }
   fenced { held = held $0 "\n"; next }
   { print }
   END { if (fenced) printf "%s", held }' <<<"$text" | sed -E 's/`[^`]*`//g')
@@ -40,16 +40,19 @@ prose=$(awk '
 problems=()
 
 # "06:08Z", "06:08 UTC", "(GMT)", "+00:00" after a time, or "UTC 06:08" before
-# one; "GMT+9" names a local zone and passes.
+# one; "GMT+9" names a local zone and passes, "UTC+0" does not. The zone words
+# take any case; Z only as a capital, so "3:45 z-score" passes.
 clock='[0-9]{1,2}:[0-9]{2}(:[0-9]{2})?(\.[0-9]+)?'
-utc_word='(UTC|GMT)\)?([^+A-Za-z0-9-]|$)'
+zone_word='([Uu][Tt][Cc]|[Gg][Mm][Tt])'
+utc_word="${zone_word}\\)?([^+A-Za-z0-9-]|\$|[+-]0)"
 after_clock="${clock}([[:space:]]?Z\b|[[:space:]]*\(?${utc_word}|[[:space:]]*\+00:?00)"
-before_clock="\b(UTC|GMT)[[:space:]]*${clock}"
-if grep -qiE "${after_clock}|${before_clock}" <<<"$prose"; then
+before_clock="\\b${zone_word}[[:space:]]*${clock}"
+if grep -qE "${after_clock}|${before_clock}" <<<"$prose"; then
   problems+=("a time in UTC: write it in the owner's local time and drop the zone mark")
 fi
 
-# The project platform's ids: a prefix, then "01" and a run of base-62. The
+# The project platform's ids: a prefix, then "01" and a run of base-62 (every
+# one seen so far, of each prefix, starts 01). The
 # prefixes are the ones it shows agents: cmsg_ (a message), trig_ (a scheduled
 # task), session_, chan_ (the project), toolu_ (a tool call). Words such as
 # session_cookie do not start with 01 and pass.

@@ -19,11 +19,12 @@ passed() { run lint mcp__hearthbot__post_message "$1"; [ "$status" -eq 0 ] && [ 
 @test "a local time passes, and so does a zone named as an offset" {
   passed "15:08 に終わりました"
   passed "09:00 GMT+9 に始まる"
+  passed "3:45 z-score を計算"
 }
 
 @test "every way of writing UTC is refused, also right against Japanese" {
-  for t in "06:08Zに終了" "6:08z" "06:08 Z" "06:08:09.123Z" "06:08 UTC に終了" "06:08 utc" \
-    "UTC 06:08" "06:08 (GMT)" "2026-12-13T06:08:40+00:00" "06:08+0000"; do
+  for t in "06:08Zに終了" "6:08Z" "06:08 Z" "06:08:09.123Z" "06:08 UTC に終了" "06:08 utc" \
+    "UTC 06:08" "06:08 (GMT)" "06:08 UTC+0" "2026-12-13T06:08:40+00:00" "06:08+0000"; do
     refused "$t" || { echo "passed: $t"; return 1; }
   done
   run lint mcp__hearthbot__post_message "06:08Z"
@@ -51,6 +52,8 @@ passed() { run lint mcp__hearthbot__post_message "$1"; [ "$status" -eq 0 ] && [ 
   passed $'ログ:\n```\n06:08Z trig_0123456789ab started\n```'
   refused $'```sh\nls\n```\n06:08Z に終了'
   refused $'```\n06:08Z に終了'
+  passed $'````\n06:08Z trig_0123456789ab\n````'
+  passed $'```json title=x\n06:08Z\n```'
 }
 
 @test "quoted code is not the agent's words" {
@@ -80,11 +83,11 @@ passed() { run lint mcp__hearthbot__post_message "$1"; [ "$status" -eq 0 ] && [ 
 }
 
 @test "settings-cloud.json registers the hook for the three tools and runs it" {
-  entry=$(jq -c '.hooks.PreToolUse[] | select(.hooks[].command | contains("claude_reply_lint.sh"))' \
+  entry=$(jq -c '.hooks.PreToolUse[] | select(.hooks[] | (.command // "") | contains("claude_reply_lint.sh"))' \
     "$REPO_ROOT/claudecode/settings-cloud.json")
   [ -n "$entry" ]
   matcher=$(jq -r .matcher <<<"$entry")
-  for t in post_message edit_message request_decision; do
+  for t in post_message edit_message request_decision ask_decision; do
     [[ "mcp__hearthbot__$t" =~ ^($matcher)$ ]]
   done
   [[ ! "mcp__hearthbot__react" =~ ^($matcher)$ ]]
