@@ -40,11 +40,11 @@ prose=$(awk '
 problems=()
 
 # "06:08Z", "06:08 UTC", "(GMT)", "+00:00" after a time, or "UTC 06:08" before
-# one; "GMT+9" names a local zone and passes, "UTC+0" does not. The zone words
+# one; "GMT+9" and "UTC+09:00" name a local zone and pass, "UTC+0" does not. The zone words
 # take any case; Z only as a capital, so "3:45 z-score" passes.
 clock='[0-9]{1,2}:[0-9]{2}(:[0-9]{2})?(\.[0-9]+)?'
 zone_word='([Uu][Tt][Cc]|[Gg][Mm][Tt])'
-utc_word="${zone_word}\\)?([^+A-Za-z0-9-]|\$|[+-]0)"
+utc_word="${zone_word}\\)?([^+A-Za-z0-9-]|\$|[+-]0+(:?0+)?([^0-9:]|\$))"
 after_clock="${clock}([[:space:]]?Z\b|[[:space:]]*\(?${utc_word}|[[:space:]]*\+00:?00)"
 before_clock="\\b${zone_word}[[:space:]]*${clock}"
 if grep -qE "${after_clock}|${before_clock}" <<<"$prose"; then
@@ -58,7 +58,7 @@ fi
 # session_cookie do not start with 01 and pass.
 id_re='\b(cmsg|trig|session|chan|toolu)_01[A-Za-z0-9]{6,}'
 url_chars="[A-Za-z0-9._~:/?#@!\$&'*+,;=%-]"
-outside_links=$(sed -E "s/\]\([^)]*\)/]()/g; s#https?://${url_chars}+##g" <<<"$prose")
+outside_links=$(sed -E "s/\]\([^)]*\)/]()/g; s|https?://${url_chars}+||g" <<<"$prose")
 ids=$(grep -oE "$id_re" <<<"$outside_links" | head -3 | paste -sd ' ' -)
 if [ -n "$ids" ]; then
   problems+=("an internal id ($ids): name the thing by its title, put the id in a link target, or quote it as code")
