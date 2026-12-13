@@ -30,13 +30,13 @@ extra=()
 wake_tag='<wake[[:space:]>]'
 if [[ $prompt =~ $wake_tag ]]; then
   origin=wake
-  triggers=$(grep -o '<message [^>]*trigger="true"[^>]*>' <<<"$prompt")
+  triggers=$(grep -oE '<message( [^>]*)? trigger="true"[^>]*>' <<<"$prompt")
   if [ "$(grep -c . <<<"$triggers")" -eq 1 ] &&
     [[ $triggers == *' from="human"'* && $triggers == *' trust="principal"'* ]]; then
     origin=person
     if [[ $triggers =~ \ id=\"([A-Za-z0-9_.-]+)\" ]]; then
       turn=$(printf '%s' "${BASH_REMATCH[1]}" | { sha256sum 2>/dev/null || shasum -a 256; } | cut -c1-16)
-      extra=(hook.turn "$turn")
+      [ -z "$turn" ] || extra=(hook.turn "$turn")
     fi
   fi
 fi
