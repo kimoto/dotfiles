@@ -96,6 +96,8 @@ passed() { run lint mcp__hearthbot__post_message "$1"; [ "$status" -eq 0 ] && [ 
   home="$BATS_TEST_TMPDIR/home"
   mkdir -p "$home/.claude"
   ln -s "$REPO_ROOT/claudecode/settings-cloud.json" "$home/.claude/settings.json"
+  # Git Bash copies instead of linking; settings-cloud.json only runs in a Linux container.
+  [ -L "$home/.claude/settings.json" ] || skip "no symlinks here"
   cmd=$(jq -r '.hooks[0].command' <<<"$entry")
   run env HOME="$home" bash -c "$cmd" <<<'{"tool_name":"mcp__hearthbot__post_message","tool_input":{"text":"06:08Z"}}'
   [[ "$output" == *deny* ]]
