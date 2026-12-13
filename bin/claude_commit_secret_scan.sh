@@ -37,32 +37,25 @@ payload=$(cat 2>/dev/null) || exit 0
 # shellcheck source=bin/claude_shell_cmd.sh
 . "$HERE/claude_shell_cmd.sh" || exit 1
 shopt -s nocasematch
-[[ "${payload//\`/}" == *commit* ]] || exit 0
+shell_cmd_squeeze "$payload"
+[[ "$REPLY" == *commit* ]] || exit 0
 shopt -u nocasematch
 cmd=$(jq -r '.tool_input.command // empty' <<<"$payload" 2>/dev/null)
 cwd=$(jq -r '.cwd // empty' <<<"$payload" 2>/dev/null | tr -d '\r')
 tool=$(jq -r '.tool_name // empty' <<<"$payload" 2>/dev/null | tr -d '\r')
 [ -n "$cmd" ] || exit 0
-cmd=$(shell_cmd_plain "$tool" "$cmd")
+cmd=$(shell_cmd_read "$tool" "$cmd")
 
-# Same shape as bin/claude_pr_description_reminder.sh: drop quoted text, then
-# look for git (with options such as -C <dir>) followed by commit, at the start
-# of a command in the line.
-bare=$(printf '%s' "$cmd" | sed -E "s/'[^']*'//g; s/\"[^\"]*\"//g")
-commit_re='(^|[;&|(]|&&|\|\|)[[:space:]]*git'
-commit_re+='([[:space:]]+-[^[:space:]]+([[:space:]]+[^[:space:]-][^[:space:]]*)?)*[[:space:]]+commit([[:space:]]|$)'
-grep -qE "$commit_re" <<<"$bare" || exit 0
+# Same shape as bin/claude_pr_description_reminder.sh: git (with options such
+# as -C <dir>) followed by commit, at the start of a command in the line.
+commit_re="(^|[;&|(]|&&|\\|\\|)[[:space:]]*git${SHELL_CMD_GIT_OPTS}[[:space:]]+commit([[:space:]]|\$)"
+grep -qE "$commit_re" <<<"$cmd" || exit 0
 
-# git -C <dir> commit: the commit happens there, not in cwd.
-dir=$(grep -oE 'git[[:space:]]+-C[[:space:]]+[^[:space:];&|]+' <<<"$bare" | head -n 1 | awk '{print $3}')
-if [ -n "$dir" ]; then
-  case "$dir" in /* | [A-Za-z]:[/\\]*) ;; *) dir="${cwd:-.}/$dir" ;; esac
-else
-  dir="${cwd:-.}"
-fi
+# A cd or git -C before the commit moves it out of cwd.
+dir=$(git_sub_dir "$cmd" "${cwd:-.}" commit)
 root=$(git -C "$dir" rev-parse --show-toplevel 2>/dev/null) || exit 0
 
-if ! git_skips_hooks "$bare" commit; then
+if ! git_skips_hooks "$cmd" commit; then
   # Git 2.54+ with the .gitconfig hook: git itself scans at commit time, or the
   # repo opted out of it (hook.dotfiles-gitleaks.enabled=false). Either way it
   # is not this hook's call.
