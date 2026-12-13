@@ -39,7 +39,8 @@ lint() { # $1 tool name, $2 text
 }
 
 @test "decision cards are read too" {
-  run "$HOOK" <<<'{"tool_name":"mcp__hearthbot__request_decision","tool_input":{"question":"q","options":[{"label":"a","consequence":"06:00Z に走る"}]}}'
+  card='{"question":"q","options":[{"label":"a","consequence":"06:00Z に走る"}]}'
+  run "$HOOK" <<<"{\"tool_name\":\"mcp__hearthbot__request_decision\",\"tool_input\":$card}"
   [[ "$output" == *deny* ]]
 }
 

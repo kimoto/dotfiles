@@ -27,6 +27,7 @@ text=$(jq -r '.tool_input | [.text, .question, .reason, (.options // [] | .[] | 
 [ -n "$text" ] || exit 0
 
 # Code spans are quoted material (a log line, a command), not the agent's words.
+# shellcheck disable=SC2016 # the backticks are Markdown, not a command substitution
 prose=$(printf '%s' "$text" | sed -E 's/`[^`]*`//g')
 
 problems=()
@@ -40,6 +41,7 @@ if [ -n "$ids" ]; then
 fi
 
 [ ${#problems[@]} -gt 0 ] || exit 0
-reason="This message reaches the owner as written. Rewrite it without $(printf '%s; ' "${problems[@]}" | sed 's/; $//'), then send it again."
+list=$(printf '%s; ' "${problems[@]}" | sed 's/; $//')
+reason="This message reaches the owner as written. Rewrite it without $list, then send it again."
 jq -cn --arg r "$reason" '{hookSpecificOutput: {hookEventName: "PreToolUse",
   permissionDecision: "deny", permissionDecisionReason: $r}}'
