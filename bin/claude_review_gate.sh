@@ -143,6 +143,35 @@ cmd=${cmd//$'\n'/; }
 cmd=$(shell_cmd_plain "$tool" "$cmd")
 bare=$(printf '%s' "$cmd" | sed -E "s/'[^']*'//g; s/\"[^\"]*\"//g")
 starts='(^|[;&|(]|&&|\|\|)[[:space:]]*([A-Za-z_][A-Za-z0-9_]*=[^[:space:]]*[[:space:]]+)*'
+unquote() { sed -E "s/^['\"]//; s/['\"]\$//"; }
+
+# A path as the shell would read it, as far as a hook can: ~ and $HOME expand,
+# any other variable leaves it unknown (empty).
+resolve() {
+  local p=$1
+  # shellcheck disable=SC2016 # matching the literal text $HOME
+  case $p in
+    '~' | '$HOME' | '${HOME}') p=$HOME ;;
+    \~/*) p="$HOME/${p#\~/}" ;;
+    '$HOME/'*) p="$HOME/${p#\$HOME/}" ;;
+    '${HOME}/'*) p="$HOME/${p#\$\{HOME\}/}" ;;
+  esac
+  case $p in *'$'*) return ;; esac
+  printf '%s' "$p"
+}
+
+# dir after a cd or git -C to p: an absolute p replaces it, a relative one is
+# taken from it, and one resolve cannot read leaves it as it was. Absolute is
+# /… or, on Windows, a drive: C:/… or C:\….
+walk() {
+  local p
+  p=$(resolve "$2")
+  case $p in
+    '') printf '%s' "$1" ;;
+    /* | [A-Za-z]:[/\\]*) printf '%s' "$p" ;;
+    *) printf '%s/%s' "$1" "$p" ;;
+  esac
+}
 
 # Lines a push may carry past the last review before it is stopped again. A
 # CI fix fits; a new piece of work does not. 50 would have stopped a third of

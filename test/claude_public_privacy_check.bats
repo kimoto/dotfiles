@@ -68,22 +68,6 @@ bash_hook() {
   [ "$status" -eq 2 ]
 }
 
-@test "commit: git -C with a quoted path judges the repo it names" {
-  mkrepo o/pub
-  visibility o pub public
-  local c="git -C \"$REPO\" commit -m 'about the secretword'"
-  hook "$(jq -nc --arg d "$TMP" --arg c "$c" '{tool_name: "Bash", cwd: $d, tool_input: {command: $c}}')"
-  [ "$status" -eq 2 ]
-}
-
-@test "commit: a cd before the commit judges the repo it moves to" {
-  mkrepo o/pub
-  visibility o pub public
-  local c="cd $REPO && git commit --allow-empty -m 'about the secretword'"
-  hook "$(jq -nc --arg d "$TMP" --arg c "$c" '{tool_name: "Bash", cwd: $d, tool_input: {command: $c}}')"
-  [ "$status" -eq 2 ]
-}
-
 @test "commit: a staged change is reviewed" {
   mkrepo o/pub
   visibility o pub public

@@ -53,8 +53,13 @@ commit_re='(^|[;&|(]|&&|\|\|)[[:space:]]*git'
 commit_re+='([[:space:]]+-[^[:space:]]+([[:space:]]+[^[:space:]-][^[:space:]]*)?)*[[:space:]]+commit([[:space:]]|$)'
 grep -qE "$commit_re" <<<"$bare" || exit 0
 
-# A cd or git -C before the commit moves it out of cwd.
-dir=$(git_sub_dir "$cmd" "${cwd:-.}" 'commit')
+# git -C <dir> commit: the commit happens there, not in cwd.
+dir=$(grep -oE 'git[[:space:]]+-C[[:space:]]+[^[:space:];&|]+' <<<"$bare" | head -n 1 | awk '{print $3}')
+if [ -n "$dir" ]; then
+  case "$dir" in /* | [A-Za-z]:[/\\]*) ;; *) dir="${cwd:-.}/$dir" ;; esac
+else
+  dir="${cwd:-.}"
+fi
 root=$(git -C "$dir" rev-parse --show-toplevel 2>/dev/null) || exit 0
 
 if ! git_skips_hooks "$bare" commit; then

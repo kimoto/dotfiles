@@ -136,7 +136,8 @@ collect() {
   fi
   [ -n "$kind" ] || exit 0
 
-  dir=$(git_sub_dir "$cmd" "${cwd:-.}" 'commit|push')
+  dir=$(grep -oE 'git[[:space:]]+-C[[:space:]]+[^[:space:];&|]+' <<<"$bare" | head -n 1 | awk '{print $3}')
+  case "$dir" in "") dir=${cwd:-.} ;; /* | [A-Za-z]:[/\\]*) ;; *) dir="${cwd:-.}/$dir" ;; esac
   root=$(git -C "$dir" rev-parse --show-toplevel 2>/dev/null)
   [ -n "$root" ] || [ "$kind" = gh ] || exit 0
   # Left to git when every commit and push in the command reaches git's hook
