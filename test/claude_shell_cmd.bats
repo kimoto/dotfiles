@@ -139,6 +139,125 @@ sub_dir_is() {
   sub_dir_is "$W/new" "git init $W/new && git -C $W/new push"
 }
 
+@test "a cd in the same subshell as git, and pushd and popd, are followed" {
+  W="$BATS_TEST_TMPDIR/w"
+  git init -q "$W"
+  mkdir -p "$W/x" "$W/y"
+  sub_dir_is "$W/x" "(cd $W/x && git push)"
+  sub_dir_is "$W/x" "( cd $W/x; ( git push ) )"
+  sub_dir_is "$W/x" "echo | (cd $W/x && git push)"
+  sub_dir_is "$W/x" "echo \$(cd $W/x && git push)"
+  sub_dir_is "$W/y" "cd $W/x; (cd $W/y && git push)"
+  sub_dir_is "$W/x" "pushd $W/x >/dev/null && git push"
+  sub_dir_is "$W" "pushd $W/x; popd; git push"
+  sub_dir_is "$W/x" "pushd $W/x; pushd $W/y; popd; git push"
+  sub_dir_is "$W/x" "cd $W/x; pushd $W/y; pushd; git push"
+  sub_dir_is "$W/x" "pushd $W/x; (popd); git push"
+}
+
+# subs_are <command> <expected lines>: each git push the command runs, as
+# git_subs prints it, with $W written as W and a tab as |.
+subs_are() {
+  local got
+  got=$(git_subs "$(shell_cmd_read Bash "$1")" "$W" push | sed "s#$W#W#g" | tr '\t' '|')
+  [ "$got" = "$2" ] || { printf 'command: %s\nexpected: %s\ngot: %s\n' "$1" "$2" "$got"; return 1; }
+}
+
+@test "every git push is found, and a push that is not git's own is not one" {
+  W="$BATS_TEST_TMPDIR/w"
+  git init -q "$W"
+  mkdir -p "$W/x"
+  subs_are "git -C x push pub HEAD && git push origin" "git|W/x|pub HEAD
+git|W|origin"
+  subs_are "git stash push -m x" ""
+  subs_are "git log --grep push" ""
+  subs_are "git push pub && git stash push -m x" "git|W|pub"
+  subs_are "cd x; git --no-pager push 2>&1 | tail" "git|W/x|2>&1"
+}
+
+# A command that runs git for it is read through; one this cannot read
+# through, with a git push in its words, is printed as ? to be judged.
+@test "a git push behind a wrapper is found, and one behind an unknown command is unsure" {
+  W="$BATS_TEST_TMPDIR/w"
+  git init -q "$W"
+  for c in "timeout 60 git push pub" "timeout -s KILL 1m git push pub" "command git push pub" \
+    "env X=1 git push pub" "env -u X git push pub" "time git push pub" "nohup git push pub &" \
+    "exec git push pub" "/usr/bin/git push pub" "nice -n 5 git push pub"; do
+    subs_are "$c" "git|W|pub"
+  done
+  subs_are "xargs -n1 git push pub" "?|W|pub"
+  # Another directory, or another user whose hooks these are not, or git's
+  # config changed for this one push: where it goes is not read here.
+  for c in "env -C x git push pub" "env --chdir=x git push pub" "sudo git push pub" "sudo -u me git push pub" \
+    "doas git push pub" "sudo -D x git push pub" "git -c a.b=c push pub" "git --git-dir=x push pub" \
+    "git --config-env=a.b=V push pub"; do
+    subs_are "$c" "?|W|pub"
+  done
+  # An option value that holds the whole command: the push is in that word.
+  for c in "env -S 'git push pub'" "env -S'git push pub'" "env --split-string='git push pub'" \
+    "env -S 'git push' pub"; do
+    subs_are "$c" "?|W|pub"
+  done
+  subs_are "timeout 60" ""
+  subs_are "'case' x; git push pub" "?|W|pub"
+  subs_are "\\case x; git push pub" "?|W|pub"
+  subs_are "echo git stash push" ""
+}
+
+@test "a push of every branch, a glob or @ names the branches it sends" {
+  W="$BATS_TEST_TMPDIR/w"
+  git init -q -b main "$W"
+  git -C "$W" -c user.name=t -c user.email=t@example.com commit -q --allow-empty -m x
+  git -C "$W" branch other
+  for w in "--all" "--mirror" "--branches" "origin refs/heads/*:refs/heads/*" "origin *"; do
+    [ "$(git_push_branches "$w" "$W" | sort | tr '\n' ' ')" = "main other " ] || { echo "read: $w"; false; }
+  done
+  [ "$(git_push_branches "origin @" "$W")" = main ]
+  # A delete in one refspec still sends the others; a lone : sends matching ones.
+  [ "$(git_push_branches "origin :old other" "$W")" = other ]
+  [ "$(git_push_branches "origin :" "$W" | sort | tr '\n' ' ')" = "main other " ]
+  [ -z "$(git_push_branches "origin --delete other" "$W")" ]
+  [ -z "$(git_push_branches "origin :other" "$W")" ]
+  [ "$(git_push_branches "origin +:" "$W" | sort | tr '\n' ' ')" = "main other " ]
+  [ -z "$(git_push_branches "origin +:other" "$W")" ]
+  # A glob over other refs may write any branch.
+  [ "$(git_push_branches "origin refs/remotes/o/*:refs/heads/*" "$W" | sort | tr '\n' ' ')" = "main other " ]
+  # A redirect's target is a file, not a refspec.
+  [ "$(git_push_branches "origin > /tmp/log" "$W")" = main ]
+  [ "$(git_push_branches "origin 2>> /tmp/log other" "$W")" = other ]
+  [ "$(git_push_remote "> /tmp/log" "$W")" = origin ]
+  # A tag glob sends no branch.
+  [ -z "$(git_push_branches "origin refs/tags/*" "$W")" ]
+}
+
+@test "a push remote the shell expands is unknown" {
+  [ "$(git_push_remote 'pub' .)" = pub ]
+  for w in 'p{u,}b' 'pu*' 'pu?' '[p]ub' '$R'; do
+    [ -z "$(git_push_remote "$w" .)" ] || { echo "read: $w"; false; }
+  done
+}
+
+@test "pushd and popd read -- and -n as bash does" {
+  W="$BATS_TEST_TMPDIR/w"
+  git init -q "$W"
+  mkdir -p "$W/x" "$W/y"
+  sub_dir_is "$W/x" "pushd -- $W/x; git push"
+  sub_dir_is "$W" "pushd -n $W/y; git push"
+  sub_dir_is "$W/y" "pushd -n $W/y; pushd; git push"
+  sub_dir_is "$W/y" "pushd $W/x; pushd -n $W/y; popd; git push"
+  sub_dir_is "$W" "pushd $W/x; pushd -n $W/y; popd -n; popd; popd; git push"
+}
+
+@test "a case pattern's ) does not close a subshell" {
+  W="$BATS_TEST_TMPDIR/w"
+  git init -q "$W"
+  mkdir -p "$W/x"
+  sub_dir_is "$W" "(case a in a) :;; esac; cd $W/x); git push"
+  sub_dir_is "$W/x" "(case a in a) cd $W/x;; b|c) :;; esac; git push)"
+  sub_dir_is "$W/x" "case a in (a) cd $W/x;; esac; git push"
+  sub_dir_is "$W" "(case a in (a) (:) ;; esac; cd $W/x); git push"
+}
+
 # A cd the shell does not run here, or one that leaves every repo, is not
 # followed: the hooks judge cwd rather than nothing.
 @test "a cd in a subshell, a pipeline or another command, or one that fails, keeps cwd" {

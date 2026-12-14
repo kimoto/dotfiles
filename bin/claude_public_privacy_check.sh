@@ -7,15 +7,18 @@
 # Commits and pushes are judged by git itself (git_hook_claude_privacy.sh),
 # which knows the repo and the push target; this hook takes them only when
 # git will not: --no-verify, or a Git or config without the hook. Then it
-# can only read the command text, and judges the session's repo or -C.
+# can only read the command text, and judges the session's repo or -C, and
+# for a push the remote git would pick.
 #
 # ★A model and not a word list: any list of what must not be said says it,
 #  and lives somewhere it can leak from. The cost is that the judgement is
 #  help, not proof: it can miss, and the agent's own care comes first.
-# ⚠️ Fails open — no claude CLI, no network, a reply it cannot parse: a guard
-#    that blocks every push on a machine where it cannot run gets removed.
+# ⚠️ Fails closed: a repo whose visibility GitHub does not answer counts as
+#    public, and a review that cannot run or gives no verdict blocks. It
+#    applies to Claude only, so the owner can still publish by hand.
 #
-# Takes a few seconds, and only on a write to a public repo; every other call
+# Takes a few seconds, and only on a write to a public repo, or to one whose
+# visibility GitHub did not answer; every other call
 # leaves before the model is asked (latency.md: the wait is the check).
 set -uo pipefail
 
@@ -123,6 +126,80 @@ gh_write_targets() {
   done <<<"$calls"
 }
 
+# push_urls <root> <remote>: each URL git pushes to for a remote's name;
+# for a URL or a path typed in its place, that, as git first rewrites it by
+# the longest url.<base>.pushInsteadOf it starts with, else by insteadOf.
+# Nothing for a word that is neither: a bare name no remote has may be one
+# the command adds. A path is one that says so (/, ./, ../) or a name with a
+# / that exists from <dir>, where the push runs.
+push_urls() {
+  git -C "$1" remote get-url --push --all "$2" 2>/dev/null && return
+  case $2 in
+    *:* | /* | ./* | ../*) ;;
+    */*) [ -e "$3/$2" ] || return 0 ;;
+    *) return 0 ;;
+  esac
+  local key k v best base
+  for key in pushinsteadof insteadof; do
+    best="" base=""
+    while read -r k v; do
+      if [[ $2 == "$v"* ]] && [ "${#v}" -gt "${#best}" ]; then best=$v base=${k#url.} base=${base%."$key"}; fi
+    done < <(git -C "$1" config --get-regexp "^url\..*\.$key\$" 2>/dev/null)
+    [ -z "$best" ] || { printf '%s\n' "$base${2#"$best"}"; return; }
+  done
+  printf '%s\n' "$2"
+}
+
+# push_targets <root> <remote> <dir>: "owner repo" of each repo a push sends
+# to; "? ?", which counts as public, where the hook cannot place it: a remote
+# the shell picks at run time or no config names, or a URL that names GitHub
+# in a shape owner_repo cannot read.
+push_targets() {
+  local urls url t
+  [ -n "$1" ] && [ -n "$2" ] || { echo '? ?'; return; }
+  urls=$(push_urls "$1" "$2" "$3")
+  [ -n "$urls" ] || { echo '? ?'; return; }
+  while IFS= read -r url; do
+    t=$(owner_repo "$url")
+    if [ -z "$t" ] && [[ $(tr '[:upper:]' '[:lower:]' <<<"$url") == *github* ]]; then t='? ?'; fi
+    printf '%s\n' "$t"
+  done <<<"$urls"
+}
+
+# pushed_text <pushes>: for each push (see collect), the commits of each
+# branch it sends that the remote's tracking refs do not show it has; all of
+# the branch when it has none, as with a remote never fetched or a URL, or
+# when it pushes somewhere other than it fetches from, which is what those
+# refs track.
+pushed_text() {
+  local pkind proot r rest pdir b tags
+  local -a not=() refs=()
+  while IFS=$'\x1c' read -r pkind proot r rest pdir; do
+    [ -n "$proot" ] || continue
+    not=()
+    if [ -n "$r" ] && [ -n "$(git -C "$proot" for-each-ref --count=1 --format=x "refs/remotes/$r/")" ] &&
+      [ "$(git -C "$proot" remote get-url --push --all "$r" 2>/dev/null)" = \
+        "$(git -C "$proot" remote get-url --all "$r" 2>/dev/null)" ]; then
+      not=(--not "--remotes=$r")
+    fi
+    # Tags as they are, with their messages; branches by name. Neither read
+    # (a commit, a ref this cannot place): HEAD. One log for all of them, so
+    # commits they share are read once and its cap holds for the push.
+    tags=$(git_push_tags "$rest" "$proot")
+    refs=()
+    while IFS= read -r b; do
+      [ -z "$b" ] || refs+=("$b")
+    done < <(printf '%s\n' "$tags"; git_push_branches "$rest" "$proot" | sed 's#^#refs/heads/#')
+    [ "${#refs[@]}" -gt 0 ] || refs=(HEAD)
+    if [ -n "$tags" ]; then
+      # shellcheck disable=SC2086 # one ref per line, and a ref has no space
+      git -C "$proot" for-each-ref --count=100 --format='tag %(refname:short)%0a%(contents)' $tags |
+        section "tags to push" || true
+    fi
+    (cd "$proot" && commits_text "${refs[@]}" ${not[@]+"${not[@]}"}) | section "commits to push" || true
+  done <<<"$1"
+}
+
 # collect: print the text this call would publish; exit 0 when it publishes
 # nothing to a public repo.
 collect() {
@@ -158,7 +235,8 @@ collect() {
   cmd=$(shell_cmd_read "$tool" "$ran")
   local starts='(^|[;&|(]|&&|\|\|)[[:space:]]*([A-Za-z_][A-Za-z0-9_]*=[^[:space:]]*[[:space:]]+)*'
   # has_git_sub <sub>: the command runs git <sub> (commit, push).
-  has_git_sub() { grep -qE "${starts}git${SHELL_CMD_GIT_OPTS}[[:space:]]+$1([[:space:];&|)]|\$)" <<<"$cmd"; }
+  # Not | grep -q: under pipefail, git_subs writing past grep's exit fails it.
+  has_git_sub() { [ -n "$(git_subs "$cmd" "${cwd:-.}" "$1")" ]; }
   if has_git_sub commit; then
     kind=commit
   elif has_git_sub push; then
@@ -168,36 +246,65 @@ collect() {
   fi
   [ -n "$kind" ] || exit 0
 
+  # pushes: a line for each push in the command, which may leave from
+  # different repos to different remotes: git or ? (git_subs), its repo, its
+  # remote, its words after push and its directory, apart by \x1c. The repo
+  # is empty where it runs in none; the remote is empty where git_subs is
+  # unsure of the push, the shell picks it at run time, or the command sets
+  # git's config or repo in its environment. Those are judged, and not left
+  # to git's hook.
+  local pushes="" pkind pdir prest proot r overridden=""
+  grep -qE 'GIT_(CONFIG|DIR)' <<<"$cmd" && overridden=1
+  while IFS=$'\t' read -r pkind pdir prest; do
+    proot=$(git -C "$pdir" rev-parse --show-toplevel 2>/dev/null)
+    [ -n "$proot" ] || [ "$pkind" = '?' ] || continue
+    r=""
+    [ -n "$overridden" ] || [ "$pkind" = '?' ] || r=$(git_push_remote "$prest" "$proot")
+    pushes+="$pkind"$'\x1c'"$proot"$'\x1c'"$r"$'\x1c'"$prest"$'\x1c'"$pdir"$'\n'
+  done < <(git_subs "$cmd" "${cwd:-.}" push)
+
   # A commit is judged in its own repo, even when a push elsewhere follows.
-  dir=$(git_sub_dir "$cmd" "${cwd:-.}" "$kind")
-  root=$(git -C "$dir" rev-parse --show-toplevel 2>/dev/null)
-  [ -n "$root" ] || [ "$kind" = gh ] || exit 0
+  if [ "$kind" = commit ]; then
+    root=$(git -C "$(git_sub_dir "$cmd" "${cwd:-.}" commit)" rev-parse --show-toplevel 2>/dev/null)
+    [ -n "$root" ] || exit 0
+  elif [ "$kind" = gh ]; then
+    root=$(git -C "${cwd:-.}" rev-parse --show-toplevel 2>/dev/null)
+  else
+    [ -n "$pushes" ] || exit 0
+  fi
   # Left to git when every commit and push in the command reaches git's hook
-  # for it untouched; otherwise judged here, from the text. Options are read
-  # with their quotes taken off, not dropped: '--no-verify' still skips hooks.
-  # .gitconfig runs the hook from ~/bin, and does nothing where that is missing.
+  # for it untouched, in the repo it runs in; otherwise judged here, from the
+  # text. Options are read with their quotes taken off, not dropped:
+  # '--no-verify' still skips hooks. .gitconfig runs the hook from ~/bin, and
+  # does nothing where that is missing.
   if [ "$kind" != gh ] && [ -x "$HOME/bin/git_hook_claude_privacy.sh" ] && ! git_hooks_tampered "$cmd"; then
-    local judge_here="" sub event
-    for sub in commit push; do
-      has_git_sub "$sub" || continue
-      event=commit-msg
-      [ "$sub" = push ] && event=pre-push
-      git_skips_hooks "$cmd" "$sub" && judge_here=1
-      git_config_hook_runs "$root" git_hook_claude_privacy.sh "$event" enabled || judge_here=1
-    done
+    local judge_here=""
+    if [ "$kind" = commit ]; then
+      git_skips_hooks "$cmd" commit && judge_here=1
+      git_config_hook_runs "$root" git_hook_claude_privacy.sh commit-msg enabled || judge_here=1
+    fi
+    if [ -n "$pushes" ]; then
+      git_skips_hooks "$cmd" push && judge_here=1
+      while IFS=$'\x1c' read -r pkind proot r prest pdir; do
+        [ -n "$pkind" ] || continue
+        [ -n "$proot" ] && [ -n "$r" ] && git_config_hook_runs "$proot" git_hook_claude_privacy.sh pre-push enabled ||
+          judge_here=1
+      done <<<"$pushes"
+    fi
     [ -n "$judge_here" ] || exit 0
   fi
-  [ -z "$root" ] || target=$(owner_repo "$(git -C "$root" remote get-url origin 2>/dev/null)")
-  # A push after the commit may leave from another repo; both are judged.
-  local proot=$root
-  if [ "$kind" = commit ] && has_git_sub push; then
-    proot=$(git -C "$(git_sub_dir "$cmd" "${cwd:-.}" push)" rev-parse --show-toplevel 2>/dev/null)
-    [ -z "$proot" ] || [ "$proot" = "$root" ] ||
-      target+=$'\n'$(owner_repo "$(git -C "$proot" remote get-url origin 2>/dev/null)")
+  # A commit, and gh by default, go to the checkout's origin; a push to the
+  # remote it names.
+  if [ "$kind" != push ] && [ -n "$root" ]; then
+    target=$(owner_repo "$(git -C "$root" remote get-url origin 2>/dev/null)")
   fi
+  while IFS=$'\x1c' read -r pkind proot r prest pdir; do
+    [ -z "$pkind" ] || target+=$'\n'$(push_targets "$proot" "$r" "$pdir")
+  done <<<"$pushes"
   [ "$kind" != gh ] || target=$(gh_write_targets "$cmd" "$target")
   local public=""
   while read -r owner repo; do
+    [ "$owner" = '?' ] && public=1 && break
     [ -n "$repo" ] && is_public "$owner" "$repo" && public=1 && break
   done <<<"$target"
   [ -n "$public" ] || exit 0
@@ -212,12 +319,10 @@ collect() {
         section "untracked files"
       # A commit and a push in one command: the push carries what is already
       # committed, too.
-      has_git_sub push && [ -n "$proot" ] || return 0
-      # A repo with no commit yet has nothing to push; the commit is still judged.
-      (cd "$proot" && commits_text HEAD --not --remotes) | section "commits to push" || true
+      pushed_text "$pushes"
       ;;
     push)
-      (cd "$root" && commits_text HEAD --not --remotes) | section "commits to push"
+      pushed_text "$pushes"
       ;;
     gh)
       # The body a PR or issue reads from a file.

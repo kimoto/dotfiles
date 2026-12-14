@@ -14,6 +14,13 @@ setup() {
   TMP="$(mktemp -d)"
   export HOME="$TMP/home" XDG_STATE_HOME="$TMP/state" CLAUDECODE=1
   mkdir -p "$HOME" "$XDG_STATE_HOME/public-privacy-check"
+  # No network: a repo whose visibility a test does not set is one GitHub
+  # hides, as it hides a private repo. A test that needs another answer puts
+  # its own curl ahead of this one.
+  mkdir -p "$TMP/nonet"
+  printf '#!/bin/sh\nprintf "{}\\n404"\n' >"$TMP/nonet/curl"
+  chmod +x "$TMP/nonet/curl"
+  export PATH="$TMP/nonet:$PATH"
   export ASKED="$TMP/asked"
   export PRIVACY_JUDGE='tee "$ASKED" | grep -q secretword &&
     echo "{\"private\":true,\"quotes\":[\"secretword\"],\"why\":\"names a relative\"}" ||

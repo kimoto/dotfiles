@@ -14,7 +14,7 @@ setup() {
   printf '#!/bin/sh\nexec "$@"\n' >"$TMP/sysbin/sudo"
   chmod +x "$TMP/sysbin/sudo"
 
-  for real in id uname dirname readlink jq ln cat; do
+  for real in id uname dirname readlink jq ln cat cp; do
     real_path="$(command -v "$real")" || return 1
     ln -s "$real_path" "$TMP/sysbin/$real"
   done
@@ -76,6 +76,94 @@ run_install() {
   [ "$status" -ne 0 ]
   [[ "$output" == *"mise on PATH is unknown, but mise.lock is written by 1.0.0"* ]]
   [ ! -e "$TMP/out/good-tool" ]
+}
+
+# A cloud image may ship its own copy of a pinned tool (uv tool install ruff)
+# in a per-user bin dir ahead of the links on PATH; lefthook would then run
+# that copy, and disagree with CI on files nobody touched.
+# home_copies <name...>: an image's own copy of each tool in $HOME's bin, a
+# host's in $TMP/opt, and mise's under installs/good, as a cloud image has.
+home_copies() {
+  local t
+  mkdir -p "$TMP/home/.local/bin" "$TMP/opt"
+  for t in "$@"; do
+    printf '#!/bin/sh\n' >"$TMP/installs/good/$t"
+    printf '#!/bin/sh\necho image\n' >"$TMP/home/.local/bin/$t"
+    printf '#!/bin/sh\necho system\n' >"$TMP/opt/$t"
+    chmod +x "$TMP/installs/good/$t" "$TMP/home/.local/bin/$t" "$TMP/opt/$t"
+  done
+}
+
+run_with_home() {
+  run env CHECK_TOOLS_BIN_DIR="$TMP/out" HOME="$TMP/home" MISE_VERSION="$STUB_PIN" \
+    PATH="$TMP/home/.local/bin:$TMP/opt:$TMP/out:$TMP/sysbin" "$REPO_ROOT/bin/install_check_tools.sh"
+}
+
+@test "an image's own ruff ahead on PATH runs the pinned one; a system copy and other tools are left" {
+  mise_stub 0
+  home_copies ruff python3
+  run_with_home
+  [ "$status" -eq 0 ]
+  [ "$(readlink "$TMP/home/.local/bin/ruff")" = "$TMP/out/ruff" ]
+  [[ "$output" == *"$TMP/home/.local/bin/ruff"* ]]
+  [ ! -L "$TMP/opt/ruff" ]
+  # A venv's or pyenv's python3 under $HOME is not the toolchain's to replace.
+  [ ! -L "$TMP/home/.local/bin/python3" ]
+}
+
+@test "a replaced copy is kept beside its link" {
+  mise_stub 0
+  home_copies uv
+  run_with_home
+  [ "$status" -eq 0 ]
+  [ "$(readlink "$TMP/home/.local/bin/uv")" = "$TMP/out/uv" ]
+  [ "$("$TMP/home/.local/bin/uv.unpinned")" = image ]
+}
+
+# Another version mise installed, on PATH for some other project, is mise's.
+@test "a copy in mise's own installs is left" {
+  mise_stub 0
+  home_copies uv
+  local other="$TMP/home/.local/share/mise/installs/uv/0.1/bin"
+  mkdir -p "$other"
+  printf '#!/bin/sh\n' >"$other/uv"
+  chmod +x "$other/uv"
+  run env CHECK_TOOLS_BIN_DIR="$TMP/out" HOME="$TMP/home" MISE_VERSION="$STUB_PIN" \
+    PATH="$other:$TMP/out:$TMP/sysbin" "$REPO_ROOT/bin/install_check_tools.sh"
+  [ "$status" -eq 0 ]
+  [ ! -L "$other/uv" ]
+  other="$TMP/home/m/installs/uv/0.1/bin"
+  mkdir -p "$other"
+  printf '#!/bin/sh\n' >"$other/uv"
+  chmod +x "$other/uv"
+  run env CHECK_TOOLS_BIN_DIR="$TMP/out" HOME="$TMP/home" MISE_VERSION="$STUB_PIN" MISE_DATA_DIR="$TMP/home/m" \
+    PATH="$other:$TMP/out:$TMP/sysbin" "$REPO_ROOT/bin/install_check_tools.sh"
+  [ "$status" -eq 0 ]
+  [ ! -L "$other/uv" ]
+  # Named with a trailing / or through a link, it is the same directory.
+  ln -s "$TMP/home/m" "$TMP/home/mlink"
+  for d in "$TMP/home/m/" "$TMP/home/mlink"; do
+    run env CHECK_TOOLS_BIN_DIR="$TMP/out" HOME="$TMP/home" MISE_VERSION="$STUB_PIN" MISE_DATA_DIR="$d" \
+      PATH="$other:$TMP/out:$TMP/sysbin" "$REPO_ROOT/bin/install_check_tools.sh"
+    [ "$status" -eq 0 ]
+    [ ! -L "$other/uv" ] || { echo "replaced with MISE_DATA_DIR=$d"; false; }
+  done
+}
+
+@test "a copy that cannot be replaced is a warning, and the install goes on" {
+  mise_stub 0
+  home_copies ruff uv
+  rm "$TMP/sysbin/ln"
+  cat >"$TMP/sysbin/ln" <<STUB
+#!/bin/bash
+case "\${*: -1}" in "$TMP/home/"*) exit 1 ;; esac
+exec $(command -v ln) "\$@"
+STUB
+  chmod +x "$TMP/sysbin/ln"
+  run_with_home
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"could not"*"$TMP/home/.local/bin/ruff"* ]]
+  [ -L "$TMP/out/uv" ]
 }
 
 # An apt-get that records each call, so a test can see where it was told to

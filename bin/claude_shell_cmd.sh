@@ -475,49 +475,347 @@ walk() {
 }
 
 
-# git_sub_dir <scanned> <cwd> <sub>: the directory the command's last git <sub>
-# (an ERE: commit, push) runs in: the last cd before it that the shell itself
-# runs (not in a subshell, a pipeline or the background), then each -C among
-# git's own options, each taken from the one before. A bare cd goes home; cd -
-# and a path the hook cannot read leave the directory as it was, and so does a
-# cd to a directory that does not exist. Not followed: a cd inside a function
-# or in the same subshell as git.
-git_sub_dir() {
-  local dir=$2 w skip="" depth=0 start=1 piped="" moved="" i j
-  local re="^(.*)git(([[:space:]]+([^;&|[:space:]]|>&|&>)+)*)[[:space:]]+($3)([[:space:];&|)]|\$)"
-  local -a ws=() before=() args=()
-  [[ $1 =~ $re ]] || { printf '%s\n' "$2"; return; }
-  read -ra before <<<"${BASH_REMATCH[1]}"
-  read -ra ws <<<"${BASH_REMATCH[2]}"
-  for ((i = 0; i < ${#before[@]}; i++)); do
-    w=${before[i]}
+# git_subs <scanned> <cwd> <sub>: one line for each git <sub> (an ERE: commit,
+# push) the command runs: git, a tab, the directory it runs in, a tab, and its
+# words after <sub>. A git <sub> is one at the start of a command, after
+# assignments, a command that runs the rest (timeout, env, sudo, ...) and
+# git's own options (SHELL_CMD_GIT_OPTS), so git stash push is not a push.
+# One this cannot place so prints ? for git, for the caller to judge: after
+# another command, where a quoted case left the reading in a pattern, run in
+# another directory (env -C, sudo -D) or as another user (sudo, doas, whose
+# git hooks are not these), or with git's config or repo set for it (-c,
+# --config-env, --git-dir, --work-tree).
+# The directory follows each cd, pushd and popd before it that runs in git's
+# own shell, then each -C among git's own options, each taken from the one
+# before. A ( ... ) is a subshell: what moves inside it stays inside; a case
+# pattern's ) closes none. A cd in a pipeline or the background runs in a
+# shell of its own and moves nothing. A bare cd goes home; cd -, a pushd or
+# popd with +N or -N, and a path the hook cannot read leave the directory as
+# it was, and so does a move to a directory that does not exist. Not followed:
+# a cd inside a function.
+git_subs() {
+  local dir=$2 w t depth=0 piped="" cases="" i
+  local re="^([A-Za-z_][A-Za-z0-9_]*=[^[:space:]]*[[:space:]]+)*"
+  re+="git(${SHELL_CMD_GIT_OPTS})[[:space:]]+($3)([[:space:]]|\$)"
+  # The pushd stack, and what each open ( saved of the shell outside it.
+  # \x1d joins a saved stack: no path a hook reads holds it. cases holds a
+  # letter for each open case: p while a pattern is read, b in its body.
+  local -a words=() seg=() stack=() saved_dir=() saved_stack=() saved_piped=()
+  read -ra words <<<"$1"
+  # One past the end, a ; ends the last command.
+  for ((i = 0; i <= ${#words[@]}; i++)); do
+    w=${words[i]-;}
     case $w in
-      '(') depth=$((depth + 1)) start=1; continue ;;
-      '{' | '}') start=1; continue ;;
-      ')') [ "$depth" -eq 0 ] || depth=$((depth - 1)) start=1; continue ;;
-      '|' | '|&') start=1 piped=1; continue ;;
-      ';' | '&&' | '||' | '&') start=1 piped=""; continue ;;
+      '(' | ')' | '{' | '}' | ';' | '&&' | '||' | '&' | '|' | '|&' | ';;' | ';&' | ';;&') t=$w ;;
+      *)
+        if [ "${#seg[@]}" -eq 0 ]; then
+          case $w in
+            'case') cases+=p ;;
+            'esac') cases=${cases%?} ;;
+          esac
+        fi
+        seg+=("$w")
+        continue
+        ;;
     esac
-    if [ "$start" = 1 ] && [ "$depth" -eq 0 ] && [ -z "$piped" ] && [ "$w" = cd ]; then
-      args=()
-      for ((j = i + 1; j < ${#before[@]}; j++)); do
-        case ${before[j]} in ';' | '&&' | '||' | '&' | '|' | '|&' | ')' | '}') break ;; esac
-        args+=("${before[j]}")
-      done
-      case ${before[j]:-} in '|' | '|&' | '&') ;; *) dir=$(cd_target "$dir" ${args[@]+"${args[@]}"}) moved=1 ;; esac
+    if [ "${cases: -1}" = p ]; then
+      # A pattern: its ( and | are syntax, and its ) starts the body. A
+      # quoted 'case' reads the same, so a git <sub> here is still printed.
+      git_subs_unsure 0 || true
+      [ "$t" != ')' ] || cases="${cases%?}b"
+      seg=()
+      continue
     fi
-    start=0
+    git_subs_run
+    seg=()
+    case $t in
+      '(')
+        saved_dir[depth]=$dir saved_piped[depth]=$piped
+        saved_stack[depth]=$(IFS=$'\x1d' && printf '%s' "${stack[*]-}")
+        depth=$((depth + 1)) piped=""
+        ;;
+      ')')
+        if [ "$depth" -gt 0 ]; then
+          depth=$((depth - 1))
+          dir=${saved_dir[depth]} piped=${saved_piped[depth]}
+          IFS=$'\x1d' read -ra stack <<<"${saved_stack[depth]}"
+        fi
+        ;;
+      '|' | '|&') piped=1 ;;
+      ';;' | ';&' | ';;&') piped="" && [ "${cases: -1}" != b ] || cases="${cases%?}p" ;;
+      ';' | '&&' | '||' | '&') piped="" ;;
+    esac
   done
+}
+
+# git_subs_run: in git_subs, the command in seg, which t ends: a move, or a
+# git <sub> to print.
+git_subs_run() {
+  local w
+  local -a args=()
+  [ "${#seg[@]}" -gt 0 ] || return 0
+  if [ -z "$piped" ] && [[ ${seg[0]} == cd || ${seg[0]} == pushd || ${seg[0]} == popd ]]; then
+    case $t in '|' | '|&' | '&') return 0 ;; esac
+    for w in "${seg[@]:1}"; do
+      case $w in [0-9]*'>'* | [0-9]*'<'* | '>'* | '<'* | '&>'*) ;; *) args+=("$w") ;; esac
+    done
+    dir_move "${seg[0]}" ${args[@]+"${args[@]}"}
+    return 0
+  fi
+  local k=0 n=${#seg[@]} wrapper unsure=""
+  # Skipped before the command: assignments, and each command that runs the
+  # rest of its words, with its options and the values they take.
+  while [ "$k" -lt "$n" ]; do
+    case ${seg[k]} in
+      [A-Za-z_]*=*) k=$((k + 1)); continue ;;
+      sudo | doas) wrapper=${seg[k]} unsure=1 ;;
+      command | nohup | exec | time | env | nice | timeout | stdbuf) wrapper=${seg[k]} ;;
+      *) break ;;
+    esac
+    k=$((k + 1))
+    while [ "$k" -lt "$n" ] && [[ ${seg[k]} == -* ]]; do
+      case $wrapper:${seg[k]} in
+        env:-C | env:--chdir*) unsure=1 ;;
+      esac
+      case $wrapper:${seg[k]} in
+        sudo:-[ughpCDrtUT] | exec:-a | nice:-n | timeout:-[sk] | env:-[uCS] | stdbuf:-[ioe]) k=$((k + 1)) ;;
+      esac
+      k=$((k + 1))
+    done
+    # timeout's first word is how long, not the command.
+    [ "$wrapper" != timeout ] || k=$((k + 1))
+  done
+  if [ "$k" -lt "$n" ]; then
+    w=${seg[k]}
+    [[ $w != */git ]] || w=git
+    git_subs_emit "${unsure:+?}" "$w" "${seg[@]:k+1}" && return 0
+    git_subs_unsure $((k + 1)) && return 0
+  fi
+  [ -n "${wrapper-}" ] && git_subs_wrapped
+  return 0
+}
+
+# git_subs_wrapped: in git_subs, a git <sub> that a wrapper's option value
+# holds (env -S 'git push', its spaces read as \037), printed as ?.
+git_subs_wrapped() {
+  local j w
+  for ((j = 1; j < ${#seg[@]}; j++)); do
+    w=${seg[j]#--split-string=} w=${w#-S} w=${w//$'\037'/ }
+    git_subs_emit '?' "$w" "${seg[@]:j+1}" && return 0
+  done
+  return 1
+}
+
+# git_subs_unsure <from>: in git_subs, a git <sub> in seg at or after word
+# from, printed as ?; 1 when there is none.
+git_subs_unsure() {
+  local j
+  for ((j = $1; j < ${#seg[@]}; j++)); do
+    [[ ${seg[j]} == git || ${seg[j]} == */git ]] || continue
+    git_subs_emit '?' git "${seg[@]:j+1}" && return 0
+  done
+  return 1
+}
+
+# git_subs_emit <kind> <words...>: in git_subs, print the words' git <sub>
+# as kind (git when empty, ? when git's options set its config or repo),
+# where it runs and what follows it; 1 when they are none.
+git_subs_emit() {
+  local kind=${1:-git} s rest gdir w skip=""
+  local -a ws=()
+  shift
+  s="$*"
+  [[ $s =~ $re ]] || return 1
+  rest=${s:${#BASH_REMATCH[0]}}
+  read -ra ws <<<"${BASH_REMATCH[2]}"
+  gdir=$dir
   for w in ${ws[@]+"${ws[@]}"}; do
     case $skip in
-      C) dir=$(walk "$dir" "$w") skip="" ; continue ;;
+      C) gdir=$(walk "$gdir" "$w") skip="" ; continue ;;
       c) skip="" ; continue ;;
     esac
-    case $w in -C) skip=C ;; -c | --config-env | --exec-path | --git-dir | --work-tree | --namespace) skip=c ;; esac
+    case $w in
+      -C) skip=C ;;
+      -c | --config-env | --git-dir | --work-tree) skip=c kind='?' ;;
+      -c* | --config-env=* | --git-dir=* | --work-tree=*) kind='?' ;;
+      --exec-path | --namespace) skip=c ;;
+    esac
   done
-  # A cd to a directory that is not there failed, and the shell stayed put.
-  [ -z "$moved" ] || [ -d "$dir" ] || dir=$2
-  printf '%s\n' "${dir:-.}"
+  printf '%s\t%s\t%s\n' "$kind" "${gdir:-.}" "$rest"
+}
+
+# git_sub_dir <scanned> <cwd> <sub>: the directory the command's last git
+# <sub> runs in, as git_subs reads it; cwd when it runs none.
+git_sub_dir() {
+  local last
+  last=$(git_subs "$@" | tail -n 1)
+  last=${last#*$'\t'}
+  if [ -n "$last" ]; then printf '%s\n' "${last%%$'\t'*}"; else printf '%s\n' "$2"; fi
+}
+
+# dir_move <cd|pushd|popd> [its words]: dir and stack, in git_subs, after
+# that command, as bash runs it: pushd -n and popd -n change only the stack.
+# A move to a directory that is not there fails, and the shell stays put.
+dir_move() {
+  local cmd=$1 t only_stack=""
+  shift
+  if [ "$cmd" = cd ]; then
+    t=$(cd_target "$dir" "$@")
+    [ -d "$t" ] && dir=$t
+    return 0
+  fi
+  while [ $# -gt 0 ]; do
+    case $1 in
+      --) shift; break ;;
+      -n) only_stack=1; shift ;;
+      [+-]?*) return 0 ;;
+      *) break ;;
+    esac
+  done
+  case $cmd in
+    pushd)
+      if [ $# -eq 0 ]; then
+        [ -z "$only_stack" ] && [ "${#stack[@]}" -gt 0 ] || return 0
+        t=${stack[${#stack[@]} - 1]}
+        stack[${#stack[@]} - 1]=$dir dir=$t
+        return 0
+      fi
+      t=$(walk "$dir" "$1")
+      [ -d "$t" ] || return 0
+      if [ -n "$only_stack" ]; then stack+=("$t"); else stack+=("$dir") dir=$t; fi
+      ;;
+    popd)
+      [ $# -eq 0 ] && [ "${#stack[@]}" -gt 0 ] || return 0
+      [ -n "$only_stack" ] || dir=${stack[${#stack[@]} - 1]}
+      unset "stack[${#stack[@]} - 1]"
+      ;;
+  esac
+}
+
+# git_push_remote <words after push> <dir>: the remote that push sends to, as
+# git picks it: the first word after push, else --repo, else dir's
+# branch.<name>.pushRemote, remote.pushDefault, branch.<name>.remote, then
+# origin. A URL or a path prints as typed. Prints nothing when the shell picks
+# it at run time ($), so a caller can fail closed.
+git_push_remote() {
+  local w skip="" arg="" repo="" b
+  local -a args=()
+  read -ra args <<<"$1"
+  for w in ${args[@]+"${args[@]}"}; do
+    case $skip in
+      repo) repo=$w skip=""; continue ;;
+      1) skip=""; continue ;;
+    esac
+    if redirect_alone "$w"; then skip=1; continue; fi
+    case $w in
+      [0-9]*'>'* | [0-9]*'<'* | '>'* | '<'* | '&>'* | '*>'*) ;;
+      --repo) skip=repo ;;
+      --repo=*) repo=${w#--repo=} ;;
+      -o | --push-option | --receive-pack | --exec) skip=1 ;;
+      -*) ;;
+      *) arg=$w; break ;;
+    esac
+  done
+  arg=${arg:-$repo}
+  if [ -z "$arg" ]; then
+    b=$(git -C "$2" symbolic-ref --short -q HEAD 2>/dev/null)
+    arg=$({ [ -n "$b" ] && git -C "$2" config "branch.$b.pushRemote"; } ||
+      git -C "$2" config remote.pushDefault ||
+      { [ -n "$b" ] && git -C "$2" config "branch.$b.remote"; } || echo origin)
+  fi
+  # Expanded by the shell at run time: a variable, a brace or a glob.
+  case $arg in *['$*?[{']*) return 0 ;; esac
+  printf '%s\n' "${arg//$'\x1f'/ }"
+}
+
+# redirect_alone <word>: true for a redirect whose target is the next word
+# (> log, 2>> log), so that word is a file, not a remote or refspec.
+redirect_alone() {
+  [[ $1 =~ ^[0-9]*(\>\>?|\<|\>\&|\&\>\>?)$ ]]
+}
+
+# git_push_branches <words after push> <dir>: the local branches that push
+# sends: every refspec whose source is one, else the branch checked out. A
+# delete or a tags-only push sends none. A refspec the shell expands at run
+# time is taken for the branch checked out, the push it most often is.
+git_push_branches() {
+  local tags=0 all="" mirror="" dels="" src i
+  local -a words=()
+  git_push_words "$1" || return 0
+  # Indexed, not "${words[@]:1}": bash 3.2 calls an empty array unbound.
+  for ((i = 1; i < ${#words[@]}; i++)); do
+    src=${words[i]#+} src=${src%%:*} src=${src#refs/heads/}
+    case $src in refs/tags/*) ;; *'*'*) all=1 ;; esac
+  done
+  # Every branch: --all and its kin, or a refspec with a glob.
+  if [ -n "$all" ]; then
+    git -C "$2" for-each-ref --format='%(refname:short)' refs/heads/
+    return 0
+  fi
+  for ((i = 1; i < ${#words[@]}; i++)); do
+    src=${words[i]#+} src=${src%%:*} src=${src#refs/heads/}
+    if [ -z "$src" ] || [ "$src" = HEAD ] || [ "$src" = @ ] || [[ $src == *'$'* ]]; then
+      git -C "$2" symbolic-ref --short -q HEAD
+    elif git -C "$2" rev-parse -q --verify "refs/heads/$src" >/dev/null; then
+      printf '%s\n' "$src"
+    fi
+  done
+  if [ "${#words[@]}" -lt 2 ] && [ "$tags" -eq 0 ] && [ -z "$dels" ]; then
+    git -C "$2" symbolic-ref --short -q HEAD
+  fi
+  return 0
+}
+
+# git_push_tags <words after push> <dir>: the local tags that push sends, as
+# refs/tags/<name>: every refspec whose source is one, or all of them with
+# --tags, --mirror or a glob. A delete sends none.
+git_push_tags() {
+  local tags=0 all="" mirror="" dels="" src i
+  local -a words=()
+  git_push_words "$1" || return 0
+  if [ "$tags" -eq 1 ] || [ -n "$mirror" ]; then
+    git -C "$2" for-each-ref --format='%(refname)' refs/tags/
+    return 0
+  fi
+  for ((i = 1; i < ${#words[@]}; i++)); do
+    src=${words[i]#+} src=${src%%:*} src=${src#refs/tags/}
+    [ -n "$src" ] || continue
+    # A glob may match any tag.
+    if [[ $src == *'*'* ]]; then
+      git -C "$2" for-each-ref --format='%(refname)' refs/tags/
+      return 0
+    fi
+    git -C "$2" rev-parse -q --verify "refs/tags/$src" >/dev/null && printf 'refs/tags/%s\n' "$src"
+  done
+  return 0
+}
+
+# git_push_words <words after push>: in git_push_branches and git_push_tags,
+# its remote and refspecs into words, and tags, all, mirror and dels (a
+# refspec deletes a ref) set for its options; 1 when it deletes only.
+git_push_words() {
+  local w skip=0
+  local -a args=()
+  read -ra args <<<"$1"
+  for w in ${args[@]+"${args[@]}"}; do
+    if [ "$skip" -eq 1 ]; then skip=0; continue; fi
+    if redirect_alone "$w"; then skip=1; continue; fi
+    case ${w#+} in
+      [0-9]*'>'* | [0-9]*'<'* | '>'* | '<'* | '&>'* | '*>'*) ;;
+      --delete | -d) return 1 ;;
+      # Deletes that one ref; the other refspecs still send theirs.
+      :?*) dels=1 ;;
+      # Every branch the remote also has: taken for every branch.
+      :) all=1 ;;
+      --mirror) all=1 mirror=1 ;;
+      --all | --branches) all=1 ;;
+      --tags) tags=1 ;;
+      -o | --push-option | --repo | --receive-pack | --exec) skip=1 ;;
+      -*) ;;
+      *) words+=("$w") ;;
+    esac
+  done
+  return 0
 }
 
 # cd_target <dir> [cd's words]: dir after that cd.

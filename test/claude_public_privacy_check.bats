@@ -14,6 +14,13 @@ setup() {
   TMP="$(mktemp -d)"
   export HOME="$TMP/home" XDG_STATE_HOME="$TMP/state"
   mkdir -p "$HOME" "$XDG_STATE_HOME/public-privacy-check"
+  # No network: a repo whose visibility a test does not set is one GitHub
+  # hides, as it hides a private repo. A test that needs another answer puts
+  # its own curl ahead of this one.
+  mkdir -p "$TMP/nonet"
+  printf '#!/bin/sh\nprintf "{}\\n404"\n' >"$TMP/nonet/curl"
+  chmod +x "$TMP/nonet/curl"
+  export PATH="$TMP/nonet:$PATH"
   # Records what it was asked, so a test can show the reviewer never ran.
   export ASKED="$TMP/asked"
   export PRIVACY_JUDGE='tee "$ASKED" | grep -q secretword &&
@@ -246,23 +253,40 @@ hook_on_git() {
   [ "$status" -eq 2 ]
 }
 
-@test "a repo whose visibility GitHub does not answer counts as not public" {
+@test "a repo whose visibility GitHub does not answer counts as public" {
   mkrepo o/unknown
   printf 'secretword\n' >"$REPO/a.txt"
   mkdir -p "$TMP/bin"
-  # Unreachable (curl's own failure), then reached with an empty reply.
-  for reply in 'exit 22' 'exit 0'; do
-    rm -f "$TMP/curl-ran"
+  # Unreachable (curl's own failure), a rate limit, then an empty reply.
+  for reply in 'exit 7' 'printf "{}\\n403"' 'exit 0'; do
+    rm -f "$TMP/curl-ran" "$ASKED"
     printf '#!/bin/sh\n: >"%s"\n%s\n' "$TMP/curl-ran" "$reply" >"$TMP/bin/curl"
     chmod +x "$TMP/bin/curl"
     PATH="$TMP/bin:$PATH" bash_hook "git add a.txt && git commit -m x"
-    [ "$status" -eq 0 ]
+    [ "$status" -eq 2 ] || { echo "passed on: $reply"; false; }
     [ -e "$TMP/curl-ran" ]  # the lookup was tried, not skipped
-    [ ! -e "$ASKED" ]
+    [ -e "$ASKED" ]
     # Not cached as an answer: once the failure is old, GitHub is asked again.
     [ ! -e "$XDG_STATE_HOME/public-privacy-check/o%unknown" ]
     rm "$XDG_STATE_HOME/public-privacy-check/o%unknown.failed"
   done
+}
+
+@test "a repo GitHub does not show without credentials is private for a while" {
+  mkrepo o/hidden
+  printf 'secretword\n' >"$REPO/a.txt"
+  mkdir -p "$TMP/bin"
+  printf '#!/bin/sh\nprintf "{}\\n404"\n' >"$TMP/bin/curl"
+  chmod +x "$TMP/bin/curl"
+  PATH="$TMP/bin:$PATH" bash_hook "git add a.txt && git commit -m x"
+  [ "$status" -eq 0 ]
+  [ ! -e "$ASKED" ]
+  # Not for a week: a 404 is also a repo not made yet, or one made public later.
+  [ ! -e "$XDG_STATE_HOME/public-privacy-check/o%hidden" ]
+  touch -t 202001010000 "$XDG_STATE_HOME/public-privacy-check/o%hidden.hidden"
+  printf '#!/bin/sh\nprintf "{\\"private\\":false}\\n200"\n' >"$TMP/bin/curl"
+  PATH="$TMP/bin:$PATH" bash_hook "git add a.txt && git commit -m x"
+  [ "$status" -eq 2 ]
 }
 
 @test "a failed visibility lookup is not retried for a while, so offline commits do not wait" {
@@ -293,12 +317,14 @@ exit 22
   [ ! -e "$ASKED" ]
 }
 
-@test "a reply that is not a verdict fails open" {
+@test "a judge that cannot run or answers no verdict blocks, and says why" {
   mkrepo o/pub
   visibility o pub public
-  export PRIVACY_JUDGE='cat >/dev/null; echo "I cannot help with that"'
-  bash_hook "git commit -m \"about the secretword\""
-  [ "$status" -eq 0 ]
+  for j in 'cat >/dev/null; echo "I cannot help with that"' 'cat >/dev/null; exit 1'; do
+    PRIVACY_JUDGE=$j bash_hook "git commit -m \"about the weather\""
+    [ "$status" -eq 2 ] || { echo "passed with: $j"; false; }
+    [[ "$output" == *"could not be"*"reviewed"* ]] || { echo "$output"; false; }
+  done
 }
 
 @test "no here-document inside \$(...): macOS bash 3.2 parses its body as code" {
@@ -492,5 +518,192 @@ T -X POST -H 'X: secretword'"; do
   git -C "$TMP/priv" remote add origin https://github.com/o/priv.git
   local c="git -C $TMP/priv commit --allow-empty -m x; git push --no-verify"
   hook "$(jq -nc --arg d "$REPO" --arg c "$c" '{tool_name: "Bash", cwd: $d, tool_input: {command: $c}}')"
+  [ "$status" -eq 2 ]
+}
+
+# A push is judged by the repo it goes to, which git picks: the remote typed,
+# a URL, or the branch's push remote; not always origin.
+@test "push: a push to another remote is judged by that remote" {
+  mkrepo o/priv
+  visibility o priv private
+  visibility o pub public
+  git -C "$REPO" remote add pub https://github.com/o/pub.git
+  git -C "$REPO" -c user.name=t -c user.email=t@example.com commit -q --allow-empty -m 'about the secretword'
+  for c in "git push pub HEAD" "git push --repo=pub" "git push -o ci.skip pub" \
+    "git push https://github.com/o/pub.git HEAD" "git commit --allow-empty -m x && git push pub" \
+    "git push \"\$REMOTE\" HEAD"; do
+    rm -f "$ASKED"
+    bash_hook "$c"
+    [ "$status" -eq 2 ] || { echo "passed: $c"; false; }
+  done
+  git -C "$REPO" config remote.pushDefault pub
+  bash_hook "git push"
+  [ "$status" -eq 2 ]
+}
+
+@test "push: a push from a public checkout to a private remote is not judged" {
+  mkrepo o/pub
+  visibility o pub public
+  visibility o priv private
+  git -C "$REPO" remote add mine https://github.com/o/priv.git
+  git -C "$REPO" -c user.name=t -c user.email=t@example.com commit -q --allow-empty -m 'about the secretword'
+  bash_hook "git push mine HEAD"
+  [ "$status" -eq 0 ]
+  [ ! -e "$ASKED" ]
+  git -C "$REPO" remote set-url --push mine https://github.com/o/pub.git
+  bash_hook "git push mine HEAD"
+  [ "$status" -eq 2 ]
+}
+
+# The reviewer reads what the push sends to that remote: commits origin
+# already has are new to a public remote that lacks them.
+@test "push: commits only origin has are reviewed when they go to another remote" {
+  mkrepo o/priv
+  visibility o priv private
+  visibility o pub public
+  git -C "$REPO" remote add pub https://github.com/o/pub.git
+  git -C "$REPO" -c user.name=t -c user.email=t@example.com commit -q --allow-empty -m 'about the secretword'
+  git -C "$REPO" update-ref refs/remotes/origin/main HEAD
+  bash_hook "git push pub HEAD"
+  [ "$status" -eq 2 ]
+  # What pub's own refs show it has is left out.
+  git -C "$REPO" update-ref refs/remotes/pub/main HEAD
+  git -C "$REPO" -c user.name=t -c user.email=t@example.com commit -q --allow-empty -m 'clean'
+  rm -f "$ASKED"
+  bash_hook "git push pub HEAD"
+  [ "$status" -eq 0 ]
+  grep -q clean "$ASKED"
+}
+
+@test "push: every push in a command is judged, not only the last" {
+  mkrepo o/priv
+  visibility o priv private
+  visibility o pub public
+  git -C "$REPO" remote add pub https://github.com/o/pub.git
+  git -C "$REPO" -c user.name=t -c user.email=t@example.com commit -q --allow-empty -m 'about the secretword'
+  for c in "git push pub HEAD && git push origin HEAD" "git push pub HEAD && git stash push -m x"; do
+    bash_hook "$c"
+    [ "$status" -eq 2 ] || { echo "passed: $c"; false; }
+  done
+}
+
+@test "push: a URL is read through insteadOf and pushInsteadOf, and one that names GitHub unread is judged" {
+  mkrepo o/priv
+  visibility o priv private
+  visibility o pub public
+  git -C "$REPO" config url.https://github.com/.insteadOf gh:
+  git -C "$REPO" config url.https://github.com/.pushInsteadOf ghp:
+  git -C "$REPO" -c user.name=t -c user.email=t@example.com commit -q --allow-empty -m 'about the secretword'
+  for c in "git push gh:o/pub HEAD" "git push ghp:o/pub HEAD" "git push github:o/pub HEAD"; do
+    bash_hook "$c"
+    [ "$status" -eq 2 ] || { echo "passed: $c"; false; }
+  done
+}
+
+@test "push: every push URL of a remote is judged" {
+  mkrepo o/priv
+  visibility o priv private
+  visibility o pub public
+  git -C "$REPO" remote add both https://github.com/o/priv.git
+  git -C "$REPO" remote set-url --add --push both https://github.com/o/priv.git
+  git -C "$REPO" remote set-url --add --push both https://github.com/o/pub.git
+  git -C "$REPO" -c user.name=t -c user.email=t@example.com commit -q --allow-empty -m 'about the secretword'
+  bash_hook "git push both HEAD"
+  [ "$status" -eq 2 ]
+}
+
+# Where the command itself can change where a push goes, or names a remote
+# no config holds yet, the hook does not guess.
+@test "push: a remote the command changes, expands or adds is judged" {
+  mkrepo o/priv
+  visibility o priv private
+  git -C "$REPO" -c user.name=t -c user.email=t@example.com commit -q --allow-empty -m 'about the secretword'
+  for c in "git push or{ig,}in HEAD" "git push o* HEAD" \
+    "git -c remote.origin.pushurl=https://github.com/o/pub.git push" \
+    "git -c url.https://github.com/o/pub.git.insteadOf=https://github.com/o/priv.git push" \
+    "GIT_CONFIG_COUNT=1 git push" "GIT_DIR=elsewhere/.git git push" \
+    "git remote add pub https://github.com/o/pub.git && git push pub HEAD"; do
+    rm -f "$ASKED"
+    bash_hook "$c"
+    [ "$status" -eq 2 ] || { echo "passed: $c"; false; }
+  done
+}
+
+@test "push: a push behind a command that runs it is judged, and one in no repo does not hide another" {
+  mkrepo o/priv
+  visibility o priv private
+  visibility o pub public
+  git -C "$REPO" remote add pub https://github.com/o/pub.git
+  git -C "$REPO" -c user.name=t -c user.email=t@example.com commit -q --allow-empty -m 'about the secretword'
+  mkdir -p "$TMP/plain"
+  for c in "timeout 60 git push pub HEAD" "xargs git push pub HEAD" "git push pub HEAD; git -C $TMP/plain push"; do
+    bash_hook "$c"
+    [ "$status" -eq 2 ] || { echo "passed: $c"; false; }
+  done
+}
+
+@test "push: the branch a push names is what is reviewed, not HEAD" {
+  mkrepo o/priv
+  visibility o priv private
+  visibility o pub public
+  git -C "$REPO" remote add pub https://github.com/o/pub.git
+  git -C "$REPO" switch -q -c feature
+  git -C "$REPO" -c user.name=t -c user.email=t@example.com commit -q --allow-empty -m 'about the secretword'
+  git -C "$REPO" switch -q -
+  bash_hook "git push pub feature"
+  [ "$status" -eq 2 ]
+}
+
+@test "push: one the hook cannot place is judged even in no repo and with no words after it" {
+  mkrepo o/priv
+  mkdir -p "$TMP/plain"
+  hook "$(jq -nc --arg d "$TMP/plain" --arg c 'ls | xargs -I% git -C % push' \
+    '{tool_name: "Bash", cwd: $d, tool_input: {command: $c}}')"
+  [ -e "$ASKED" ]
+}
+
+@test "push: config set for the push, a push URL apart from fetch, or a bare name no remote has is judged" {
+  mkrepo o/priv
+  visibility o priv private
+  visibility o pub public
+  git -C "$REPO" remote add pub https://github.com/o/pub.git
+  git -C "$REPO" -c user.name=t -c user.email=t@example.com commit -q --allow-empty -m 'about the secretword'
+  bash_hook "git -c branch.$(git -C "$REPO" symbolic-ref --short HEAD).pushRemote=pub push"
+  [ "$status" -eq 2 ]
+  bash_hook "sudo git push origin HEAD"
+  [ "$status" -eq 2 ]
+  # Fetched from a private URL, pushed to a public one: what the tracking
+  # refs show is fetch's, not the push URL's.
+  git -C "$REPO" remote add mine https://github.com/o/priv.git
+  git -C "$REPO" remote set-url --push mine https://github.com/o/pub.git
+  git -C "$REPO" update-ref refs/remotes/mine/main HEAD
+  bash_hook "git push mine HEAD"
+  [ "$status" -eq 2 ]
+  mkdir "$REPO/stray"
+  bash_hook "git push stray HEAD"
+  [ "$status" -eq 2 ]
+}
+
+@test "push: a tag's commits are reviewed, not HEAD's" {
+  mkrepo o/pub
+  visibility o pub public
+  git -C "$REPO" update-ref refs/remotes/origin/main HEAD
+  git -C "$REPO" -c user.name=t -c user.email=t@example.com commit -q --allow-empty -m 'about the secretword'
+  git -C "$REPO" tag v1
+  git -C "$REPO" -c user.name=t -c user.email=t@example.com tag -a -m note v2
+  git -C "$REPO" reset -q --hard HEAD~1
+  for c in "git push origin v1" "git push origin refs/tags/v1" "git push origin v2:refs/tags/v2" \
+    "git push --tags origin" "git push origin 'refs/tags/*'"; do
+    bash_hook "$c"
+    [ "$status" -eq 2 ] || { echo "not judged: $c"; false; }
+  done
+}
+
+@test "push: an annotated tag's message is reviewed" {
+  mkrepo o/pub
+  visibility o pub public
+  git -C "$REPO" update-ref refs/remotes/origin/main HEAD
+  git -C "$REPO" -c user.name=t -c user.email=t@example.com tag -a -m 'about the secretword' v1
+  bash_hook "git push origin v1"
   [ "$status" -eq 2 ]
 }

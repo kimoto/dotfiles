@@ -193,56 +193,22 @@ judge_branch() {
   deny "This push publishes $lines changed lines on $branch that no review has seen, over the $budget-line budget (\`git -C $(printf '%q' "$dir") log -p --diff-merges=remerge $(printf '%q' "${shown%% *}")${shown#"${shown%% *}"}\`). Review them before they leave this machine, as $(skill_ref) says. Then run \`$(gate_cmd) mark $(printf '%q' "$dir") $session\` and push again. If these commits need no review (a revert), say why and push again." push_unreviewed
 }
 
-# git with any options (e.g. -C <dir>), then the push subcommand. A wrapper
-# such as sudo or bash -c is not followed: the gate stops forgetting, not
-# evasion.
+# Every git push in the command, each where it runs, as git_subs reads it,
+# one it is unsure of too. Each branch it sends is judged.
 push_gate() {
-  local dir rest w skip=0 tags=0 src b i
-  local re='^(.*)git(([[:space:]]+([^;&|[:space:]]|>&|&>)+)*)[[:space:]]+push([[:space:];&|)]|$)'
-  local -a args=() words=() branches=()
-  [[ $cmd =~ $re ]] || return 0
-  rest=${cmd:${#BASH_REMATCH[0]}}
-  [[ ${BASH_REMATCH[5]} =~ ^[[:space:]]$ ]] || rest=""
-  dir=$(git_sub_dir "$cmd" "$cwd" push)
-  dir=$(git -C "$dir" rev-parse --show-toplevel 2>/dev/null) || return 0
-
-  # What is pushed: every refspec whose source is a local branch, else the
-  # branch checked out. A delete or a tags-only push carries no commits. A
-  # refspec the shell expands at run time is taken for the branch checked
-  # out, the push it most often is.
-  read -ra args <<<"$rest"
-  for w in ${args[@]+"${args[@]}"}; do
-    if [ "$skip" -eq 1 ]; then skip=0; continue; fi
-    case $w in
-      ';' | '&' | '&&' | '|' | '||' | '|&' | ')' | ';;') break ;;
-      [0-9]*'>'* | [0-9]*'<'* | '>'* | '<'* | '&>'* | '*>'*) ;;
-      --delete | -d | :*) return 0 ;;
-      --tags) tags=1 ;;
-      -o | --push-option | --repo | --receive-pack | --exec) skip=1 ;;
-      -*) ;;
-      *) words+=("$w") ;;
-    esac
-  done
-  # Indexed, not "${words[@]:1}": bash 3.2 calls an empty array unbound.
-  for ((i = 1; i < ${#words[@]}; i++)); do
-    src=${words[i]#+} src=${src%%:*} src=${src#refs/heads/}
-    if [ -z "$src" ] || [ "$src" = HEAD ] || [[ $src == *'$'* ]]; then
-      b=$(git -C "$dir" symbolic-ref --short -q HEAD) && branches+=("$b")
-    elif git -C "$dir" rev-parse -q --verify "refs/heads/$src" >/dev/null; then
-      branches+=("$src")
-    fi
-  done
-  if [ "${#words[@]}" -lt 2 ]; then
-    [ "$tags" -eq 0 ] || return 0
-    b=$(git -C "$dir" symbolic-ref --short -q HEAD) && branches+=("$b")
-  fi
-  for ((i = 0; i < ${#branches[@]}; i++)); do judge_branch "$dir" "${branches[i]}"; done
+  local dir rest b
+  while IFS=$'\t' read -r _ dir rest; do
+    dir=$(git -C "$dir" rev-parse --show-toplevel 2>/dev/null) || continue
+    while IFS= read -r b; do
+      [ -z "$b" ] || judge_branch "$dir" "$b"
+    done < <(git_push_branches "$rest" "$dir")
+  done < <(git_subs "$cmd" "$cwd" push)
 }
 
 # PowerShell: Claude Code's other shell tool on Windows, where git and gh are
 # typed the same way.
-if [[ "$tool" == Bash || "$tool" == PowerShell ]] && printf '%s' "$cmd" \
-  | grep -qE "${starts}git${SHELL_CMD_GIT_OPTS}[[:space:]]+push([[:space:];&|)]|\$)"; then
+# A command without the word reads no further: git_subs walks every word.
+if [[ "$tool" == Bash || "$tool" == PowerShell ]] && [[ $cmd == *push* ]]; then
   push_gate
 fi
 

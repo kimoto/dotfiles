@@ -140,6 +140,44 @@ mise install --locked "${tools[@]}" || failed=1
 # extras (an arch-suffixed copy of a binary, uv's uvx).
 # CHECK_TOOLS_BIN_DIR exists for the tests, which cannot write /usr/local/bin.
 bin_dir="${CHECK_TOOLS_BIN_DIR:-/usr/local/bin}"
+
+# unshadow <exe>: a copy of the same name under $HOME that PATH may find
+# before the link links to exe instead, for the tools named here. A copy
+# outside $HOME is the host's to keep; a mise shim already runs the pinned
+# one. A copy that cannot be replaced is a warning: the rest of the install
+# still counts.
+#   ruff: a cloud image installs its own (uv tool install), and lefthook
+#     running it disagreed with CI on files nobody touched.
+#   uv, uvx: the image ships its own too, and the pipx: tools in mise.toml are
+#     installed through them.
+# Any other name is left: python3 or pip under $HOME may be a venv's, which
+# a link would break.
+unshadow() {
+  local found real installs
+  case ${1##*/} in ruff | uv | uvx) ;; *) return 0 ;; esac
+  [ -n "${HOME:-}" ] || return 0
+  real=$(readlink -f "$1") || return 0
+  installs=$(readlink -f "${MISE_DATA_DIR:-${XDG_DATA_HOME:-$HOME/.local/share}/mise}/installs" 2>/dev/null) ||
+    installs=${MISE_DATA_DIR:-${XDG_DATA_HOME:-$HOME/.local/share}/mise}/installs
+  while IFS= read -r found; do
+    case $found in "$HOME"/*) ;; *) continue ;; esac
+    # Another version mise installed is mise's to manage. Both sides resolved:
+    # MISE_DATA_DIR may end in / or name a link.
+    case $(readlink -f "${found%/*}")/ in "$installs"/*) continue ;; esac
+    case $(readlink -f "$found") in "$real" | */mise) continue ;; esac
+    # The copy is kept, not lost: it may be one the owner put there.
+    if [ ! -L "$found" ] && ! cp -p "$found" "$found.unpinned" 2>/dev/null; then
+      echo "[check-tools] could not keep $found aside, so it is left; it still runs first on PATH" >&2
+      continue
+    fi
+    if ln -snf "$1" "$found"; then
+      echo "[check-tools] $found now runs the pinned ${1##*/}"
+    else
+      echo "[check-tools] could not point $found at the pinned ${1##*/}; it still runs first on PATH" >&2
+    fi
+  done < <(type -ap "${1##*/}")
+}
+
 for tool in "${tools[@]}"; do
   # A tool the install above skipped may have no bin path to report; it is
   # already counted in $failed.
@@ -147,6 +185,9 @@ for tool in "${tools[@]}"; do
     for exe in "$dir"/*; do
       if [ -f "$exe" ] && [ -x "$exe" ]; then
         as_root ln -sf "$exe" "$bin_dir/${exe##*/}"
+        # Through the link above, so a copy pointed at it follows the next
+        # version mise installs instead of dangling when this one is pruned.
+        unshadow "$bin_dir/${exe##*/}"
       fi
     done
   done

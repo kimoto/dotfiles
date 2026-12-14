@@ -38,24 +38,33 @@ judge() {
     jq -r '.result // empty' | sed -E '/^```/d'
 }
 
-# is_public <owner> <repo>: true only when GitHub says so without credentials,
-# cached for a week. Unknown counts as not public.
-# A failed lookup is remembered for 10 minutes: offline, every commit and push
-# would otherwise wait the full 3 s timeout again.
+# is_public <owner> <repo>: whether GitHub shows the repo without credentials,
+# cached for a week. A 404 is private: GitHub hides a private repo that way.
+# It is kept 10 minutes only, as a repo not made yet, or one made public
+# since, answers the same. Any other failure (offline, a timeout, the rate
+# limit) counts as public, so what goes out is reviewed; it too is kept 10
+# minutes, or offline every commit and push would wait the 3 s timeout again.
 is_public() {
-  local dir="${XDG_STATE_HOME:-$HOME/.local/state}/public-privacy-check" v
+  local dir="${XDG_STATE_HOME:-$HOME/.local/state}/public-privacy-check" v reply code
   local cache="$dir/$1%$2"
   if [ -n "$(find "$cache" -mtime -7 2>/dev/null)" ]; then
     [ "$(cat "$cache")" = public ]
     return
   fi
-  [ -z "$(find "$cache.failed" -mmin -10 2>/dev/null)" ] || return 1
-  v=$(curl -fsS --max-time 3 "https://api.github.com/repos/$1/$2" 2>/dev/null |
-    jq -r 'if .private == false then "public" else "private" end' 2>/dev/null)
-  mkdir -p "$dir" || return 1
+  [ -z "$(find "$cache.hidden" -mmin -10 2>/dev/null)" ] || return 1
+  [ -z "$(find "$cache.failed" -mmin -10 2>/dev/null)" ] || return 0
+  reply=$(curl -sS --max-time 3 -w '\n%{http_code}' "https://api.github.com/repos/$1/$2" 2>/dev/null)
+  code=${reply##*$'\n'}
+  case $code in
+    200) v=$(jq -r 'if .private == false then "public" elif .private == true then "private" else empty end' \
+      <<<"${reply%$'\n'*}" 2>/dev/null) ;;
+    404) mkdir -p "$dir" && : >"$cache.hidden"; return 1 ;;
+    *) v="" ;;
+  esac
+  mkdir -p "$dir" || return 0
   if [ -z "$v" ]; then
     : >"$cache.failed"
-    return 1
+    return 0
   fi
   rm -f "$cache.failed"
   printf '%s\n' "$v" >"$cache"
@@ -98,15 +107,25 @@ section() {
 }
 
 # privacy_verdict: judge the text on stdin. Prints the refusal to stderr and
-# returns 1 when it gives away private life; returns 0 otherwise, also when
-# the judge cannot run or answers nonsense (fails open: a guard that blocks
-# every write on a machine where it cannot run gets removed).
+# returns 1 when it gives away private life, or when the judge cannot run or
+# answers no verdict: what goes to a public repo unread is what this guards.
+# It runs only for Claude, so the owner can still publish by hand.
 privacy_verdict() {
-  local text verdict
+  local text verdict private
   text=$(head -c "$PRIVACY_MAX_BYTES")
   [ -n "$text" ] || return 0
-  verdict=$(judge <<<"$text") || return 0
-  [ "$(jq -r '.private // false' <<<"$verdict" 2>/dev/null)" = true ] || return 0
+  verdict=$(judge <<<"$text") || verdict=""
+  private=$(jq -r 'if .private == true then "yes" elif .private == false then "no" else empty end' \
+    <<<"$verdict" 2>/dev/null | head -n 1)
+  if [ -z "$private" ]; then
+    {
+      echo "This goes to a public repo (or one whose visibility GitHub did not answer), and it could not be"
+      echo "reviewed for the owner's private life: the reviewer did not run or gave no verdict."
+      echo "Try again later, or ask the owner to publish it; do not bypass this check."
+    } >&2
+    return 1
+  fi
+  [ "$private" = yes ] || return 0
   {
     echo "This goes to a public repo, and a privacy review found the owner's private life in it:"
     jq -r '(.quotes // [])[] | "  - \"" + . + "\""' <<<"$verdict"
