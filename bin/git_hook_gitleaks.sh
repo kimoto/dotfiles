@@ -44,9 +44,18 @@ root=$(git rev-parse --show-toplevel 2>/dev/null) || exit 0
 repo_owns "$root" && exit 0
 
 cd "$root" || exit 0
-gitleaks git --staged --no-banner --redact --log-level error --exit-code 1 -v . >&2
+report=$(gitleaks git --staged --no-banner --redact --log-level error --exit-code 1 -v . 2>&1)
 status=$?
 [ "$status" -eq 1 ] || exit 0
+printf '%s\n' "$report" >&2
+# gitleaks exits 1 for its own errors too (a mise shim refusing an untrusted
+# config, say). Still refuse, since nothing was scanned, but say what happened:
+# only a RuleID line is a finding (the same test claude_commit_secret_scan.sh uses).
+if ! printf '%s\n' "$report" | grep -q '^RuleID:'; then
+  echo "gitleaks: commit refused, gitleaks could not scan the staged changes (see above)." >&2
+  echo "Fix gitleaks and commit again." >&2
+  exit 1
+fi
 echo "gitleaks: commit refused, a secret is staged (values redacted above)." >&2
 echo "Remove it (and rotate it if real). False positive: add its Fingerprint to .gitleaksignore." >&2
 exit 1
