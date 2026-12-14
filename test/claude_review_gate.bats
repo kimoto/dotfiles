@@ -812,3 +812,15 @@ sh -u origin feat/x'; do
   pre_bash "git push origin main && git stash push -m x"
   [ -z "$output" ]
 }
+
+# A push behind a command that runs it, or one the gate cannot read through,
+# is still judged.
+@test "a push behind timeout, sudo, a path or another command is judged" {
+  for c in "timeout 60 git push origin feat/x" "command git push origin feat/x" "env git push origin feat/x" \
+    "time git push origin feat/x" "nohup git push origin feat/x &" "exec git push origin feat/x" \
+    "sudo git push origin feat/x" "/usr/bin/git push origin feat/x" "xargs git push origin feat/x"; do
+    forget_stops
+    pre_bash "$c"
+    [ "$(decision)" = deny ] || { echo "passed: $c"; false; }
+  done
+}

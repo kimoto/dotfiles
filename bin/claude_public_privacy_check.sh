@@ -124,11 +124,13 @@ gh_write_targets() {
   done <<<"$calls"
 }
 
-# push_url <root> <remote>: the URL git pushes to for a remote's name, or
-# for a URL typed in its place, which git first rewrites by the longest
-# url.<base>.pushInsteadOf it starts with, else by insteadOf.
-push_url() {
-  git -C "$1" remote get-url --push "$2" 2>/dev/null && return
+# push_urls <root> <remote>: each URL git pushes to for a remote's name;
+# for a URL or a path typed in its place, that, as git first rewrites it by
+# the longest url.<base>.pushInsteadOf it starts with, else by insteadOf.
+# Nothing for a name no remote has: it may be one the command adds.
+push_urls() {
+  git -C "$1" remote get-url --push --all "$2" 2>/dev/null && return
+  case $2 in */* | *:*) ;; *) [ -e "$1/$2" ] || return 0 ;; esac
   local key k v best base
   for key in pushinsteadof insteadof; do
     best="" base=""
@@ -140,33 +142,41 @@ push_url() {
   printf '%s\n' "$2"
 }
 
-# push_target <root> <remote>: "owner repo" of where a push sends to; "? ?",
-# which counts as public, when the shell picks the remote at run time or its
-# URL names GitHub in a shape owner_repo cannot read: a push the hook cannot
-# place is judged.
-push_target() {
-  local url t
-  [ -n "$2" ] || { echo '? ?'; return; }
-  url=$(push_url "$1" "$2")
-  t=$(owner_repo "$url")
-  if [ -z "$t" ] && [[ $(tr '[:upper:]' '[:lower:]' <<<"$url") == *github* ]]; then t='? ?'; fi
-  printf '%s\n' "$t"
+# push_targets <root> <remote>: "owner repo" of each repo a push sends to;
+# "? ?", which counts as public, where the hook cannot place it: a remote the
+# shell picks at run time or no config names, or a URL that names GitHub in
+# a shape owner_repo cannot read.
+push_targets() {
+  local urls url t
+  [ -n "$1" ] && [ -n "$2" ] || { echo '? ?'; return; }
+  urls=$(push_urls "$1" "$2")
+  [ -n "$urls" ] || { echo '? ?'; return; }
+  while IFS= read -r url; do
+    t=$(owner_repo "$url")
+    if [ -z "$t" ] && [[ $(tr '[:upper:]' '[:lower:]' <<<"$url") == *github* ]]; then t='? ?'; fi
+    printf '%s\n' "$t"
+  done <<<"$urls"
 }
 
-# pushed_text <pushes>: for each push (repo, tab, remote), the commits it
-# sends: those the remote's tracking refs do not show it has, or all of HEAD
-# when it has none, as with a remote added but never fetched or a URL.
+# pushed_text <pushes>: for each push (see collect), the commits of each
+# branch it sends that the remote's tracking refs do not show it has; all of
+# the branch when it has none, as with a remote never fetched or a URL.
 pushed_text() {
-  local proot r
+  local proot r rest b branches
   local -a not=()
-  while IFS=$'\t' read -r proot r; do
+  while IFS=$'\x1c' read -r proot r rest; do
     [ -n "$proot" ] || continue
     not=()
     if [ -n "$r" ] && [ -n "$(git -C "$proot" for-each-ref --count=1 --format=x "refs/remotes/$r/")" ]; then
       not=(--not "--remotes=$r")
     fi
-    # A repo with no commit yet has nothing to push; a commit is still judged.
-    (cd "$proot" && commits_text HEAD ${not[@]+"${not[@]}"}) | section "commits to push" || true
+    # No branch read (a tag, a commit, a ref this cannot place): HEAD.
+    branches=$(git_push_branches "$rest" "$proot")
+    [ -n "$branches" ] || branches=HEAD
+    while IFS= read -r b; do
+      [ "$b" = HEAD ] || b=refs/heads/$b
+      (cd "$proot" && commits_text "$b" ${not[@]+"${not[@]}"}) | section "commits to push" || true
+    done <<<"$branches"
   done <<<"$1"
 }
 
@@ -205,7 +215,8 @@ collect() {
   cmd=$(shell_cmd_read "$tool" "$ran")
   local starts='(^|[;&|(]|&&|\|\|)[[:space:]]*([A-Za-z_][A-Za-z0-9_]*=[^[:space:]]*[[:space:]]+)*'
   # has_git_sub <sub>: the command runs git <sub> (commit, push).
-  has_git_sub() { git_subs "$cmd" "${cwd:-.}" "$1" | grep -q .; }
+  # Not | grep -q: under pipefail, git_subs writing past grep's exit fails it.
+  has_git_sub() { [ -n "$(git_subs "$cmd" "${cwd:-.}" "$1")" ]; }
   if has_git_sub commit; then
     kind=commit
   elif has_git_sub push; then
@@ -215,40 +226,60 @@ collect() {
   fi
   [ -n "$kind" ] || exit 0
 
+  # pushes: a line for each push in the command, which may leave from
+  # different repos to different remotes: its repo, its remote, and its words
+  # after push, apart by \x1c. The repo is empty where it runs in none; the
+  # remote is empty where git_subs is unsure of the push, the shell picks it
+  # at run time, or the command can change where it goes (git's own config,
+  # or another repo for it). Those are judged, and not left to git's hook.
+  local pushes="" pkind pdir prest proot r overridden=""
+  grep -qiE '(^|[[:space:]])(-c[[:space:]]*(remote|url)\.|--config-env|--git-dir|--work-tree)|GIT_(CONFIG|DIR)' \
+    <<<"$cmd" && overridden=1
+  while IFS=$'\t' read -r pkind pdir prest; do
+    proot=$(git -C "$pdir" rev-parse --show-toplevel 2>/dev/null)
+    [ -n "$proot" ] || [ "$pkind" = '?' ] || continue
+    r=""
+    [ -n "$overridden" ] || [ "$pkind" = '?' ] || r=$(git_push_remote "$prest" "$proot")
+    pushes+="$proot"$'\x1c'"$r"$'\x1c'"$prest"$'\n'
+  done < <(git_subs "$cmd" "${cwd:-.}" push)
+
   # A commit is judged in its own repo, even when a push elsewhere follows.
-  dir=$(git_sub_dir "$cmd" "${cwd:-.}" "$kind")
-  root=$(git -C "$dir" rev-parse --show-toplevel 2>/dev/null)
-  [ -n "$root" ] || [ "$kind" = gh ] || exit 0
+  if [ "$kind" = commit ]; then
+    root=$(git -C "$(git_sub_dir "$cmd" "${cwd:-.}" commit)" rev-parse --show-toplevel 2>/dev/null)
+    [ -n "$root" ] || exit 0
+  elif [ "$kind" = gh ]; then
+    root=$(git -C "${cwd:-.}" rev-parse --show-toplevel 2>/dev/null)
+  else
+    [ -n "$pushes" ] || exit 0
+  fi
   # Left to git when every commit and push in the command reaches git's hook
-  # for it untouched; otherwise judged here, from the text. Options are read
-  # with their quotes taken off, not dropped: '--no-verify' still skips hooks.
-  # .gitconfig runs the hook from ~/bin, and does nothing where that is missing.
+  # for it untouched, in the repo it runs in; otherwise judged here, from the
+  # text. Options are read with their quotes taken off, not dropped:
+  # '--no-verify' still skips hooks. .gitconfig runs the hook from ~/bin, and
+  # does nothing where that is missing.
   if [ "$kind" != gh ] && [ -x "$HOME/bin/git_hook_claude_privacy.sh" ] && ! git_hooks_tampered "$cmd"; then
-    local judge_here="" sub event
-    for sub in commit push; do
-      has_git_sub "$sub" || continue
-      event=commit-msg
-      [ "$sub" = push ] && event=pre-push
-      git_skips_hooks "$cmd" "$sub" && judge_here=1
-      git_config_hook_runs "$root" git_hook_claude_privacy.sh "$event" enabled || judge_here=1
-    done
+    local judge_here=""
+    if [ "$kind" = commit ]; then
+      git_skips_hooks "$cmd" commit && judge_here=1
+      git_config_hook_runs "$root" git_hook_claude_privacy.sh commit-msg enabled || judge_here=1
+    fi
+    if [ -n "$pushes" ]; then
+      git_skips_hooks "$cmd" push && judge_here=1
+      while IFS=$'\x1c' read -r proot r prest; do
+        [ -n "$proot$r$prest" ] || continue
+        [ -n "$proot" ] && [ -n "$r" ] && git_config_hook_runs "$proot" git_hook_claude_privacy.sh pre-push enabled ||
+          judge_here=1
+      done <<<"$pushes"
+    fi
     [ -n "$judge_here" ] || exit 0
   fi
-  # pushes: a line for each push in the command, which may leave from
-  # different repos to different remotes: its repo, a tab, and its remote,
-  # empty when the shell picks it at run time.
-  local pushes="" pdir prest proot r
-  while IFS=$'\t' read -r pdir prest; do
-    proot=$(git -C "$pdir" rev-parse --show-toplevel 2>/dev/null) || continue
-    pushes+="$proot"$'\t'"$(git_push_remote "$prest" "$proot")"$'\n'
-  done < <(git_subs "$cmd" "${cwd:-.}" push)
   # A commit, and gh by default, go to the checkout's origin; a push to the
   # remote it names.
   if [ "$kind" != push ] && [ -n "$root" ]; then
     target=$(owner_repo "$(git -C "$root" remote get-url origin 2>/dev/null)")
   fi
-  while IFS=$'\t' read -r proot r; do
-    [ -n "$proot" ] && target+=$'\n'$(push_target "$proot" "$r")
+  while IFS=$'\x1c' read -r proot r prest; do
+    [ -z "$proot$r$prest" ] || target+=$'\n'$(push_targets "$proot" "$r")
   done <<<"$pushes"
   [ "$kind" != gh ] || target=$(gh_write_targets "$cmd" "$target")
   local public=""

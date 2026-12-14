@@ -156,7 +156,7 @@ sub_dir_is() {
 }
 
 # subs_are <command> <expected lines>: each git push the command runs, as
-# git_subs prints it, with $W written as W.
+# git_subs prints it, with $W written as W and a tab as |.
 subs_are() {
   local got
   got=$(git_subs "$(shell_cmd_read Bash "$1")" "$W" push | sed "s#$W#W#g" | tr '\t' '|')
@@ -167,12 +167,35 @@ subs_are() {
   W="$BATS_TEST_TMPDIR/w"
   git init -q "$W"
   mkdir -p "$W/x"
-  subs_are "git -C x push pub HEAD && git push origin" "W/x|pub HEAD
-W|origin"
+  subs_are "git -C x push pub HEAD && git push origin" "git|W/x|pub HEAD
+git|W|origin"
   subs_are "git stash push -m x" ""
   subs_are "git log --grep push" ""
-  subs_are "git push pub && git stash push -m x" "W|pub"
-  subs_are "cd x; git --no-pager push 2>&1 | tail" "W/x|2>&1"
+  subs_are "git push pub && git stash push -m x" "git|W|pub"
+  subs_are "cd x; git --no-pager push 2>&1 | tail" "git|W/x|2>&1"
+}
+
+# A command that runs git for it is read through; one this cannot read
+# through, with a git push in its words, is printed as ? to be judged.
+@test "a git push behind a wrapper is found, and one behind an unknown command is unsure" {
+  W="$BATS_TEST_TMPDIR/w"
+  git init -q "$W"
+  for c in "timeout 60 git push pub" "timeout -s KILL 1m git push pub" "command git push pub" \
+    "env X=1 git push pub" "env -u X git push pub" "time git push pub" "nohup git push pub &" \
+    "exec git push pub" "sudo -u me git push pub" "/usr/bin/git push pub" "nice -n 5 git push pub"; do
+    subs_are "$c" "git|W|pub"
+  done
+  subs_are "xargs -n1 git push pub" "?|W|pub"
+  subs_are "'case' x; git push pub" "?|W|pub"
+  subs_are "\\case x; git push pub" "?|W|pub"
+  subs_are "echo git stash push" ""
+}
+
+@test "a push remote the shell expands is unknown" {
+  [ "$(git_push_remote 'pub' .)" = pub ]
+  for w in 'p{u,}b' 'pu*' 'pu?' '[p]ub' '$R'; do
+    [ -z "$(git_push_remote "$w" .)" ] || { echo "read: $w"; false; }
+  done
 }
 
 @test "pushd and popd read -- and -n as bash does" {

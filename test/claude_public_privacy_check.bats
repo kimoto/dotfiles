@@ -573,3 +573,57 @@ T -X POST -H 'X: secretword'"; do
     [ "$status" -eq 2 ] || { echo "passed: $c"; false; }
   done
 }
+
+@test "push: every push URL of a remote is judged" {
+  mkrepo o/priv
+  visibility o priv private
+  visibility o pub public
+  git -C "$REPO" remote add both https://github.com/o/priv.git
+  git -C "$REPO" remote set-url --add --push both https://github.com/o/priv.git
+  git -C "$REPO" remote set-url --add --push both https://github.com/o/pub.git
+  git -C "$REPO" -c user.name=t -c user.email=t@example.com commit -q --allow-empty -m 'about the secretword'
+  bash_hook "git push both HEAD"
+  [ "$status" -eq 2 ]
+}
+
+# Where the command itself can change where a push goes, or names a remote
+# no config holds yet, the hook does not guess.
+@test "push: a remote the command changes, expands or adds is judged" {
+  mkrepo o/priv
+  visibility o priv private
+  git -C "$REPO" -c user.name=t -c user.email=t@example.com commit -q --allow-empty -m 'about the secretword'
+  for c in "git push or{ig,}in HEAD" "git push o* HEAD" \
+    "git -c remote.origin.pushurl=https://github.com/o/pub.git push" \
+    "git -c url.https://github.com/o/pub.git.insteadOf=https://github.com/o/priv.git push" \
+    "GIT_CONFIG_COUNT=1 git push" "GIT_DIR=elsewhere/.git git push" \
+    "git remote add pub https://github.com/o/pub.git && git push pub HEAD"; do
+    rm -f "$ASKED"
+    bash_hook "$c"
+    [ "$status" -eq 2 ] || { echo "passed: $c"; false; }
+  done
+}
+
+@test "push: a push behind a command that runs it is judged, and one in no repo does not hide another" {
+  mkrepo o/priv
+  visibility o priv private
+  visibility o pub public
+  git -C "$REPO" remote add pub https://github.com/o/pub.git
+  git -C "$REPO" -c user.name=t -c user.email=t@example.com commit -q --allow-empty -m 'about the secretword'
+  mkdir -p "$TMP/plain"
+  for c in "timeout 60 git push pub HEAD" "xargs git push pub HEAD" "git push pub HEAD; git -C $TMP/plain push"; do
+    bash_hook "$c"
+    [ "$status" -eq 2 ] || { echo "passed: $c"; false; }
+  done
+}
+
+@test "push: the branch a push names is what is reviewed, not HEAD" {
+  mkrepo o/priv
+  visibility o priv private
+  visibility o pub public
+  git -C "$REPO" remote add pub https://github.com/o/pub.git
+  git -C "$REPO" switch -q -c feature
+  git -C "$REPO" -c user.name=t -c user.email=t@example.com commit -q --allow-empty -m 'about the secretword'
+  git -C "$REPO" switch -q -
+  bash_hook "git push pub feature"
+  [ "$status" -eq 2 ]
+}
