@@ -475,32 +475,56 @@ walk() {
 }
 
 
-# git_sub_dir <scanned> <cwd> <sub>: the directory the command's last git <sub>
-# (an ERE: commit, push) runs in: each cd, pushd and popd before it that runs
-# in git's own shell, then each -C among git's own options, each taken from
-# the one before. A ( ... ) is a subshell: what moves inside it stays inside.
-# A cd in a pipeline or the background runs in a shell of its own and moves
-# nothing. A bare cd goes home; cd -, a pushd or popd with a +N, -N or -n,
-# and a path the hook cannot read leave the directory as it was, and so does
-# a cd to a directory that does not exist. Not followed: a cd inside a
-# function.
-git_sub_dir() {
-  local dir=$2 w skip="" depth=0 start=1 piped="" t i j
-  local re="^(.*)git(([[:space:]]+([^;&|[:space:]]|>&|&>)+)*)[[:space:]]+($3)([[:space:];&|)]|\$)"
+# git_subs <scanned> <cwd> <sub>: one line for each git <sub> (an ERE: commit,
+# push) the command runs: the directory it runs in, a tab, and its words after
+# <sub>. A git <sub> is one at the start of a command, after assignments and
+# git's own options (SHELL_CMD_GIT_OPTS), so git stash push is not a push.
+# The directory follows each cd, pushd and popd before it that runs in git's
+# own shell, then each -C among git's own options, each taken from the one
+# before. A ( ... ) is a subshell: what moves inside it stays inside; a case
+# pattern's ) closes none. A cd in a pipeline or the background runs in a
+# shell of its own and moves nothing. A bare cd goes home; cd -, a pushd or
+# popd with +N or -N, and a path the hook cannot read leave the directory as
+# it was, and so does a move to a directory that does not exist. Not followed:
+# a cd inside a function.
+git_subs() {
+  local dir=$2 w t depth=0 piped="" cases="" i
+  local re="^([A-Za-z_][A-Za-z0-9_]*=[^[:space:]]*[[:space:]]+)*"
+  re+="git(${SHELL_CMD_GIT_OPTS})[[:space:]]+($3)([[:space:]]|\$)"
   # The pushd stack, and what each open ( saved of the shell outside it.
-  # \x1d joins a saved stack: no path a hook reads holds it.
-  local -a ws=() before=() args=() stack=() saved_dir=() saved_stack=() saved_piped=()
-  [[ $1 =~ $re ]] || { printf '%s\n' "$2"; return; }
-  read -ra before <<<"${BASH_REMATCH[1]}"
-  read -ra ws <<<"${BASH_REMATCH[2]}"
-  for ((i = 0; i < ${#before[@]}; i++)); do
-    w=${before[i]}
+  # \x1d joins a saved stack: no path a hook reads holds it. cases holds a
+  # letter for each open case: p while a pattern is read, b in its body.
+  local -a words=() seg=() stack=() saved_dir=() saved_stack=() saved_piped=()
+  read -ra words <<<"$1"
+  # One past the end, a ; ends the last command.
+  for ((i = 0; i <= ${#words[@]}; i++)); do
+    w=${words[i]-;}
     case $w in
+      '(' | ')' | '{' | '}' | ';' | '&&' | '||' | '&' | '|' | '|&' | ';;' | ';&' | ';;&') t=$w ;;
+      *)
+        if [ "${#seg[@]}" -eq 0 ]; then
+          case $w in
+            'case') cases+=p ;;
+            'esac') cases=${cases%?} ;;
+          esac
+        fi
+        seg+=("$w")
+        continue
+        ;;
+    esac
+    if [ "${cases: -1}" = p ]; then
+      # A pattern: its ( and | are syntax, and its ) starts the body.
+      [ "$t" != ')' ] || cases="${cases%?}b"
+      seg=()
+      continue
+    fi
+    git_subs_run
+    seg=()
+    case $t in
       '(')
         saved_dir[depth]=$dir saved_piped[depth]=$piped
         saved_stack[depth]=$(IFS=$'\x1d' && printf '%s' "${stack[*]-}")
-        depth=$((depth + 1)) start=1 piped=""
-        continue
+        depth=$((depth + 1)) piped=""
         ;;
       ')')
         if [ "$depth" -gt 0 ]; then
@@ -508,90 +532,105 @@ git_sub_dir() {
           dir=${saved_dir[depth]} piped=${saved_piped[depth]}
           IFS=$'\x1d' read -ra stack <<<"${saved_stack[depth]}"
         fi
-        start=1
-        continue
         ;;
-      '{' | '}') start=1; continue ;;
-      '|' | '|&') start=1 piped=1; continue ;;
-      ';' | '&&' | '||' | '&') start=1 piped=""; continue ;;
+      '|' | '|&') piped=1 ;;
+      ';;' | ';&' | ';;&') piped="" && [ "${cases: -1}" != b ] || cases="${cases%?}p" ;;
+      ';' | '&&' | '||' | '&') piped="" ;;
     esac
-    if [ "$start" = 1 ] && [ -z "$piped" ] && [[ $w == cd || $w == pushd || $w == popd ]]; then
-      args=()
-      for ((j = i + 1; j < ${#before[@]}; j++)); do
-        case ${before[j]} in ';' | '&&' | '||' | '&' | '|' | '|&' | ')' | '}') break ;; esac
-        case ${before[j]} in [0-9]*'>'* | [0-9]*'<'* | '>'* | '<'* | '&>'*) ;; *) args+=("${before[j]}") ;; esac
-      done
-      case ${before[j]:-} in
-        '|' | '|&' | '&') ;;
-        *) dir_move "$w" ${args[@]+"${args[@]}"} ;;
-      esac
-    fi
-    start=0
   done
+}
+
+# git_subs_run: in git_subs, the command in seg, which t ends: a move, or a
+# git <sub> to print.
+git_subs_run() {
+  local s rest gdir w skip=""
+  local -a args=() ws=()
+  [ "${#seg[@]}" -gt 0 ] || return 0
+  if [ -z "$piped" ] && [[ ${seg[0]} == cd || ${seg[0]} == pushd || ${seg[0]} == popd ]]; then
+    case $t in '|' | '|&' | '&') return 0 ;; esac
+    for w in "${seg[@]:1}"; do
+      case $w in [0-9]*'>'* | [0-9]*'<'* | '>'* | '<'* | '&>'*) ;; *) args+=("$w") ;; esac
+    done
+    dir_move "${seg[0]}" ${args[@]+"${args[@]}"}
+    return 0
+  fi
+  s="${seg[*]}"
+  [[ $s =~ $re ]] || return 0
+  rest=${s:${#BASH_REMATCH[0]}}
+  read -ra ws <<<"${BASH_REMATCH[2]}"
+  gdir=$dir
   for w in ${ws[@]+"${ws[@]}"}; do
     case $skip in
-      C) dir=$(walk "$dir" "$w") skip="" ; continue ;;
+      C) gdir=$(walk "$gdir" "$w") skip="" ; continue ;;
       c) skip="" ; continue ;;
     esac
     case $w in -C) skip=C ;; -c | --config-env | --exec-path | --git-dir | --work-tree | --namespace) skip=c ;; esac
   done
-  printf '%s\n' "${dir:-.}"
+  printf '%s\t%s\n' "${gdir:-.}" "$rest"
 }
 
-# dir_move <cd|pushd|popd> [its words]: dir and stack, in git_sub_dir, after
-# that command. A move to a directory that is not there fails, and the shell
-# stays put.
+# git_sub_dir <scanned> <cwd> <sub>: the directory the command's last git
+# <sub> runs in, as git_subs reads it; cwd when it runs none.
+git_sub_dir() {
+  local last
+  last=$(git_subs "$@" | tail -n 1)
+  if [ -n "$last" ]; then printf '%s\n' "${last%%$'\t'*}"; else printf '%s\n' "$2"; fi
+}
+
+# dir_move <cd|pushd|popd> [its words]: dir and stack, in git_subs, after
+# that command, as bash runs it: pushd -n and popd -n change only the stack.
+# A move to a directory that is not there fails, and the shell stays put.
 dir_move() {
-  local cmd=$1 t
+  local cmd=$1 t only_stack=""
   shift
+  if [ "$cmd" = cd ]; then
+    t=$(cd_target "$dir" "$@")
+    [ -d "$t" ] && dir=$t
+    return 0
+  fi
+  while [ $# -gt 0 ]; do
+    case $1 in
+      --) shift; break ;;
+      -n) only_stack=1; shift ;;
+      [+-]?*) return 0 ;;
+      *) break ;;
+    esac
+  done
   case $cmd in
-    cd)
-      t=$(cd_target "$dir" "$@")
-      [ -d "$t" ] && dir=$t
-      ;;
     pushd)
-      case ${1:-} in
-        '')
-          [ "${#stack[@]}" -gt 0 ] || return 0
-          t=${stack[${#stack[@]} - 1]}
-          stack[${#stack[@]} - 1]=$dir dir=$t
-          ;;
-        [+-]*) ;;
-        *)
-          t=$(cd_target "$dir" "$@")
-          [ -d "$t" ] || return 0
-          stack+=("$dir") dir=$t
-          ;;
-      esac
+      if [ $# -eq 0 ]; then
+        [ -z "$only_stack" ] && [ "${#stack[@]}" -gt 0 ] || return 0
+        t=${stack[${#stack[@]} - 1]}
+        stack[${#stack[@]} - 1]=$dir dir=$t
+        return 0
+      fi
+      t=$(walk "$dir" "$1")
+      [ -d "$t" ] || return 0
+      if [ -n "$only_stack" ]; then stack+=("$t"); else stack+=("$dir") dir=$t; fi
       ;;
     popd)
-      [ -z "${1:-}" ] && [ "${#stack[@]}" -gt 0 ] || return 0
-      dir=${stack[${#stack[@]} - 1]}
+      [ $# -eq 0 ] && [ "${#stack[@]}" -gt 0 ] || return 0
+      [ -n "$only_stack" ] || dir=${stack[${#stack[@]} - 1]}
       unset "stack[${#stack[@]} - 1]"
       ;;
   esac
 }
 
-# git_push_remote <scanned> <dir>: the remote the command's last git push
-# sends to, as git picks it: the first word after push, else --repo, else
-# dir's branch.<name>.pushRemote, remote.pushDefault, branch.<name>.remote,
-# then origin. A URL or a path prints as typed. Prints nothing when the shell
-# picks it at run time ($), so a caller can fail closed.
+# git_push_remote <words after push> <dir>: the remote that push sends to, as
+# git picks it: the first word after push, else --repo, else dir's
+# branch.<name>.pushRemote, remote.pushDefault, branch.<name>.remote, then
+# origin. A URL or a path prints as typed. Prints nothing when the shell picks
+# it at run time ($), so a caller can fail closed.
 git_push_remote() {
-  local re='^(.*)git(([[:space:]]+([^;&|[:space:]]|>&|&>)+)*)[[:space:]]+push([[:space:];&|)]|$)'
-  local rest w skip="" arg="" repo="" b
+  local w skip="" arg="" repo="" b
   local -a args=()
-  [[ $1 =~ $re ]] || return 0
-  rest=${1:${#BASH_REMATCH[0]}}
-  [[ ${BASH_REMATCH[5]} =~ ^[[:space:]]$ ]] || rest=""
-  read -ra args <<<"$rest"
+  read -ra args <<<"$1"
   for w in ${args[@]+"${args[@]}"}; do
     case $skip in
       repo) repo=$w skip=""; continue ;;
       1) skip=""; continue ;;
     esac
     case $w in
-      ';' | '&' | '&&' | '|' | '||' | '|&' | ')' | ';;') break ;;
       [0-9]*'>'* | [0-9]*'<'* | '>'* | '<'* | '&>'* | '*>'*) ;;
       --repo) skip=repo ;;
       --repo=*) repo=${w#--repo=} ;;

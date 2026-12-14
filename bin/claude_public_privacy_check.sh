@@ -124,6 +124,52 @@ gh_write_targets() {
   done <<<"$calls"
 }
 
+# push_url <root> <remote>: the URL git pushes to for a remote's name, or
+# for a URL typed in its place, which git first rewrites by the longest
+# url.<base>.pushInsteadOf it starts with, else by insteadOf.
+push_url() {
+  git -C "$1" remote get-url --push "$2" 2>/dev/null && return
+  local key k v best base
+  for key in pushinsteadof insteadof; do
+    best="" base=""
+    while read -r k v; do
+      if [[ $2 == "$v"* ]] && [ "${#v}" -gt "${#best}" ]; then best=$v base=${k#url.} base=${base%."$key"}; fi
+    done < <(git -C "$1" config --get-regexp "^url\..*\.$key\$" 2>/dev/null)
+    [ -z "$best" ] || { printf '%s\n' "$base${2#"$best"}"; return; }
+  done
+  printf '%s\n' "$2"
+}
+
+# push_target <root> <remote>: "owner repo" of where a push sends to; "? ?",
+# which counts as public, when the shell picks the remote at run time or its
+# URL names GitHub in a shape owner_repo cannot read: a push the hook cannot
+# place is judged.
+push_target() {
+  local url t
+  [ -n "$2" ] || { echo '? ?'; return; }
+  url=$(push_url "$1" "$2")
+  t=$(owner_repo "$url")
+  if [ -z "$t" ] && [[ $(tr '[:upper:]' '[:lower:]' <<<"$url") == *github* ]]; then t='? ?'; fi
+  printf '%s\n' "$t"
+}
+
+# pushed_text <pushes>: for each push (repo, tab, remote), the commits it
+# sends: those the remote's tracking refs do not show it has, or all of HEAD
+# when it has none, as with a remote added but never fetched or a URL.
+pushed_text() {
+  local proot r
+  local -a not=()
+  while IFS=$'\t' read -r proot r; do
+    [ -n "$proot" ] || continue
+    not=()
+    if [ -n "$r" ] && [ -n "$(git -C "$proot" for-each-ref --count=1 --format=x "refs/remotes/$r/")" ]; then
+      not=(--not "--remotes=$r")
+    fi
+    # A repo with no commit yet has nothing to push; a commit is still judged.
+    (cd "$proot" && commits_text HEAD ${not[@]+"${not[@]}"}) | section "commits to push" || true
+  done <<<"$1"
+}
+
 # collect: print the text this call would publish; exit 0 when it publishes
 # nothing to a public repo.
 collect() {
@@ -159,7 +205,7 @@ collect() {
   cmd=$(shell_cmd_read "$tool" "$ran")
   local starts='(^|[;&|(]|&&|\|\|)[[:space:]]*([A-Za-z_][A-Za-z0-9_]*=[^[:space:]]*[[:space:]]+)*'
   # has_git_sub <sub>: the command runs git <sub> (commit, push).
-  has_git_sub() { grep -qE "${starts}git${SHELL_CMD_GIT_OPTS}[[:space:]]+$1([[:space:];&|)]|\$)" <<<"$cmd"; }
+  has_git_sub() { git_subs "$cmd" "${cwd:-.}" "$1" | grep -q .; }
   if has_git_sub commit; then
     kind=commit
   elif has_git_sub push; then
@@ -188,27 +234,22 @@ collect() {
     done
     [ -n "$judge_here" ] || exit 0
   fi
-  # push_target <root>: "owner repo" of where the push sends to, which is not
-  # always origin; "? ?" when the shell picks the remote at run time, and a
-  # push the hook cannot place is judged.
-  push_target() {
-    local r url
-    r=$(git_push_remote "$cmd" "$1")
-    [ -n "$r" ] || { echo '? ?'; return; }
-    url=$(git -C "$1" remote get-url --push "$r" 2>/dev/null) || url=$r
-    owner_repo "$url"
-  }
-  if [ "$kind" = push ]; then
-    target=$(push_target "$root")
-  elif [ -n "$root" ]; then
+  # pushes: a line for each push in the command, which may leave from
+  # different repos to different remotes: its repo, a tab, and its remote,
+  # empty when the shell picks it at run time.
+  local pushes="" pdir prest proot r
+  while IFS=$'\t' read -r pdir prest; do
+    proot=$(git -C "$pdir" rev-parse --show-toplevel 2>/dev/null) || continue
+    pushes+="$proot"$'\t'"$(git_push_remote "$prest" "$proot")"$'\n'
+  done < <(git_subs "$cmd" "${cwd:-.}" push)
+  # A commit, and gh by default, go to the checkout's origin; a push to the
+  # remote it names.
+  if [ "$kind" != push ] && [ -n "$root" ]; then
     target=$(owner_repo "$(git -C "$root" remote get-url origin 2>/dev/null)")
   fi
-  # A push after the commit may leave from another repo; both are judged.
-  local proot=$root
-  if [ "$kind" = commit ] && has_git_sub push; then
-    proot=$(git -C "$(git_sub_dir "$cmd" "${cwd:-.}" push)" rev-parse --show-toplevel 2>/dev/null)
-    [ -z "$proot" ] || target+=$'\n'$(push_target "$proot")
-  fi
+  while IFS=$'\t' read -r proot r; do
+    [ -n "$proot" ] && target+=$'\n'$(push_target "$proot" "$r")
+  done <<<"$pushes"
   [ "$kind" != gh ] || target=$(gh_write_targets "$cmd" "$target")
   local public=""
   while read -r owner repo; do
@@ -227,12 +268,10 @@ collect() {
         section "untracked files"
       # A commit and a push in one command: the push carries what is already
       # committed, too.
-      has_git_sub push && [ -n "$proot" ] || return 0
-      # A repo with no commit yet has nothing to push; the commit is still judged.
-      (cd "$proot" && commits_text HEAD --not --remotes) | section "commits to push" || true
+      pushed_text "$pushes"
       ;;
     push)
-      (cd "$root" && commits_text HEAD --not --remotes) | section "commits to push"
+      pushed_text "$pushes"
       ;;
     gh)
       # The body a PR or issue reads from a file.

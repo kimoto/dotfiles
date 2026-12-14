@@ -193,28 +193,28 @@ judge_branch() {
   deny "This push publishes $lines changed lines on $branch that no review has seen, over the $budget-line budget (\`git -C $(printf '%q' "$dir") log -p --diff-merges=remerge $(printf '%q' "${shown%% *}")${shown#"${shown%% *}"}\`). Review them before they leave this machine, as $(skill_ref) says. Then run \`$(gate_cmd) mark $(printf '%q' "$dir") $session\` and push again. If these commits need no review (a revert), say why and push again." push_unreviewed
 }
 
-# git with any options (e.g. -C <dir>), then the push subcommand. A wrapper
-# such as sudo or bash -c is not followed: the gate stops forgetting, not
-# evasion.
+# Every git push in the command, each where it runs, as git_subs reads it. A
+# wrapper such as sudo or bash -c is not followed: the gate stops forgetting,
+# not evasion.
 push_gate() {
-  local dir rest w skip=0 tags=0 src b i
-  local re='^(.*)git(([[:space:]]+([^;&|[:space:]]|>&|&>)+)*)[[:space:]]+push([[:space:];&|)]|$)'
-  local -a args=() words=() branches=()
-  [[ $cmd =~ $re ]] || return 0
-  rest=${cmd:${#BASH_REMATCH[0]}}
-  [[ ${BASH_REMATCH[5]} =~ ^[[:space:]]$ ]] || rest=""
-  dir=$(git_sub_dir "$cmd" "$cwd" push)
-  dir=$(git -C "$dir" rev-parse --show-toplevel 2>/dev/null) || return 0
+  local dir rest
+  while IFS=$'\t' read -r dir rest; do
+    dir=$(git -C "$dir" rev-parse --show-toplevel 2>/dev/null) || continue
+    judge_push "$dir" "$rest"
+  done < <(git_subs "$cmd" "$cwd" push)
+}
 
-  # What is pushed: every refspec whose source is a local branch, else the
-  # branch checked out. A delete or a tags-only push carries no commits. A
-  # refspec the shell expands at run time is taken for the branch checked
-  # out, the push it most often is.
-  read -ra args <<<"$rest"
+# judge_push <repo> <words after push>: what is pushed: every refspec whose
+# source is a local branch, else the branch checked out. A delete or a
+# tags-only push carries no commits. A refspec the shell expands at run time
+# is taken for the branch checked out, the push it most often is.
+judge_push() {
+  local dir=$1 w skip=0 tags=0 src b i
+  local -a args=() words=() branches=()
+  read -ra args <<<"$2"
   for w in ${args[@]+"${args[@]}"}; do
     if [ "$skip" -eq 1 ]; then skip=0; continue; fi
     case $w in
-      ';' | '&' | '&&' | '|' | '||' | '|&' | ')' | ';;') break ;;
       [0-9]*'>'* | [0-9]*'<'* | '>'* | '<'* | '&>'* | '*>'*) ;;
       --delete | -d | :*) return 0 ;;
       --tags) tags=1 ;;

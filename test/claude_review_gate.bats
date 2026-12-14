@@ -802,3 +802,13 @@ sh -u origin feat/x'; do
     [ "$(decision)" = deny ] || { echo "passed: $c"; false; }
   done
 }
+
+# Each git push in a command is judged; a subcommand's own push is not one.
+@test "every push in a command is judged, and git stash push is not a push" {
+  with_remote main
+  pre_bash "git push origin feat/x; git push origin main"
+  [ "$(decision)" = deny ]
+  forget_stops
+  pre_bash "git push origin main && git stash push -m x"
+  [ -z "$output" ]
+}

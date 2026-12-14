@@ -528,3 +528,48 @@ T -X POST -H 'X: secretword'"; do
   bash_hook "git push mine HEAD"
   [ "$status" -eq 2 ]
 }
+
+# The reviewer reads what the push sends to that remote: commits origin
+# already has are new to a public remote that lacks them.
+@test "push: commits only origin has are reviewed when they go to another remote" {
+  mkrepo o/priv
+  visibility o priv private
+  visibility o pub public
+  git -C "$REPO" remote add pub https://github.com/o/pub.git
+  git -C "$REPO" -c user.name=t -c user.email=t@example.com commit -q --allow-empty -m 'about the secretword'
+  git -C "$REPO" update-ref refs/remotes/origin/main HEAD
+  bash_hook "git push pub HEAD"
+  [ "$status" -eq 2 ]
+  # What pub's own refs show it has is left out.
+  git -C "$REPO" update-ref refs/remotes/pub/main HEAD
+  git -C "$REPO" -c user.name=t -c user.email=t@example.com commit -q --allow-empty -m 'clean'
+  rm -f "$ASKED"
+  bash_hook "git push pub HEAD"
+  [ "$status" -eq 0 ]
+  grep -q clean "$ASKED"
+}
+
+@test "push: every push in a command is judged, not only the last" {
+  mkrepo o/priv
+  visibility o priv private
+  visibility o pub public
+  git -C "$REPO" remote add pub https://github.com/o/pub.git
+  git -C "$REPO" -c user.name=t -c user.email=t@example.com commit -q --allow-empty -m 'about the secretword'
+  for c in "git push pub HEAD && git push origin HEAD" "git push pub HEAD && git stash push -m x"; do
+    bash_hook "$c"
+    [ "$status" -eq 2 ] || { echo "passed: $c"; false; }
+  done
+}
+
+@test "push: a URL is read through insteadOf and pushInsteadOf, and one that names GitHub unread is judged" {
+  mkrepo o/priv
+  visibility o priv private
+  visibility o pub public
+  git -C "$REPO" config url.https://github.com/.insteadOf gh:
+  git -C "$REPO" config url.https://github.com/.pushInsteadOf ghp:
+  git -C "$REPO" -c user.name=t -c user.email=t@example.com commit -q --allow-empty -m 'about the secretword'
+  for c in "git push gh:o/pub HEAD" "git push ghp:o/pub HEAD" "git push github:o/pub HEAD"; do
+    bash_hook "$c"
+    [ "$status" -eq 2 ] || { echo "passed: $c"; false; }
+  done
+}

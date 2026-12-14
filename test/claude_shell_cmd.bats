@@ -155,6 +155,47 @@ sub_dir_is() {
   sub_dir_is "$W/x" "pushd $W/x; (popd); git push"
 }
 
+# subs_are <command> <expected lines>: each git push the command runs, as
+# git_subs prints it, with $W written as W.
+subs_are() {
+  local got
+  got=$(git_subs "$(shell_cmd_read Bash "$1")" "$W" push | sed "s#$W#W#g" | tr '\t' '|')
+  [ "$got" = "$2" ] || { printf 'command: %s\nexpected: %s\ngot: %s\n' "$1" "$2" "$got"; return 1; }
+}
+
+@test "every git push is found, and a push that is not git's own is not one" {
+  W="$BATS_TEST_TMPDIR/w"
+  git init -q "$W"
+  mkdir -p "$W/x"
+  subs_are "git -C x push pub HEAD && git push origin" "W/x|pub HEAD
+W|origin"
+  subs_are "git stash push -m x" ""
+  subs_are "git log --grep push" ""
+  subs_are "git push pub && git stash push -m x" "W|pub"
+  subs_are "cd x; git --no-pager push 2>&1 | tail" "W/x|2>&1"
+}
+
+@test "pushd and popd read -- and -n as bash does" {
+  W="$BATS_TEST_TMPDIR/w"
+  git init -q "$W"
+  mkdir -p "$W/x" "$W/y"
+  sub_dir_is "$W/x" "pushd -- $W/x; git push"
+  sub_dir_is "$W" "pushd -n $W/y; git push"
+  sub_dir_is "$W/y" "pushd -n $W/y; pushd; git push"
+  sub_dir_is "$W/y" "pushd $W/x; pushd -n $W/y; popd; git push"
+  sub_dir_is "$W" "pushd $W/x; pushd -n $W/y; popd -n; popd; popd; git push"
+}
+
+@test "a case pattern's ) does not close a subshell" {
+  W="$BATS_TEST_TMPDIR/w"
+  git init -q "$W"
+  mkdir -p "$W/x"
+  sub_dir_is "$W" "(case a in a) :;; esac; cd $W/x); git push"
+  sub_dir_is "$W/x" "(case a in a) cd $W/x;; b|c) :;; esac; git push)"
+  sub_dir_is "$W/x" "case a in (a) cd $W/x;; esac; git push"
+  sub_dir_is "$W" "(case a in (a) (:) ;; esac; cd $W/x); git push"
+}
+
 # A cd the shell does not run here, or one that leaves every repo, is not
 # followed: the hooks judge cwd rather than nothing.
 @test "a cd in a subshell, a pipeline or another command, or one that fails, keeps cwd" {
