@@ -706,6 +706,7 @@ git_push_remote() {
       repo) repo=$w skip=""; continue ;;
       1) skip=""; continue ;;
     esac
+    if redirect_alone "$w"; then skip=1; continue; fi
     case $w in
       [0-9]*'>'* | [0-9]*'<'* | '>'* | '<'* | '&>'* | '*>'*) ;;
       --repo) skip=repo ;;
@@ -725,6 +726,12 @@ git_push_remote() {
   # Expanded by the shell at run time: a variable, a brace or a glob.
   case $arg in *['$*?[{']*) return 0 ;; esac
   printf '%s\n' "${arg//$'\x1f'/ }"
+}
+
+# redirect_alone <word>: true for a redirect whose target is the next word
+# (> log, 2>> log), so that word is a file, not a remote or refspec.
+redirect_alone() {
+  [[ $1 =~ ^[0-9]*(\>\>?|\<|\>\&|\&\>\>?)$ ]]
 }
 
 # git_push_branches <words after push> <dir>: the local branches that push
@@ -792,6 +799,7 @@ git_push_words() {
   read -ra args <<<"$1"
   for w in ${args[@]+"${args[@]}"}; do
     if [ "$skip" -eq 1 ]; then skip=0; continue; fi
+    if redirect_alone "$w"; then skip=1; continue; fi
     case ${w#+} in
       [0-9]*'>'* | [0-9]*'<'* | '>'* | '<'* | '&>'* | '*>'*) ;;
       --delete | -d) return 1 ;;

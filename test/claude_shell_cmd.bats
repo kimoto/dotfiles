@@ -222,6 +222,10 @@ git|W|origin"
   [ -z "$(git_push_branches "origin +:other" "$W")" ]
   # A glob over other refs may write any branch.
   [ "$(git_push_branches "origin refs/remotes/o/*:refs/heads/*" "$W" | sort | tr '\n' ' ')" = "main other " ]
+  # A redirect's target is a file, not a refspec.
+  [ "$(git_push_branches "origin > /tmp/log" "$W")" = main ]
+  [ "$(git_push_branches "origin 2>> /tmp/log other" "$W")" = other ]
+  [ "$(git_push_remote "> /tmp/log" "$W")" = origin ]
   # A tag glob sends no branch.
   [ -z "$(git_push_branches "origin refs/tags/*" "$W")" ]
 }
