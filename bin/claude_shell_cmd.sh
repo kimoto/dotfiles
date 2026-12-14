@@ -585,7 +585,16 @@ git_subs_run() {
     # timeout's first word is how long, not the command.
     [ "$wrapper" != timeout ] || k=$((k + 1))
   done
-  [ "$k" -lt "$n" ] || return 0
+  if [ "$k" -ge "$n" ]; then
+    # Every word went to the wrappers, so an option value may hold the whole
+    # command (env -S 'git push'), its spaces read as \037: a push in those
+    # words is unsure.
+    for ((k = 1; k < n; k++)); do
+      git_subs_emit '?' "${seg[@]:k}" && return 0
+      git_subs_emit '?' "${seg[k]//$'\037'/ }" "${seg[@]:k+1}" && return 0
+    done
+    return 0
+  fi
   w=${seg[k]}
   [[ $w != */git ]] || w=git
   git_subs_emit "${unsure:+?}" "$w" "${seg[@]:k+1}" || git_subs_unsure $((k + 1))
@@ -717,21 +726,9 @@ git_push_remote() {
 # delete or a tags-only push sends none. A refspec the shell expands at run
 # time is taken for the branch checked out, the push it most often is.
 git_push_branches() {
-  local w skip=0 tags=0 all="" src i
-  local -a args=() words=()
-  read -ra args <<<"$1"
-  for w in ${args[@]+"${args[@]}"}; do
-    if [ "$skip" -eq 1 ]; then skip=0; continue; fi
-    case $w in
-      [0-9]*'>'* | [0-9]*'<'* | '>'* | '<'* | '&>'* | '*>'*) ;;
-      --delete | -d | :*) return 0 ;;
-      --all | --mirror | --branches) all=1 ;;
-      --tags) tags=1 ;;
-      -o | --push-option | --repo | --receive-pack | --exec) skip=1 ;;
-      -*) ;;
-      *) words+=("$w") ;;
-    esac
-  done
+  local tags=0 all="" mirror="" src i
+  local -a words=()
+  git_push_words "$1" || return 0
   # Indexed, not "${words[@]:1}": bash 3.2 calls an empty array unbound.
   for ((i = 1; i < ${#words[@]}; i++)); do
     src=${words[i]#+} src=${src%%:*} src=${src#refs/heads/}
@@ -753,6 +750,48 @@ git_push_branches() {
   if [ "${#words[@]}" -lt 2 ] && [ "$tags" -eq 0 ]; then
     git -C "$2" symbolic-ref --short -q HEAD
   fi
+  return 0
+}
+
+# git_push_tags <words after push> <dir>: the local tags that push sends, as
+# refs/tags/<name>: every refspec whose source is one, or all of them with
+# --tags or --mirror. A delete sends none.
+git_push_tags() {
+  local tags=0 all="" mirror="" src i
+  local -a words=()
+  git_push_words "$1" || return 0
+  if [ "$tags" -eq 1 ] || [ -n "$mirror" ]; then
+    git -C "$2" for-each-ref --format='%(refname)' refs/tags/
+    return 0
+  fi
+  for ((i = 1; i < ${#words[@]}; i++)); do
+    src=${words[i]#+} src=${src%%:*} src=${src#refs/tags/}
+    [ -n "$src" ] || continue
+    git -C "$2" rev-parse -q --verify "refs/tags/$src" >/dev/null && printf 'refs/tags/%s\n' "$src"
+  done
+  return 0
+}
+
+# git_push_words <words after push>: in git_push_branches and git_push_tags,
+# its remote and refspecs into words, and tags, all and mirror set for its
+# options; 1 when it deletes.
+git_push_words() {
+  local w skip=0
+  local -a args=()
+  read -ra args <<<"$1"
+  for w in ${args[@]+"${args[@]}"}; do
+    if [ "$skip" -eq 1 ]; then skip=0; continue; fi
+    case $w in
+      [0-9]*'>'* | [0-9]*'<'* | '>'* | '<'* | '&>'* | '*>'*) ;;
+      --delete | -d | :*) return 1 ;;
+      --mirror) all=1 mirror=1 ;;
+      --all | --branches) all=1 ;;
+      --tags) tags=1 ;;
+      -o | --push-option | --repo | --receive-pack | --exec) skip=1 ;;
+      -*) ;;
+      *) words+=("$w") ;;
+    esac
+  done
   return 0
 }
 

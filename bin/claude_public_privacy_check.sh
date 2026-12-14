@@ -180,11 +180,12 @@ pushed_text() {
         "$(git -C "$proot" remote get-url --all "$r" 2>/dev/null)" ]; then
       not=(--not "--remotes=$r")
     fi
-    # No branch read (a tag, a commit, a ref this cannot place): HEAD.
-    branches=$(git_push_branches "$rest" "$proot")
+    # Tags as they are; branches by name. Neither read (a commit, a ref this
+    # cannot place): HEAD.
+    branches=$(git_push_tags "$rest" "$proot"
+      git_push_branches "$rest" "$proot" | sed 's#^#refs/heads/#')
     [ -n "$branches" ] || branches=HEAD
     while IFS= read -r b; do
-      [ "$b" = HEAD ] || b=refs/heads/$b
       (cd "$proot" && commits_text "$b" ${not[@]+"${not[@]}"}) | section "commits to push" || true
     done <<<"$branches"
   done <<<"$1"

@@ -104,7 +104,7 @@ run_with_home() {
   home_copies ruff python3
   run_with_home
   [ "$status" -eq 0 ]
-  [ "$(readlink "$TMP/home/.local/bin/ruff")" = "$TMP/installs/good/ruff" ]
+  [ "$(readlink "$TMP/home/.local/bin/ruff")" = "$TMP/out/ruff" ]
   [[ "$output" == *"$TMP/home/.local/bin/ruff"* ]]
   [ ! -L "$TMP/opt/ruff" ]
   # A venv's or pyenv's python3 under $HOME is not the toolchain's to replace.

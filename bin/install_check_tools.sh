@@ -180,7 +180,9 @@ for tool in "${tools[@]}"; do
     for exe in "$dir"/*; do
       if [ -f "$exe" ] && [ -x "$exe" ]; then
         as_root ln -sf "$exe" "$bin_dir/${exe##*/}"
-        unshadow "$exe"
+        # Through the link above, so a copy pointed at it follows the next
+        # version mise installs instead of dangling when this one is pruned.
+        unshadow "$bin_dir/${exe##*/}"
       fi
     done
   done

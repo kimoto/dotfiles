@@ -657,3 +657,18 @@ T -X POST -H 'X: secretword'"; do
   bash_hook "git push stray HEAD"
   [ "$status" -eq 2 ]
 }
+
+@test "push: a tag's commits are reviewed, not HEAD's" {
+  mkrepo o/pub
+  visibility o pub public
+  git -C "$REPO" update-ref refs/remotes/origin/main HEAD
+  git -C "$REPO" -c user.name=t -c user.email=t@example.com commit -q --allow-empty -m 'about the secretword'
+  git -C "$REPO" tag v1
+  git -C "$REPO" -c user.name=t -c user.email=t@example.com tag -a -m note v2
+  git -C "$REPO" reset -q --hard HEAD~1
+  for c in "git push origin v1" "git push origin refs/tags/v1" "git push origin v2:refs/tags/v2" \
+    "git push --tags origin"; do
+    bash_hook "$c"
+    [ "$status" -eq 2 ] || { echo "not judged: $c"; false; }
+  done
+}
