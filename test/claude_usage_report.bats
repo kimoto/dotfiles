@@ -59,6 +59,7 @@ attrs() {
   grep -qx 'https://receiver.example/v1/logs' "$SENT.args"
   ! grep -q tok123 "$SENT.args"
   grep -q 'Authorization: Bearer tok123' "$SENT.stdin"
+  grep -q 'x-ingest-key: tok123' "$SENT.stdin"
   a=$(attrs)
   [ "$(jq -r '."event.name"' <<<"$a")" = usage_reading ]
   [ "$(jq -r '."usage.seven_day_pct"' <<<"$a")" = 59.4 ]

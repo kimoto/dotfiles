@@ -68,7 +68,8 @@ body=$(jq -cn --argjson i "$info" --arg t "$(date +%s)000000000" '
       + win("seven_day") + win("five_hour"))}]}]}]}') || exit 0
 
 # --max-time 5: a receiver that hangs must not hold the probe open.
-printf 'header = "Authorization: Bearer %s"\n' "$token" |
+# x-ingest-key as well, for the same reason as claude_telemetry_lib.sh.
+printf 'header = "Authorization: Bearer %s"\nheader = "x-ingest-key: %s"\n' "$token" "$token" |
   curl -sS -o /dev/null --max-time 5 -K - -H 'content-type: application/json' \
     --data-binary "$body" "$endpoint" >/dev/null 2>&1
 exit 0

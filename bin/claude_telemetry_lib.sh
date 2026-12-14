@@ -33,7 +33,9 @@ telemetry_send() {
         + (if $id == "" then [] else [kv("session.id"; $id)] end))}]}]}]}' --args "$@") || return 0
 
   # --max-time 5: a receiver that hangs must not leave sends piling up.
-  (printf 'header = "Authorization: Bearer %s"\n' "$token" |
+  # The key rides in x-ingest-key too: through a cloud environment that holds a network secret
+  # for the receiver, the sender's own Authorization does not arrive.
+  (printf 'header = "Authorization: Bearer %s"\nheader = "x-ingest-key: %s"\n' "$token" "$token" |
     curl -sS -o /dev/null --max-time 5 -K - -H 'content-type: application/json' \
       --data-binary "$body" "$endpoint") </dev/null >/dev/null 2>&1 &
   return 0

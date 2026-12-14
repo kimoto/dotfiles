@@ -42,6 +42,7 @@ report() {
   grep -qx 'https://receiver.example/v1/logs' "$SENT.args"
   ! grep -q tok123 "$SENT.args"
   grep -q 'Authorization: Bearer tok123' "$SENT.stdin"
+  grep -q 'x-ingest-key: tok123' "$SENT.stdin"
   body=$(grep '^{' "$SENT.args")
   attrs=$(jq -c '[.resourceLogs[0].scopeLogs[0].logRecords[0].attributes[]
     | {(.key): .value.stringValue}] | add' <<<"$body")
