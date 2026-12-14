@@ -11,3 +11,9 @@ setup() {
     [ "$status" -eq 0 ]
     [ "$output" = "ok" ]
 }
+
+@test "curtain extras: every opt-in rule holds" {
+    run luajit test/curtain_extras_test.lua
+    [ "$status" -eq 0 ]
+    [ "$output" = "ok" ]
+}

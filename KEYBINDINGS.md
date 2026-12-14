@@ -97,6 +97,7 @@ Source:
 | Caps Lock+T | Set the end from the keyboard (Caps Lock is the Hyper key, ⌃⌥⇧⌘): type minutes (25) or a time (1230, 945), arrows and Enter; empty, it offers 2–25 minutes (the ⏳ menu's 分か時刻を打つ…). After a ⏳ menu click it says this key for 2 seconds, until the key has been used 5 times (`hammerspoon/nudge.lua`). A launcher such as Raycast opens the same picker with the link `hammerspoon://curtain`. Neither works while the curtain is up |
 | Caps Lock+Enter | The work is done before the curtain (Mac): the end you chose, or a paused one, is removed and logged as done with how early it was (also in the ⏳ menu as 終わった) |
 | ⌃⌥⌘F | Start or end focus, which dims every app but the one in front until the end time (also in the ⏳ menu); needs an end time set |
+| peekKey (opt-in, e.g. Caps Lock+R) | Show the time left beside the pointer for 4 seconds (Mac). Off unless `peekKey` is set in `~/.hammerspoon.local` |
 
 ## AI guide overlays (Mac only)
 

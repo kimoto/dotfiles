@@ -26,6 +26,8 @@ obj.license = "MIT - https://opensource.org/licenses/MIT"
 local HERE = debug.getinfo(1, "S").source:match("^@(.*)/[^/]*$")
 local L = dofile(HERE .. "/logic.lua")
 obj.logic = L
+local X = dofile(HERE .. "/extras.lua")
+obj.extras = X
 
 -- Settings. Each one can be changed before start().
 -- Where the end time, the log and the files below live. Kept across reloads and restarts.
@@ -61,6 +63,19 @@ obj.holdAuto = true
 -- How dark focus makes the apps it does not keep in the light: dim enough to stop reading them, not
 -- a curtain, which stays the only thing that stops work.
 obj.focusDim = 0.92
+
+-- Opt-in additions (rules in extras.lua). Each stays off until set, so a machine that only loads the
+-- Spoon keeps the plain curtain.
+-- Seconds of use with no end declared before the curtain sets one extras.OPEN_WARN ahead, as "open":
+-- it asks how long this goes on. nil: off.
+obj.openAfter = nil
+-- function(stop), just after an open end is set: an extension that dresses it up goes here.
+-- Its errors are caught.
+obj.onOpen = nil
+-- Shares of the whole end at which the meter beside the pointer also flashes, e.g. { 0.5, 0.25, 0.1 }.
+obj.shareMarks = nil
+-- { mods, key }: a hotkey that shows the time left beside the pointer for a moment.
+obj.peekKey = nil
 
 local JST_FALLBACK = 9 * 3600
 local ESC = hs.keycodes.map["escape"]
@@ -226,7 +241,9 @@ function obj:tooSoon(shownFor, name)
 end
 
 -- Whether a number key alone goes on now, with no Esc hold first.
-function obj:quick() return not L.needs_hold(self.s.lifts, L.auto_from(self.s.from), self.holdAuto) end
+function obj:quick()
+   return not X.open_needs_hold(self.s.from, L.needs_hold(self.s.lifts, L.auto_from(self.s.from), self.holdAuto))
+end
 
 -- The line under the end: the choices, or the Esc hold that comes first (logic.hint_line).
 function obj:hint()
@@ -821,7 +838,10 @@ function obj:pointerHint(now, deadline)
    local left = deadline - now
    if s.shown or s.paused then self:dropHint(); return end
    if not self.hintMarks or self.hintMarks.deadline ~= deadline then self.hintMarks = { deadline = deadline } end
-   local mark = L.hint_due(left, self.hintMarks)
+   -- A polled end was set whenever the poll got to it, so its set_at says nothing about the span.
+   local span = (s.set_at and not self:isPolled(s.from or "")) and (deadline - s.set_at) or nil
+   local mark = X.share_due(left, span, self.hintMarks, L.HINT_LATE_SECONDS, self.shareMarks)
+      or L.hint_due(left, self.hintMarks)
    if mark and self:pointerMode() == "marks" and mark > L.POINTER_LAST_SECONDS then
       self.hintMarks[mark] = true
       self.flashUntil = now + HINT_SECONDS
@@ -967,6 +987,7 @@ function obj:step()
    if s.paused and now - s.paused_at >= L.STALE_SECONDS then self:dropPause("stale") end
    self:refreshMenu()
    if self.onStep then self.onStep(now) end
+   self:checkOpen(now)
    self:checkDaily(now)
    local a = L.decide(s, os.time(), hs.host.idleTime())
    if a == "show" then self:show()
@@ -993,6 +1014,52 @@ if not nudgeOk then nudge = nil end
 local NUDGE_TIME, NUDGE_FOCUS, NUDGE_DONE = "curtain.time", "curtain.focus", "curtain.done"
 -- Done before the curtain comes, so an end that held is counted then, not only at the next curtain.
 local DONE_MODS, DONE_LETTER, DONE_KEY = { "ctrl", "alt", "shift", "cmd" }, "return", "Caps Lock+Enter"
+
+-- Use with no end declared (openAfter): the count survives a reload through stateDir/open-since.
+function obj:saveOpen(now)
+   if not self.openSince then
+      if self.openSaved ~= 0 then os.remove(path(self, "open-since")); self.openSaved = 0 end
+      return
+   end
+   if now - self.openSaved < 60 then return end
+   self:ensureState()
+   local f = io.open(path(self, "open-since"), "w")
+   if f then f:write(self.openSince .. " " .. now .. "\n"); f:close(); self.openSaved = now end
+end
+
+function obj:checkOpen(now)
+   if not self.openAfter then return end
+   local s, before, stop = self.s, self.openSince, nil
+   -- A gap in the ticks is a Mac that slept, which leaves the idle time near 0 on waking: start again.
+   -- A paused end is a decision too, kept for later.
+   if s.paused or (self.openSeen and now - self.openSeen >= X.OPEN_IDLE) then self.openSince = nil end
+   self.openSeen = now
+   if s.paused then self:saveOpen(now); return end
+   self.openSince, stop = X.open_step(self.openSince, s.deadline, s.from, now, hs.host.idleTime(), self:busy(),
+                                      self.openAfter)
+   if self.openSince ~= before then self.openSaved = self.openSince and 0 or self.openSaved end
+   self:saveOpen(now)
+   if not stop then return end
+   self:setDeadline(stop, "open")
+   if not self.onOpen then
+      hs.alert.show("終わりを決めずに続けています。" .. self:clock(stop) .. " に幕（" .. TIME_KEY .. " で決め直す）", 4)
+      return
+   end
+   local ok, err = pcall(self.onOpen, stop)
+   if not ok then print("Curtain onOpen: " .. tostring(err)) end
+end
+
+-- peekKey: the meter beside the pointer for a moment, as at its marks. Logged, so it can be seen
+-- whether the key is used.
+local PEEK_SECONDS = 4
+function obj:peek()
+   local s = self.s
+   if s.shown or (s.deadline and s.deadline <= os.time()) then hs.alert.show("幕の時刻を過ぎています", 2); return end
+   if s.paused then hs.alert.show("一時停止中（残り " .. L.left(0, s.paused) .. "）", 2); return end
+   if not s.deadline then hs.alert.show("終わりは決まっていません（" .. TIME_KEY .. " で決める）", 2); return end
+   self.flashUntil = os.time() + PEEK_SECONDS
+   self:log("peek", self:clock(s.deadline))
+end
 
 function obj:focusCuts()
    local wins = {}
@@ -1258,10 +1325,10 @@ function obj:keyItem(label, key, item, what)
    return item
 end
 
+local BUILTIN_LABELS = { daily = "・毎日の終わり", open = "・時間未定" }
 function obj:menuItems()
    local s, now = self.s, os.time()
-   local label = s.from == "daily" and "・毎日の終わり"
-      or self.fromLabels[s.from or ""] or ""
+   local label = self.fromLabels[s.from or ""] or BUILTIN_LABELS[s.from or ""] or ""
    local m = {}
    if s.deadline then
       table.insert(m, self:keyItem("終わり " .. self:clock(s.deadline)
@@ -1414,6 +1481,10 @@ function obj:start()
    self:trimLog()
    self:loadDeadline()
    self:loadPaused()
+   self.openSince, self.openSaved = X.open_resume(readLine(path(self, "open-since")), os.time()), 0
+   if self.peekKey then
+      self.peekHotkey = hs.hotkey.bind(self.peekKey[1], self.peekKey[2], function() self:peek() end)
+   end
    self:log("load", self.s.deadline and (self:clock(self.s.deadline) .. " " .. (self.s.from or "chosen")) or "")
    self:refreshMenu()
    -- Every 15 seconds: the curtain may come up up to that late, which is fine for an end time.
@@ -1450,6 +1521,7 @@ function obj:stop()
    if self.focusKey then self.focusKey:delete(); self.focusKey = nil end
    if self.timeKey then self.timeKey:delete(); self.timeKey = nil end
    if self.doneKey then self.doneKey:delete(); self.doneKey = nil end
+   if self.peekHotkey then self.peekHotkey:delete(); self.peekHotkey = nil end
    if hs.urlevent and hs.urlevent.bind then hs.urlevent.bind("curtain", nil) end
    if self.chooser then self.chooser:delete(); self.chooser = nil end
    return self
