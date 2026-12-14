@@ -42,6 +42,7 @@ report() {
   grep -qx 'https://receiver.example/v1/logs' "$SENT.args"
   ! grep -q tok123 "$SENT.args"
   grep -q 'Authorization: Bearer tok123' "$SENT.stdin"
+  grep -q 'x-ingest-key: tok123' "$SENT.stdin"
   body=$(grep '^{' "$SENT.args")
   attrs=$(jq -c '[.resourceLogs[0].scopeLogs[0].logRecords[0].attributes[]
     | {(.key): .value.stringValue}] | add' <<<"$body")
@@ -104,4 +105,13 @@ report() {
   [[ "$output" == *deny* ]]
   for _ in 1 2 3 4 5 6 7 8 9 10; do [ -e "$SENT.args" ] && break; sleep 0.1; done
   grep -q '"push_unreviewed"' "$SENT.args"
+}
+
+# The token is written into a curl config line, so a quote, a backslash or a
+# line break in it would break that line; such a token is not sent at all.
+@test "a token that would break the curl config line is not sent" {
+  export TELEMETRY_INGEST_TOKEN='to"k\\1'
+  report review_gate pr_text
+  [ "$status" -eq 0 ]
+  [ ! -e "$SENT.stdin" ]
 }

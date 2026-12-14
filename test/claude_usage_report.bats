@@ -59,6 +59,7 @@ attrs() {
   grep -qx 'https://receiver.example/v1/logs' "$SENT.args"
   ! grep -q tok123 "$SENT.args"
   grep -q 'Authorization: Bearer tok123' "$SENT.stdin"
+  grep -q 'x-ingest-key: tok123' "$SENT.stdin"
   a=$(attrs)
   [ "$(jq -r '."event.name"' <<<"$a")" = usage_reading ]
   [ "$(jq -r '."usage.seven_day_pct"' <<<"$a")" = 59.4 ]
@@ -153,4 +154,13 @@ reading_ago() {
   run "$REPORT"
   [ "$status" -eq 0 ]
   [ ! -e "$SENT.claude-args" ]
+}
+
+# The token is written into a curl config line, so a quote, a backslash or a
+# line break in it would break that line; such a token is not sent at all.
+@test "a token that would break the curl config line is not sent" {
+  export TELEMETRY_INGEST_TOKEN='to"k\\1'
+  run "$REPORT"
+  [ "$status" -eq 0 ]
+  [ ! -e "$SENT.stdin" ]
 }

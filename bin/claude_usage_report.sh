@@ -31,6 +31,8 @@ endpoint=""
 [ -n "$token" ] && [ -z "${TELEMETRY_URL:-}" ] && [ -n "${OTEL_EXPORTER_OTLP_LOGS_ENDPOINT:-}" ] &&
   echo "$0: TELEMETRY_URL is not set, so nothing is sent (OTEL_EXPORTER_OTLP_LOGS_ENDPOINT is not used)" >&2
 [ -n "$token" ] && [[ $endpoint == https://* ]] || exit 0
+# The token is written into a curl config line, where a quote, a backslash or a line break would break it.
+[[ $token != *[\"\\$'\n\r']* ]] || exit 0
 for c in claude jq curl; do command -v "$c" >/dev/null 2>&1 || exit 0; done
 
 # Once an hour, across all of the 50 to 85 session starts a day. Where the receiver
@@ -68,7 +70,8 @@ body=$(jq -cn --argjson i "$info" --arg t "$(date +%s)000000000" '
       + win("seven_day") + win("five_hour"))}]}]}]}') || exit 0
 
 # --max-time 5: a receiver that hangs must not hold the probe open.
-printf 'header = "Authorization: Bearer %s"\n' "$token" |
+# x-ingest-key as well, for the same reason as claude_telemetry_lib.sh.
+printf 'header = "Authorization: Bearer %s"\nheader = "x-ingest-key: %s"\n' "$token" "$token" |
   curl -sS -o /dev/null --max-time 5 -K - -H 'content-type: application/json' \
     --data-binary "$body" "$endpoint" >/dev/null 2>&1
 exit 0
