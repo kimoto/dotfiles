@@ -78,6 +78,23 @@ run_install() {
   [ ! -e "$TMP/out/good-tool" ]
 }
 
+# A cloud image may ship its own copy of a pinned tool (uv tool install ruff)
+# in a per-user bin dir ahead of the links on PATH; lefthook would then run
+# that copy, and disagree with CI on files nobody touched.
+@test "a per-user copy ahead on PATH is pointed at the pinned tool, a system one is left" {
+  mise_stub 0
+  mkdir -p "$TMP/home/.local/bin" "$TMP/opt"
+  printf '#!/bin/sh\necho image\n' >"$TMP/home/.local/bin/good-tool"
+  printf '#!/bin/sh\necho system\n' >"$TMP/opt/good-tool"
+  chmod +x "$TMP/home/.local/bin/good-tool" "$TMP/opt/good-tool"
+  run env CHECK_TOOLS_BIN_DIR="$TMP/out" HOME="$TMP/home" MISE_VERSION="$STUB_PIN" \
+    PATH="$TMP/home/.local/bin:$TMP/opt:$TMP/out:$TMP/sysbin" "$REPO_ROOT/bin/install_check_tools.sh"
+  [ "$status" -eq 0 ]
+  [ "$(readlink "$TMP/home/.local/bin/good-tool")" = "$TMP/installs/good/good-tool" ]
+  [[ "$output" == *"$TMP/home/.local/bin/good-tool"* ]]
+  [ ! -L "$TMP/opt/good-tool" ]
+}
+
 # An apt-get that records each call, so a test can see where it was told to
 # keep the .debs it downloads.
 apt_stub() {

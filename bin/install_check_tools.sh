@@ -140,6 +140,23 @@ mise install --locked "${tools[@]}" || failed=1
 # extras (an arch-suffixed copy of a binary, uv's uvx).
 # CHECK_TOOLS_BIN_DIR exists for the tests, which cannot write /usr/local/bin.
 bin_dir="${CHECK_TOOLS_BIN_DIR:-/usr/local/bin}"
+
+# unshadow <exe>: a copy of the same name under $HOME that PATH may find
+# before the link links to exe instead. A cloud image installs its own ruff
+# and uv there (uv tool install), and lefthook running that copy disagreed
+# with CI on files nobody touched. A copy outside $HOME is the host's to keep;
+# a mise shim already runs the pinned one.
+unshadow() {
+  local found real
+  [ -n "${HOME:-}" ] || return 0
+  real=$(readlink -f "$1")
+  while IFS= read -r found; do
+    case $found in "$HOME"/*) ;; *) continue ;; esac
+    case $(readlink -f "$found") in "$real" | */mise) continue ;; esac
+    ln -snf "$1" "$found" && echo "[check-tools] $found now runs the pinned ${1##*/}"
+  done < <(type -ap "${1##*/}")
+}
+
 for tool in "${tools[@]}"; do
   # A tool the install above skipped may have no bin path to report; it is
   # already counted in $failed.
@@ -147,6 +164,7 @@ for tool in "${tools[@]}"; do
     for exe in "$dir"/*; do
       if [ -f "$exe" ] && [ -x "$exe" ]; then
         as_root ln -sf "$exe" "$bin_dir/${exe##*/}"
+        unshadow "$exe"
       fi
     done
   done
