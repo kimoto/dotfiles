@@ -480,8 +480,11 @@ walk() {
 # words after <sub>. A git <sub> is one at the start of a command, after
 # assignments, a command that runs the rest (timeout, env, sudo, ...) and
 # git's own options (SHELL_CMD_GIT_OPTS), so git stash push is not a push.
-# One this cannot place so (after another command, or where a quoted case
-# left the reading in a pattern) prints ? for git, for the caller to judge.
+# One this cannot place so prints ? for git, for the caller to judge: after
+# another command, where a quoted case left the reading in a pattern, run in
+# another directory (env -C, sudo -D) or as another user (sudo, doas, whose
+# git hooks are not these), or with git's config or repo set for it (-c,
+# --config-env, --git-dir, --work-tree).
 # The directory follows each cd, pushd and popd before it that runs in git's
 # own shell, then each -C among git's own options, each taken from the one
 # before. A ( ... ) is a subshell: what moves inside it stays inside; a case
@@ -559,17 +562,21 @@ git_subs_run() {
     dir_move "${seg[0]}" ${args[@]+"${args[@]}"}
     return 0
   fi
-  local k=0 n=${#seg[@]} wrapper
+  local k=0 n=${#seg[@]} wrapper unsure=""
   # Skipped before the command: assignments, and each command that runs the
   # rest of its words, with its options and the values they take.
   while [ "$k" -lt "$n" ]; do
     case ${seg[k]} in
       [A-Za-z_]*=*) k=$((k + 1)); continue ;;
-      command | nohup | exec | time | sudo | doas | env | nice | timeout | stdbuf) wrapper=${seg[k]} ;;
+      sudo | doas) wrapper=${seg[k]} unsure=1 ;;
+      command | nohup | exec | time | env | nice | timeout | stdbuf) wrapper=${seg[k]} ;;
       *) break ;;
     esac
     k=$((k + 1))
     while [ "$k" -lt "$n" ] && [[ ${seg[k]} == -* ]]; do
+      case $wrapper:${seg[k]} in
+        env:-C | env:--chdir*) unsure=1 ;;
+      esac
       case $wrapper:${seg[k]} in
         sudo:-[ughpCDrtUT] | exec:-a | nice:-n | timeout:-[sk] | env:-[uCS] | stdbuf:-[ioe]) k=$((k + 1)) ;;
       esac
@@ -581,7 +588,7 @@ git_subs_run() {
   [ "$k" -lt "$n" ] || return 0
   w=${seg[k]}
   [[ $w != */git ]] || w=git
-  git_subs_emit git "$w" "${seg[@]:k+1}" || git_subs_unsure $((k + 1))
+  git_subs_emit "${unsure:+?}" "$w" "${seg[@]:k+1}" || git_subs_unsure $((k + 1))
 }
 
 # git_subs_unsure <from>: in git_subs, a git <sub> in seg at or after word
@@ -596,9 +603,10 @@ git_subs_unsure() {
 }
 
 # git_subs_emit <kind> <words...>: in git_subs, print the words' git <sub>
-# as kind, where it runs and what follows it; 1 when they are none.
+# as kind (git when empty, ? when git's options set its config or repo),
+# where it runs and what follows it; 1 when they are none.
 git_subs_emit() {
-  local kind=$1 s rest gdir w skip=""
+  local kind=${1:-git} s rest gdir w skip=""
   local -a ws=()
   shift
   s="$*"
@@ -611,7 +619,12 @@ git_subs_emit() {
       C) gdir=$(walk "$gdir" "$w") skip="" ; continue ;;
       c) skip="" ; continue ;;
     esac
-    case $w in -C) skip=C ;; -c | --config-env | --exec-path | --git-dir | --work-tree | --namespace) skip=c ;; esac
+    case $w in
+      -C) skip=C ;;
+      -c | --config-env | --git-dir | --work-tree) skip=c kind='?' ;;
+      -c* | --config-env=* | --git-dir=* | --work-tree=*) kind='?' ;;
+      --exec-path | --namespace) skip=c ;;
+    esac
   done
   printf '%s\t%s\t%s\n' "$kind" "${gdir:-.}" "$rest"
 }
@@ -704,7 +717,7 @@ git_push_remote() {
 # delete or a tags-only push sends none. A refspec the shell expands at run
 # time is taken for the branch checked out, the push it most often is.
 git_push_branches() {
-  local w skip=0 tags=0 src i
+  local w skip=0 tags=0 all="" src i
   local -a args=() words=()
   read -ra args <<<"$1"
   for w in ${args[@]+"${args[@]}"}; do
@@ -712,6 +725,7 @@ git_push_branches() {
     case $w in
       [0-9]*'>'* | [0-9]*'<'* | '>'* | '<'* | '&>'* | '*>'*) ;;
       --delete | -d | :*) return 0 ;;
+      --all | --mirror | --branches) all=1 ;;
       --tags) tags=1 ;;
       -o | --push-option | --repo | --receive-pack | --exec) skip=1 ;;
       -*) ;;
@@ -721,7 +735,16 @@ git_push_branches() {
   # Indexed, not "${words[@]:1}": bash 3.2 calls an empty array unbound.
   for ((i = 1; i < ${#words[@]}; i++)); do
     src=${words[i]#+} src=${src%%:*} src=${src#refs/heads/}
-    if [ -z "$src" ] || [ "$src" = HEAD ] || [[ $src == *'$'* ]]; then
+    case $src in *'*'*) all=1 ;; esac
+  done
+  # Every branch: --all and its kin, or a refspec with a glob.
+  if [ -n "$all" ]; then
+    git -C "$2" for-each-ref --format='%(refname:short)' refs/heads/
+    return 0
+  fi
+  for ((i = 1; i < ${#words[@]}; i++)); do
+    src=${words[i]#+} src=${src%%:*} src=${src#refs/heads/}
+    if [ -z "$src" ] || [ "$src" = HEAD ] || [ "$src" = @ ] || [[ $src == *'$'* ]]; then
       git -C "$2" symbolic-ref --short -q HEAD
     elif git -C "$2" rev-parse -q --verify "refs/heads/$src" >/dev/null; then
       printf '%s\n' "$src"

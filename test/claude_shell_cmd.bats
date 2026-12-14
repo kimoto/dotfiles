@@ -182,13 +182,31 @@ git|W|origin"
   git init -q "$W"
   for c in "timeout 60 git push pub" "timeout -s KILL 1m git push pub" "command git push pub" \
     "env X=1 git push pub" "env -u X git push pub" "time git push pub" "nohup git push pub &" \
-    "exec git push pub" "sudo -u me git push pub" "/usr/bin/git push pub" "nice -n 5 git push pub"; do
+    "exec git push pub" "/usr/bin/git push pub" "nice -n 5 git push pub"; do
     subs_are "$c" "git|W|pub"
   done
   subs_are "xargs -n1 git push pub" "?|W|pub"
+  # Another directory, or another user whose hooks these are not, or git's
+  # config changed for this one push: where it goes is not read here.
+  for c in "env -C x git push pub" "env --chdir=x git push pub" "sudo git push pub" "sudo -u me git push pub" \
+    "doas git push pub" "sudo -D x git push pub" "git -c a.b=c push pub" "git --git-dir=x push pub" \
+    "git --config-env=a.b=V push pub"; do
+    subs_are "$c" "?|W|pub"
+  done
   subs_are "'case' x; git push pub" "?|W|pub"
   subs_are "\\case x; git push pub" "?|W|pub"
   subs_are "echo git stash push" ""
+}
+
+@test "a push of every branch, a glob or @ names the branches it sends" {
+  W="$BATS_TEST_TMPDIR/w"
+  git init -q -b main "$W"
+  git -C "$W" -c user.name=t -c user.email=t@example.com commit -q --allow-empty -m x
+  git -C "$W" branch other
+  for w in "--all" "--mirror" "--branches" "origin refs/heads/*:refs/heads/*" "origin *"; do
+    [ "$(git_push_branches "$w" "$W" | sort | tr '\n' ' ')" = "main other " ] || { echo "read: $w"; false; }
+  done
+  [ "$(git_push_branches "origin @" "$W")" = main ]
 }
 
 @test "a push remote the shell expands is unknown" {

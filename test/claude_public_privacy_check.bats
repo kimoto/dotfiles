@@ -627,3 +627,33 @@ T -X POST -H 'X: secretword'"; do
   bash_hook "git push pub feature"
   [ "$status" -eq 2 ]
 }
+
+@test "push: one the hook cannot place is judged even in no repo and with no words after it" {
+  mkrepo o/priv
+  mkdir -p "$TMP/plain"
+  hook "$(jq -nc --arg d "$TMP/plain" --arg c 'ls | xargs -I% git -C % push' \
+    '{tool_name: "Bash", cwd: $d, tool_input: {command: $c}}')"
+  [ -e "$ASKED" ]
+}
+
+@test "push: config set for the push, a push URL apart from fetch, or a bare name no remote has is judged" {
+  mkrepo o/priv
+  visibility o priv private
+  visibility o pub public
+  git -C "$REPO" remote add pub https://github.com/o/pub.git
+  git -C "$REPO" -c user.name=t -c user.email=t@example.com commit -q --allow-empty -m 'about the secretword'
+  bash_hook "git -c branch.$(git -C "$REPO" symbolic-ref --short HEAD).pushRemote=pub push"
+  [ "$status" -eq 2 ]
+  bash_hook "sudo git push origin HEAD"
+  [ "$status" -eq 2 ]
+  # Fetched from a private URL, pushed to a public one: what the tracking
+  # refs show is fetch's, not the push URL's.
+  git -C "$REPO" remote add mine https://github.com/o/priv.git
+  git -C "$REPO" remote set-url --push mine https://github.com/o/pub.git
+  git -C "$REPO" update-ref refs/remotes/mine/main HEAD
+  bash_hook "git push mine HEAD"
+  [ "$status" -eq 2 ]
+  mkdir "$REPO/stray"
+  bash_hook "git push stray HEAD"
+  [ "$status" -eq 2 ]
+}

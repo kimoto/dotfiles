@@ -127,10 +127,16 @@ gh_write_targets() {
 # push_urls <root> <remote>: each URL git pushes to for a remote's name;
 # for a URL or a path typed in its place, that, as git first rewrites it by
 # the longest url.<base>.pushInsteadOf it starts with, else by insteadOf.
-# Nothing for a name no remote has: it may be one the command adds.
+# Nothing for a word that is neither: a bare name no remote has may be one
+# the command adds. A path is one that says so (/, ./, ../) or a name with a
+# / that exists from <dir>, where the push runs.
 push_urls() {
   git -C "$1" remote get-url --push --all "$2" 2>/dev/null && return
-  case $2 in */* | *:*) ;; *) [ -e "$1/$2" ] || return 0 ;; esac
+  case $2 in
+    *:* | /* | ./* | ../*) ;;
+    */*) [ -e "$3/$2" ] || return 0 ;;
+    *) return 0 ;;
+  esac
   local key k v best base
   for key in pushinsteadof insteadof; do
     best="" base=""
@@ -142,14 +148,14 @@ push_urls() {
   printf '%s\n' "$2"
 }
 
-# push_targets <root> <remote>: "owner repo" of each repo a push sends to;
-# "? ?", which counts as public, where the hook cannot place it: a remote the
-# shell picks at run time or no config names, or a URL that names GitHub in
-# a shape owner_repo cannot read.
+# push_targets <root> <remote> <dir>: "owner repo" of each repo a push sends
+# to; "? ?", which counts as public, where the hook cannot place it: a remote
+# the shell picks at run time or no config names, or a URL that names GitHub
+# in a shape owner_repo cannot read.
 push_targets() {
   local urls url t
   [ -n "$1" ] && [ -n "$2" ] || { echo '? ?'; return; }
-  urls=$(push_urls "$1" "$2")
+  urls=$(push_urls "$1" "$2" "$3")
   [ -n "$urls" ] || { echo '? ?'; return; }
   while IFS= read -r url; do
     t=$(owner_repo "$url")
@@ -160,14 +166,18 @@ push_targets() {
 
 # pushed_text <pushes>: for each push (see collect), the commits of each
 # branch it sends that the remote's tracking refs do not show it has; all of
-# the branch when it has none, as with a remote never fetched or a URL.
+# the branch when it has none, as with a remote never fetched or a URL, or
+# when it pushes somewhere other than it fetches from, which is what those
+# refs track.
 pushed_text() {
-  local proot r rest b branches
+  local pkind proot r rest pdir b branches
   local -a not=()
-  while IFS=$'\x1c' read -r proot r rest; do
+  while IFS=$'\x1c' read -r pkind proot r rest pdir; do
     [ -n "$proot" ] || continue
     not=()
-    if [ -n "$r" ] && [ -n "$(git -C "$proot" for-each-ref --count=1 --format=x "refs/remotes/$r/")" ]; then
+    if [ -n "$r" ] && [ -n "$(git -C "$proot" for-each-ref --count=1 --format=x "refs/remotes/$r/")" ] &&
+      [ "$(git -C "$proot" remote get-url --push --all "$r" 2>/dev/null)" = \
+        "$(git -C "$proot" remote get-url --all "$r" 2>/dev/null)" ]; then
       not=(--not "--remotes=$r")
     fi
     # No branch read (a tag, a commit, a ref this cannot place): HEAD.
@@ -227,20 +237,20 @@ collect() {
   [ -n "$kind" ] || exit 0
 
   # pushes: a line for each push in the command, which may leave from
-  # different repos to different remotes: its repo, its remote, and its words
-  # after push, apart by \x1c. The repo is empty where it runs in none; the
-  # remote is empty where git_subs is unsure of the push, the shell picks it
-  # at run time, or the command can change where it goes (git's own config,
-  # or another repo for it). Those are judged, and not left to git's hook.
+  # different repos to different remotes: git or ? (git_subs), its repo, its
+  # remote, its words after push and its directory, apart by \x1c. The repo
+  # is empty where it runs in none; the remote is empty where git_subs is
+  # unsure of the push, the shell picks it at run time, or the command sets
+  # git's config or repo in its environment. Those are judged, and not left
+  # to git's hook.
   local pushes="" pkind pdir prest proot r overridden=""
-  grep -qiE '(^|[[:space:]])(-c[[:space:]]*(remote|url)\.|--config-env|--git-dir|--work-tree)|GIT_(CONFIG|DIR)' \
-    <<<"$cmd" && overridden=1
+  grep -qE 'GIT_(CONFIG|DIR)' <<<"$cmd" && overridden=1
   while IFS=$'\t' read -r pkind pdir prest; do
     proot=$(git -C "$pdir" rev-parse --show-toplevel 2>/dev/null)
     [ -n "$proot" ] || [ "$pkind" = '?' ] || continue
     r=""
     [ -n "$overridden" ] || [ "$pkind" = '?' ] || r=$(git_push_remote "$prest" "$proot")
-    pushes+="$proot"$'\x1c'"$r"$'\x1c'"$prest"$'\n'
+    pushes+="$pkind"$'\x1c'"$proot"$'\x1c'"$r"$'\x1c'"$prest"$'\x1c'"$pdir"$'\n'
   done < <(git_subs "$cmd" "${cwd:-.}" push)
 
   # A commit is judged in its own repo, even when a push elsewhere follows.
@@ -265,8 +275,8 @@ collect() {
     fi
     if [ -n "$pushes" ]; then
       git_skips_hooks "$cmd" push && judge_here=1
-      while IFS=$'\x1c' read -r proot r prest; do
-        [ -n "$proot$r$prest" ] || continue
+      while IFS=$'\x1c' read -r pkind proot r prest pdir; do
+        [ -n "$pkind" ] || continue
         [ -n "$proot" ] && [ -n "$r" ] && git_config_hook_runs "$proot" git_hook_claude_privacy.sh pre-push enabled ||
           judge_here=1
       done <<<"$pushes"
@@ -278,8 +288,8 @@ collect() {
   if [ "$kind" != push ] && [ -n "$root" ]; then
     target=$(owner_repo "$(git -C "$root" remote get-url origin 2>/dev/null)")
   fi
-  while IFS=$'\x1c' read -r proot r prest; do
-    [ -z "$proot$r$prest" ] || target+=$'\n'$(push_targets "$proot" "$r")
+  while IFS=$'\x1c' read -r pkind proot r prest pdir; do
+    [ -z "$pkind" ] || target+=$'\n'$(push_targets "$proot" "$r" "$pdir")
   done <<<"$pushes"
   [ "$kind" != gh ] || target=$(gh_write_targets "$cmd" "$target")
   local public=""
