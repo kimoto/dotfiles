@@ -494,3 +494,37 @@ T -X POST -H 'X: secretword'"; do
   hook "$(jq -nc --arg d "$REPO" --arg c "$c" '{tool_name: "Bash", cwd: $d, tool_input: {command: $c}}')"
   [ "$status" -eq 2 ]
 }
+
+# A push is judged by the repo it goes to, which git picks: the remote typed,
+# a URL, or the branch's push remote; not always origin.
+@test "push: a push to another remote is judged by that remote" {
+  mkrepo o/priv
+  visibility o priv private
+  visibility o pub public
+  git -C "$REPO" remote add pub https://github.com/o/pub.git
+  git -C "$REPO" -c user.name=t -c user.email=t@example.com commit -q --allow-empty -m 'about the secretword'
+  for c in "git push pub HEAD" "git push --repo=pub" "git push -o ci.skip pub" \
+    "git push https://github.com/o/pub.git HEAD" "git commit --allow-empty -m x && git push pub" \
+    "git push \"\$REMOTE\" HEAD"; do
+    rm -f "$ASKED"
+    bash_hook "$c"
+    [ "$status" -eq 2 ] || { echo "passed: $c"; false; }
+  done
+  git -C "$REPO" config remote.pushDefault pub
+  bash_hook "git push"
+  [ "$status" -eq 2 ]
+}
+
+@test "push: a push from a public checkout to a private remote is not judged" {
+  mkrepo o/pub
+  visibility o pub public
+  visibility o priv private
+  git -C "$REPO" remote add mine https://github.com/o/priv.git
+  git -C "$REPO" -c user.name=t -c user.email=t@example.com commit -q --allow-empty -m 'about the secretword'
+  bash_hook "git push mine HEAD"
+  [ "$status" -eq 0 ]
+  [ ! -e "$ASKED" ]
+  git -C "$REPO" remote set-url --push mine https://github.com/o/pub.git
+  bash_hook "git push mine HEAD"
+  [ "$status" -eq 2 ]
+}

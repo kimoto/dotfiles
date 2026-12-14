@@ -7,7 +7,8 @@
 # Commits and pushes are judged by git itself (git_hook_claude_privacy.sh),
 # which knows the repo and the push target; this hook takes them only when
 # git will not: --no-verify, or a Git or config without the hook. Then it
-# can only read the command text, and judges the session's repo or -C.
+# can only read the command text, and judges the session's repo or -C, and
+# for a push the remote git would pick.
 #
 # ★A model and not a word list: any list of what must not be said says it,
 #  and lives somewhere it can leak from. The cost is that the judgement is
@@ -187,17 +188,31 @@ collect() {
     done
     [ -n "$judge_here" ] || exit 0
   fi
-  [ -z "$root" ] || target=$(owner_repo "$(git -C "$root" remote get-url origin 2>/dev/null)")
+  # push_target <root>: "owner repo" of where the push sends to, which is not
+  # always origin; "? ?" when the shell picks the remote at run time, and a
+  # push the hook cannot place is judged.
+  push_target() {
+    local r url
+    r=$(git_push_remote "$cmd" "$1")
+    [ -n "$r" ] || { echo '? ?'; return; }
+    url=$(git -C "$1" remote get-url --push "$r" 2>/dev/null) || url=$r
+    owner_repo "$url"
+  }
+  if [ "$kind" = push ]; then
+    target=$(push_target "$root")
+  elif [ -n "$root" ]; then
+    target=$(owner_repo "$(git -C "$root" remote get-url origin 2>/dev/null)")
+  fi
   # A push after the commit may leave from another repo; both are judged.
   local proot=$root
   if [ "$kind" = commit ] && has_git_sub push; then
     proot=$(git -C "$(git_sub_dir "$cmd" "${cwd:-.}" push)" rev-parse --show-toplevel 2>/dev/null)
-    [ -z "$proot" ] || [ "$proot" = "$root" ] ||
-      target+=$'\n'$(owner_repo "$(git -C "$proot" remote get-url origin 2>/dev/null)")
+    [ -z "$proot" ] || target+=$'\n'$(push_target "$proot")
   fi
   [ "$kind" != gh ] || target=$(gh_write_targets "$cmd" "$target")
   local public=""
   while read -r owner repo; do
+    [ "$owner" = '?' ] && public=1 && break
     [ -n "$repo" ] && is_public "$owner" "$repo" && public=1 && break
   done <<<"$target"
   [ -n "$public" ] || exit 0

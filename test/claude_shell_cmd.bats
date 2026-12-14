@@ -139,6 +139,22 @@ sub_dir_is() {
   sub_dir_is "$W/new" "git init $W/new && git -C $W/new push"
 }
 
+@test "a cd in the same subshell as git, and pushd and popd, are followed" {
+  W="$BATS_TEST_TMPDIR/w"
+  git init -q "$W"
+  mkdir -p "$W/x" "$W/y"
+  sub_dir_is "$W/x" "(cd $W/x && git push)"
+  sub_dir_is "$W/x" "( cd $W/x; ( git push ) )"
+  sub_dir_is "$W/x" "echo | (cd $W/x && git push)"
+  sub_dir_is "$W/x" "echo \$(cd $W/x && git push)"
+  sub_dir_is "$W/y" "cd $W/x; (cd $W/y && git push)"
+  sub_dir_is "$W/x" "pushd $W/x >/dev/null && git push"
+  sub_dir_is "$W" "pushd $W/x; popd; git push"
+  sub_dir_is "$W/x" "pushd $W/x; pushd $W/y; popd; git push"
+  sub_dir_is "$W/x" "cd $W/x; pushd $W/y; pushd; git push"
+  sub_dir_is "$W/x" "pushd $W/x; (popd); git push"
+}
+
 # A cd the shell does not run here, or one that leaves every repo, is not
 # followed: the hooks judge cwd rather than nothing.
 @test "a cd in a subshell, a pipeline or another command, or one that fails, keeps cwd" {

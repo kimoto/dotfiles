@@ -476,35 +476,55 @@ walk() {
 
 
 # git_sub_dir <scanned> <cwd> <sub>: the directory the command's last git <sub>
-# (an ERE: commit, push) runs in: the last cd before it that the shell itself
-# runs (not in a subshell, a pipeline or the background), then each -C among
-# git's own options, each taken from the one before. A bare cd goes home; cd -
-# and a path the hook cannot read leave the directory as it was, and so does a
-# cd to a directory that does not exist. Not followed: a cd inside a function
-# or in the same subshell as git.
+# (an ERE: commit, push) runs in: each cd, pushd and popd before it that runs
+# in git's own shell, then each -C among git's own options, each taken from
+# the one before. A ( ... ) is a subshell: what moves inside it stays inside.
+# A cd in a pipeline or the background runs in a shell of its own and moves
+# nothing. A bare cd goes home; cd -, a pushd or popd with a +N, -N or -n,
+# and a path the hook cannot read leave the directory as it was, and so does
+# a cd to a directory that does not exist. Not followed: a cd inside a
+# function.
 git_sub_dir() {
-  local dir=$2 w skip="" depth=0 start=1 piped="" moved="" i j
+  local dir=$2 w skip="" depth=0 start=1 piped="" t i j
   local re="^(.*)git(([[:space:]]+([^;&|[:space:]]|>&|&>)+)*)[[:space:]]+($3)([[:space:];&|)]|\$)"
-  local -a ws=() before=() args=()
+  # The pushd stack, and what each open ( saved of the shell outside it.
+  # \x1d joins a saved stack: no path a hook reads holds it.
+  local -a ws=() before=() args=() stack=() saved_dir=() saved_stack=() saved_piped=()
   [[ $1 =~ $re ]] || { printf '%s\n' "$2"; return; }
   read -ra before <<<"${BASH_REMATCH[1]}"
   read -ra ws <<<"${BASH_REMATCH[2]}"
   for ((i = 0; i < ${#before[@]}; i++)); do
     w=${before[i]}
     case $w in
-      '(') depth=$((depth + 1)) start=1; continue ;;
+      '(')
+        saved_dir[depth]=$dir saved_piped[depth]=$piped
+        saved_stack[depth]=$(IFS=$'\x1d' && printf '%s' "${stack[*]-}")
+        depth=$((depth + 1)) start=1 piped=""
+        continue
+        ;;
+      ')')
+        if [ "$depth" -gt 0 ]; then
+          depth=$((depth - 1))
+          dir=${saved_dir[depth]} piped=${saved_piped[depth]}
+          IFS=$'\x1d' read -ra stack <<<"${saved_stack[depth]}"
+        fi
+        start=1
+        continue
+        ;;
       '{' | '}') start=1; continue ;;
-      ')') [ "$depth" -eq 0 ] || depth=$((depth - 1)) start=1; continue ;;
       '|' | '|&') start=1 piped=1; continue ;;
       ';' | '&&' | '||' | '&') start=1 piped=""; continue ;;
     esac
-    if [ "$start" = 1 ] && [ "$depth" -eq 0 ] && [ -z "$piped" ] && [ "$w" = cd ]; then
+    if [ "$start" = 1 ] && [ -z "$piped" ] && [[ $w == cd || $w == pushd || $w == popd ]]; then
       args=()
       for ((j = i + 1; j < ${#before[@]}; j++)); do
         case ${before[j]} in ';' | '&&' | '||' | '&' | '|' | '|&' | ')' | '}') break ;; esac
-        args+=("${before[j]}")
+        case ${before[j]} in [0-9]*'>'* | [0-9]*'<'* | '>'* | '<'* | '&>'*) ;; *) args+=("${before[j]}") ;; esac
       done
-      case ${before[j]:-} in '|' | '|&' | '&') ;; *) dir=$(cd_target "$dir" ${args[@]+"${args[@]}"}) moved=1 ;; esac
+      case ${before[j]:-} in
+        '|' | '|&' | '&') ;;
+        *) dir_move "$w" ${args[@]+"${args[@]}"} ;;
+      esac
     fi
     start=0
   done
@@ -515,9 +535,80 @@ git_sub_dir() {
     esac
     case $w in -C) skip=C ;; -c | --config-env | --exec-path | --git-dir | --work-tree | --namespace) skip=c ;; esac
   done
-  # A cd to a directory that is not there failed, and the shell stayed put.
-  [ -z "$moved" ] || [ -d "$dir" ] || dir=$2
   printf '%s\n' "${dir:-.}"
+}
+
+# dir_move <cd|pushd|popd> [its words]: dir and stack, in git_sub_dir, after
+# that command. A move to a directory that is not there fails, and the shell
+# stays put.
+dir_move() {
+  local cmd=$1 t
+  shift
+  case $cmd in
+    cd)
+      t=$(cd_target "$dir" "$@")
+      [ -d "$t" ] && dir=$t
+      ;;
+    pushd)
+      case ${1:-} in
+        '')
+          [ "${#stack[@]}" -gt 0 ] || return 0
+          t=${stack[${#stack[@]} - 1]}
+          stack[${#stack[@]} - 1]=$dir dir=$t
+          ;;
+        [+-]*) ;;
+        *)
+          t=$(cd_target "$dir" "$@")
+          [ -d "$t" ] || return 0
+          stack+=("$dir") dir=$t
+          ;;
+      esac
+      ;;
+    popd)
+      [ -z "${1:-}" ] && [ "${#stack[@]}" -gt 0 ] || return 0
+      dir=${stack[${#stack[@]} - 1]}
+      unset "stack[${#stack[@]} - 1]"
+      ;;
+  esac
+}
+
+# git_push_remote <scanned> <dir>: the remote the command's last git push
+# sends to, as git picks it: the first word after push, else --repo, else
+# dir's branch.<name>.pushRemote, remote.pushDefault, branch.<name>.remote,
+# then origin. A URL or a path prints as typed. Prints nothing when the shell
+# picks it at run time ($), so a caller can fail closed.
+git_push_remote() {
+  local re='^(.*)git(([[:space:]]+([^;&|[:space:]]|>&|&>)+)*)[[:space:]]+push([[:space:];&|)]|$)'
+  local rest w skip="" arg="" repo="" b
+  local -a args=()
+  [[ $1 =~ $re ]] || return 0
+  rest=${1:${#BASH_REMATCH[0]}}
+  [[ ${BASH_REMATCH[5]} =~ ^[[:space:]]$ ]] || rest=""
+  read -ra args <<<"$rest"
+  for w in ${args[@]+"${args[@]}"}; do
+    case $skip in
+      repo) repo=$w skip=""; continue ;;
+      1) skip=""; continue ;;
+    esac
+    case $w in
+      ';' | '&' | '&&' | '|' | '||' | '|&' | ')' | ';;') break ;;
+      [0-9]*'>'* | [0-9]*'<'* | '>'* | '<'* | '&>'* | '*>'*) ;;
+      --repo) skip=repo ;;
+      --repo=*) repo=${w#--repo=} ;;
+      -o | --push-option | --receive-pack | --exec) skip=1 ;;
+      -*) ;;
+      *) arg=$w; break ;;
+    esac
+  done
+  arg=${arg:-$repo}
+  if [ -z "$arg" ]; then
+    b=$(git -C "$2" symbolic-ref --short -q HEAD 2>/dev/null)
+    arg=$({ [ -n "$b" ] && git -C "$2" config "branch.$b.pushRemote"; } ||
+      git -C "$2" config remote.pushDefault ||
+      { [ -n "$b" ] && git -C "$2" config "branch.$b.remote"; } || echo origin)
+  fi
+  case $arg in *'$'*) return 0 ;; esac
+  printf '%s\n' "${arg//$'\x1f'/ }"
 }
 
 # cd_target <dir> [cd's words]: dir after that cd.
