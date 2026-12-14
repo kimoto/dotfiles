@@ -13,8 +13,9 @@
 # ★A model and not a word list: any list of what must not be said says it,
 #  and lives somewhere it can leak from. The cost is that the judgement is
 #  help, not proof: it can miss, and the agent's own care comes first.
-# ⚠️ Fails open — no claude CLI, no network, a reply it cannot parse: a guard
-#    that blocks every push on a machine where it cannot run gets removed.
+# ⚠️ Fails closed: a repo whose visibility GitHub does not answer counts as
+#    public, and a review that cannot run or gives no verdict blocks. It
+#    applies to Claude only, so the owner can still publish by hand.
 #
 # Takes a few seconds, and only on a write to a public repo; every other call
 # leaves before the model is asked (latency.md: the wait is the check).

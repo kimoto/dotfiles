@@ -14,6 +14,13 @@ setup() {
   TMP="$(mktemp -d)"
   export HOME="$TMP/home" XDG_STATE_HOME="$TMP/state"
   mkdir -p "$HOME" "$XDG_STATE_HOME/public-privacy-check"
+  # No network: a repo whose visibility a test does not set is one GitHub
+  # hides, as it hides a private repo. A test that needs another answer puts
+  # its own curl ahead of this one.
+  mkdir -p "$TMP/nonet"
+  printf '#!/bin/sh\nprintf "{}\\n404"\n' >"$TMP/nonet/curl"
+  chmod +x "$TMP/nonet/curl"
+  export PATH="$TMP/nonet:$PATH"
   # Records what it was asked, so a test can show the reviewer never ran.
   export ASKED="$TMP/asked"
   export PRIVACY_JUDGE='tee "$ASKED" | grep -q secretword &&
@@ -246,23 +253,35 @@ hook_on_git() {
   [ "$status" -eq 2 ]
 }
 
-@test "a repo whose visibility GitHub does not answer counts as not public" {
+@test "a repo whose visibility GitHub does not answer counts as public" {
   mkrepo o/unknown
   printf 'secretword\n' >"$REPO/a.txt"
   mkdir -p "$TMP/bin"
-  # Unreachable (curl's own failure), then reached with an empty reply.
-  for reply in 'exit 22' 'exit 0'; do
-    rm -f "$TMP/curl-ran"
+  # Unreachable (curl's own failure), a rate limit, then an empty reply.
+  for reply in 'exit 7' 'printf "{}\\n403"' 'exit 0'; do
+    rm -f "$TMP/curl-ran" "$ASKED"
     printf '#!/bin/sh\n: >"%s"\n%s\n' "$TMP/curl-ran" "$reply" >"$TMP/bin/curl"
     chmod +x "$TMP/bin/curl"
     PATH="$TMP/bin:$PATH" bash_hook "git add a.txt && git commit -m x"
-    [ "$status" -eq 0 ]
+    [ "$status" -eq 2 ] || { echo "passed on: $reply"; false; }
     [ -e "$TMP/curl-ran" ]  # the lookup was tried, not skipped
-    [ ! -e "$ASKED" ]
+    [ -e "$ASKED" ]
     # Not cached as an answer: once the failure is old, GitHub is asked again.
     [ ! -e "$XDG_STATE_HOME/public-privacy-check/o%unknown" ]
     rm "$XDG_STATE_HOME/public-privacy-check/o%unknown.failed"
   done
+}
+
+@test "a repo GitHub does not show without credentials is private, and remembered" {
+  mkrepo o/hidden
+  printf 'secretword\n' >"$REPO/a.txt"
+  mkdir -p "$TMP/bin"
+  printf '#!/bin/sh\nprintf "{}\\n404"\n' >"$TMP/bin/curl"
+  chmod +x "$TMP/bin/curl"
+  PATH="$TMP/bin:$PATH" bash_hook "git add a.txt && git commit -m x"
+  [ "$status" -eq 0 ]
+  [ ! -e "$ASKED" ]
+  [ "$(cat "$XDG_STATE_HOME/public-privacy-check/o%hidden")" = private ]
 }
 
 @test "a failed visibility lookup is not retried for a while, so offline commits do not wait" {
@@ -293,12 +312,14 @@ exit 22
   [ ! -e "$ASKED" ]
 }
 
-@test "a reply that is not a verdict fails open" {
+@test "a judge that cannot run or answers no verdict blocks, and says why" {
   mkrepo o/pub
   visibility o pub public
-  export PRIVACY_JUDGE='cat >/dev/null; echo "I cannot help with that"'
-  bash_hook "git commit -m \"about the secretword\""
-  [ "$status" -eq 0 ]
+  for j in 'cat >/dev/null; echo "I cannot help with that"' 'cat >/dev/null; exit 1'; do
+    PRIVACY_JUDGE=$j bash_hook "git commit -m \"about the weather\""
+    [ "$status" -eq 2 ] || { echo "passed with: $j"; false; }
+    [[ "$output" == *"could not be"*"reviewed"* ]] || { echo "$output"; false; }
+  done
 }
 
 @test "no here-document inside \$(...): macOS bash 3.2 parses its body as code" {
