@@ -111,6 +111,28 @@ run_with_home() {
   [ ! -L "$TMP/home/.local/bin/python3" ]
 }
 
+# Another version mise installed, on PATH for some other project, is mise's.
+@test "a copy in mise's own installs is left" {
+  mise_stub 0
+  home_copies uv
+  local other="$TMP/home/.local/share/mise/installs/uv/0.1/bin"
+  mkdir -p "$other"
+  printf '#!/bin/sh\n' >"$other/uv"
+  chmod +x "$other/uv"
+  run env CHECK_TOOLS_BIN_DIR="$TMP/out" HOME="$TMP/home" MISE_VERSION="$STUB_PIN" \
+    PATH="$other:$TMP/out:$TMP/sysbin" "$REPO_ROOT/bin/install_check_tools.sh"
+  [ "$status" -eq 0 ]
+  [ ! -L "$other/uv" ]
+  other="$TMP/home/m/installs/uv/0.1/bin"
+  mkdir -p "$other"
+  printf '#!/bin/sh\n' >"$other/uv"
+  chmod +x "$other/uv"
+  run env CHECK_TOOLS_BIN_DIR="$TMP/out" HOME="$TMP/home" MISE_VERSION="$STUB_PIN" MISE_DATA_DIR="$TMP/home/m" \
+    PATH="$other:$TMP/out:$TMP/sysbin" "$REPO_ROOT/bin/install_check_tools.sh"
+  [ "$status" -eq 0 ]
+  [ ! -L "$other/uv" ]
+}
+
 @test "a copy that cannot be replaced is a warning, and the install goes on" {
   mise_stub 0
   home_copies ruff uv
