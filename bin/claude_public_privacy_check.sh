@@ -170,8 +170,8 @@ push_targets() {
 # when it pushes somewhere other than it fetches from, which is what those
 # refs track.
 pushed_text() {
-  local pkind proot r rest pdir b branches
-  local -a not=()
+  local pkind proot r rest pdir b tags
+  local -a not=() refs=()
   while IFS=$'\x1c' read -r pkind proot r rest pdir; do
     [ -n "$proot" ] || continue
     not=()
@@ -180,14 +180,21 @@ pushed_text() {
         "$(git -C "$proot" remote get-url --all "$r" 2>/dev/null)" ]; then
       not=(--not "--remotes=$r")
     fi
-    # Tags as they are; branches by name. Neither read (a commit, a ref this
-    # cannot place): HEAD.
-    branches=$(git_push_tags "$rest" "$proot"
-      git_push_branches "$rest" "$proot" | sed 's#^#refs/heads/#')
-    [ -n "$branches" ] || branches=HEAD
+    # Tags as they are, with their messages; branches by name. Neither read
+    # (a commit, a ref this cannot place): HEAD. One log for all of them, so
+    # commits they share are read once and its cap holds for the push.
+    tags=$(git_push_tags "$rest" "$proot")
+    refs=()
     while IFS= read -r b; do
-      (cd "$proot" && commits_text "$b" ${not[@]+"${not[@]}"}) | section "commits to push" || true
-    done <<<"$branches"
+      [ -z "$b" ] || refs+=("$b")
+    done < <(printf '%s\n' "$tags"; git_push_branches "$rest" "$proot" | sed 's#^#refs/heads/#')
+    [ "${#refs[@]}" -gt 0 ] || refs=(HEAD)
+    if [ -n "$tags" ]; then
+      # shellcheck disable=SC2086 # one ref per line, and a ref has no space
+      git -C "$proot" for-each-ref --count=100 --format='tag %(refname:short)%0a%(contents)' $tags |
+        section "tags to push" || true
+    fi
+    (cd "$proot" && commits_text "${refs[@]}" ${not[@]+"${not[@]}"}) | section "commits to push" || true
   done <<<"$1"
 }
 

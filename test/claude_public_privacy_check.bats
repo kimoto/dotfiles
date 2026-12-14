@@ -667,8 +667,17 @@ T -X POST -H 'X: secretword'"; do
   git -C "$REPO" -c user.name=t -c user.email=t@example.com tag -a -m note v2
   git -C "$REPO" reset -q --hard HEAD~1
   for c in "git push origin v1" "git push origin refs/tags/v1" "git push origin v2:refs/tags/v2" \
-    "git push --tags origin"; do
+    "git push --tags origin" "git push origin 'refs/tags/*'"; do
     bash_hook "$c"
     [ "$status" -eq 2 ] || { echo "not judged: $c"; false; }
   done
+}
+
+@test "push: an annotated tag's message is reviewed" {
+  mkrepo o/pub
+  visibility o pub public
+  git -C "$REPO" update-ref refs/remotes/origin/main HEAD
+  git -C "$REPO" -c user.name=t -c user.email=t@example.com tag -a -m 'about the secretword' v1
+  bash_hook "git push origin v1"
+  [ "$status" -eq 2 ]
 }

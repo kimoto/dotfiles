@@ -521,7 +521,7 @@ git_subs() {
     if [ "${cases: -1}" = p ]; then
       # A pattern: its ( and | are syntax, and its ) starts the body. A
       # quoted 'case' reads the same, so a git <sub> here is still printed.
-      git_subs_unsure 0
+      git_subs_unsure 0 || true
       [ "$t" != ')' ] || cases="${cases%?}b"
       seg=()
       continue
@@ -585,30 +585,36 @@ git_subs_run() {
     # timeout's first word is how long, not the command.
     [ "$wrapper" != timeout ] || k=$((k + 1))
   done
-  if [ "$k" -ge "$n" ]; then
-    # Every word went to the wrappers, so an option value may hold the whole
-    # command (env -S 'git push'), its spaces read as \037: a push in those
-    # words is unsure.
-    for ((k = 1; k < n; k++)); do
-      git_subs_emit '?' "${seg[@]:k}" && return 0
-      git_subs_emit '?' "${seg[k]//$'\037'/ }" "${seg[@]:k+1}" && return 0
-    done
-    return 0
+  if [ "$k" -lt "$n" ]; then
+    w=${seg[k]}
+    [[ $w != */git ]] || w=git
+    git_subs_emit "${unsure:+?}" "$w" "${seg[@]:k+1}" && return 0
+    git_subs_unsure $((k + 1)) && return 0
   fi
-  w=${seg[k]}
-  [[ $w != */git ]] || w=git
-  git_subs_emit "${unsure:+?}" "$w" "${seg[@]:k+1}" || git_subs_unsure $((k + 1))
+  [ -n "${wrapper-}" ] && git_subs_wrapped
+  return 0
+}
+
+# git_subs_wrapped: in git_subs, a git <sub> that a wrapper's option value
+# holds (env -S 'git push', its spaces read as \037), printed as ?.
+git_subs_wrapped() {
+  local j w
+  for ((j = 1; j < ${#seg[@]}; j++)); do
+    w=${seg[j]#--split-string=} w=${w#-S} w=${w//$'\037'/ }
+    git_subs_emit '?' "$w" "${seg[@]:j+1}" && return 0
+  done
+  return 1
 }
 
 # git_subs_unsure <from>: in git_subs, a git <sub> in seg at or after word
-# from, printed as ?.
+# from, printed as ?; 1 when there is none.
 git_subs_unsure() {
   local j
   for ((j = $1; j < ${#seg[@]}; j++)); do
     [[ ${seg[j]} == git || ${seg[j]} == */git ]] || continue
     git_subs_emit '?' git "${seg[@]:j+1}" && return 0
   done
-  return 0
+  return 1
 }
 
 # git_subs_emit <kind> <words...>: in git_subs, print the words' git <sub>
@@ -755,7 +761,7 @@ git_push_branches() {
 
 # git_push_tags <words after push> <dir>: the local tags that push sends, as
 # refs/tags/<name>: every refspec whose source is one, or all of them with
-# --tags or --mirror. A delete sends none.
+# --tags, --mirror or a glob. A delete sends none.
 git_push_tags() {
   local tags=0 all="" mirror="" src i
   local -a words=()
@@ -767,6 +773,11 @@ git_push_tags() {
   for ((i = 1; i < ${#words[@]}; i++)); do
     src=${words[i]#+} src=${src%%:*} src=${src#refs/tags/}
     [ -n "$src" ] || continue
+    # A glob may match any tag.
+    if [[ $src == *'*'* ]]; then
+      git -C "$2" for-each-ref --format='%(refname)' refs/tags/
+      return 0
+    fi
     git -C "$2" rev-parse -q --verify "refs/tags/$src" >/dev/null && printf 'refs/tags/%s\n' "$src"
   done
   return 0

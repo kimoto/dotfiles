@@ -194,7 +194,10 @@ git|W|origin"
     subs_are "$c" "?|W|pub"
   done
   # An option value that holds the whole command: the push is in that word.
-  subs_are "env -S 'git push pub'" "?|W|pub"
+  for c in "env -S 'git push pub'" "env -S'git push pub'" "env --split-string='git push pub'" \
+    "env -S 'git push' pub"; do
+    subs_are "$c" "?|W|pub"
+  done
   subs_are "timeout 60" ""
   subs_are "'case' x; git push pub" "?|W|pub"
   subs_are "\\case x; git push pub" "?|W|pub"
