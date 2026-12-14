@@ -292,5 +292,13 @@ eq("nudge: sits at the bottom edge, apart from the centred plain alerts", N.STYL
 -- The meter beside the pointer keeps up with a moving pointer without visible lag.
 eq("meter: follows at 60 Hz or better", L.METER_FOLLOW_SECONDS ~= nil and L.METER_FOLLOW_SECONDS <= 1 / 60 + 1e-9, true)
 
+-- Follow stats: only gaps inside one stretch of pointer motion count; a pause starts a new stretch.
+local st = L.follow_new()
+for _, t in ipairs({ 0, 0.016, 0.032, 0.100, 5.0, 5.016, 5.032 }) do L.follow_add(st, t) end
+eq("follow: moves", st.moves, 7)
+eq("follow: gaps", st.gaps, 5)
+eq("follow: max gap ms", L.follow_line(st), "7回 平均 26ms 最大 68ms")
+eq("follow: too few moves say nothing", L.follow_line(L.follow_new()), nil)
+
 if fails > 0 then os.exit(1) end
 print("ok")

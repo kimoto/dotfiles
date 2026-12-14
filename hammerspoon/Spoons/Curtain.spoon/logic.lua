@@ -240,6 +240,24 @@ end
 -- pointer has not moved, so 60 Hz costs nothing at rest and stops the meter lagging a moving pointer.
 M.METER_FOLLOW_SECONDS = 1 / 60
 
+-- How smoothly the pointer meter followed: the time between two moves of it while the pointer kept
+-- moving. A gap over FOLLOW_STRETCH_SECONDS is the owner pausing, not lag, so it starts a new stretch.
+M.FOLLOW_STRETCH_SECONDS = 0.25
+function M.follow_new() return { moves = 0, gaps = 0, sum = 0, max = 0 } end
+function M.follow_add(st, t)
+   st.moves = st.moves + 1
+   local gap = st.last and t - st.last
+   if gap and gap <= M.FOLLOW_STRETCH_SECONDS then
+      st.gaps, st.sum, st.max = st.gaps + 1, st.sum + gap, math.max(st.max, gap)
+   end
+   st.last = t
+end
+-- The log detail for one meter's life, or nil when too little moved to say anything.
+function M.follow_line(st)
+   if st.gaps < 1 then return nil end
+   return string.format("%d回 平均 %dms 最大 %dms", st.moves,
+      math.floor(st.sum / st.gaps * 1000 + 0.5), math.floor(st.max * 1000 + 0.5))
+end
 -- Whether the meter is up. "always" keeps it while any time is left; "marks" shows it for a flash at
 -- the first mark and then stays for the last minute, so the end is never a surprise.
 M.POINTER_LAST_SECONDS = 60
