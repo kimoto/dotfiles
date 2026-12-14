@@ -81,18 +81,50 @@ run_install() {
 # A cloud image may ship its own copy of a pinned tool (uv tool install ruff)
 # in a per-user bin dir ahead of the links on PATH; lefthook would then run
 # that copy, and disagree with CI on files nobody touched.
-@test "a per-user copy ahead on PATH is pointed at the pinned tool, a system one is left" {
-  mise_stub 0
+# home_copies <name...>: an image's own copy of each tool in $HOME's bin, a
+# host's in $TMP/opt, and mise's under installs/good, as a cloud image has.
+home_copies() {
+  local t
   mkdir -p "$TMP/home/.local/bin" "$TMP/opt"
-  printf '#!/bin/sh\necho image\n' >"$TMP/home/.local/bin/good-tool"
-  printf '#!/bin/sh\necho system\n' >"$TMP/opt/good-tool"
-  chmod +x "$TMP/home/.local/bin/good-tool" "$TMP/opt/good-tool"
+  for t in "$@"; do
+    printf '#!/bin/sh\n' >"$TMP/installs/good/$t"
+    printf '#!/bin/sh\necho image\n' >"$TMP/home/.local/bin/$t"
+    printf '#!/bin/sh\necho system\n' >"$TMP/opt/$t"
+    chmod +x "$TMP/installs/good/$t" "$TMP/home/.local/bin/$t" "$TMP/opt/$t"
+  done
+}
+
+run_with_home() {
   run env CHECK_TOOLS_BIN_DIR="$TMP/out" HOME="$TMP/home" MISE_VERSION="$STUB_PIN" \
     PATH="$TMP/home/.local/bin:$TMP/opt:$TMP/out:$TMP/sysbin" "$REPO_ROOT/bin/install_check_tools.sh"
+}
+
+@test "an image's own ruff ahead on PATH runs the pinned one; a system copy and other tools are left" {
+  mise_stub 0
+  home_copies ruff python3
+  run_with_home
   [ "$status" -eq 0 ]
-  [ "$(readlink "$TMP/home/.local/bin/good-tool")" = "$TMP/installs/good/good-tool" ]
-  [[ "$output" == *"$TMP/home/.local/bin/good-tool"* ]]
-  [ ! -L "$TMP/opt/good-tool" ]
+  [ "$(readlink "$TMP/home/.local/bin/ruff")" = "$TMP/installs/good/ruff" ]
+  [[ "$output" == *"$TMP/home/.local/bin/ruff"* ]]
+  [ ! -L "$TMP/opt/ruff" ]
+  # A venv's or pyenv's python3 under $HOME is not the toolchain's to replace.
+  [ ! -L "$TMP/home/.local/bin/python3" ]
+}
+
+@test "a copy that cannot be replaced is a warning, and the install goes on" {
+  mise_stub 0
+  home_copies ruff uv
+  rm "$TMP/sysbin/ln"
+  cat >"$TMP/sysbin/ln" <<STUB
+#!/bin/bash
+case "\${*: -1}" in "$TMP/home/"*) exit 1 ;; esac
+exec $(command -v ln) "\$@"
+STUB
+  chmod +x "$TMP/sysbin/ln"
+  run_with_home
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"could not"*"$TMP/home/.local/bin/ruff"* ]]
+  [ -L "$TMP/out/uv" ]
 }
 
 # An apt-get that records each call, so a test can see where it was told to

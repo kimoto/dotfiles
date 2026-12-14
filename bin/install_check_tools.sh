@@ -142,18 +142,29 @@ mise install --locked "${tools[@]}" || failed=1
 bin_dir="${CHECK_TOOLS_BIN_DIR:-/usr/local/bin}"
 
 # unshadow <exe>: a copy of the same name under $HOME that PATH may find
-# before the link links to exe instead. A cloud image installs its own ruff
-# and uv there (uv tool install), and lefthook running that copy disagreed
-# with CI on files nobody touched. A copy outside $HOME is the host's to keep;
-# a mise shim already runs the pinned one.
+# before the link links to exe instead, for the tools named here. A copy
+# outside $HOME is the host's to keep; a mise shim already runs the pinned
+# one. A copy that cannot be replaced is a warning: the rest of the install
+# still counts.
+#   ruff: a cloud image installs its own (uv tool install), and lefthook
+#     running it disagreed with CI on files nobody touched.
+#   uv, uvx: the image ships its own too, and the pipx: tools in mise.toml are
+#     installed through them.
+# Any other name is left: python3 or pip under $HOME may be a venv's, which
+# a link would break.
 unshadow() {
   local found real
+  case ${1##*/} in ruff | uv | uvx) ;; *) return 0 ;; esac
   [ -n "${HOME:-}" ] || return 0
-  real=$(readlink -f "$1")
+  real=$(readlink -f "$1") || return 0
   while IFS= read -r found; do
     case $found in "$HOME"/*) ;; *) continue ;; esac
     case $(readlink -f "$found") in "$real" | */mise) continue ;; esac
-    ln -snf "$1" "$found" && echo "[check-tools] $found now runs the pinned ${1##*/}"
+    if ln -snf "$1" "$found"; then
+      echo "[check-tools] $found now runs the pinned ${1##*/}"
+    else
+      echo "[check-tools] could not point $found at the pinned ${1##*/}; it still runs first on PATH" >&2
+    fi
   done < <(type -ap "${1##*/}")
 }
 
