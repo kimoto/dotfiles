@@ -207,7 +207,8 @@ push_gate() {
 
 # PowerShell: Claude Code's other shell tool on Windows, where git and gh are
 # typed the same way.
-if [[ "$tool" == Bash || "$tool" == PowerShell ]]; then
+# A command without the word reads no further: git_subs walks every word.
+if [[ "$tool" == Bash || "$tool" == PowerShell ]] && [[ $cmd == *push* ]]; then
   push_gate
 fi
 

@@ -160,6 +160,8 @@ unshadow() {
   installs=$(readlink -f "${MISE_DATA_DIR:-${XDG_DATA_HOME:-$HOME/.local/share}/mise}/installs" 2>/dev/null) ||
     installs=${MISE_DATA_DIR:-${XDG_DATA_HOME:-$HOME/.local/share}/mise}/installs
   while IFS= read -r found; do
+    # From the link on, PATH finds it first: what follows shadows nothing.
+    [ "$found" != "$1" ] || break
     case $found in "$HOME"/*) ;; *) continue ;; esac
     # Another version mise installed is mise's to manage. Both sides resolved:
     # MISE_DATA_DIR may end in / or name a link.

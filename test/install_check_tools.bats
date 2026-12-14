@@ -111,6 +111,15 @@ run_with_home() {
   [ ! -L "$TMP/home/.local/bin/python3" ]
 }
 
+@test "a copy after the link on PATH shadows nothing and is left" {
+  mise_stub 0
+  home_copies uv
+  run env CHECK_TOOLS_BIN_DIR="$TMP/out" HOME="$TMP/home" MISE_VERSION="$STUB_PIN" \
+    PATH="$TMP/out:$TMP/home/.local/bin:$TMP/sysbin" "$REPO_ROOT/bin/install_check_tools.sh"
+  [ "$status" -eq 0 ]
+  [ ! -L "$TMP/home/.local/bin/uv" ]
+}
+
 # Another version mise installed, on PATH for some other project, is mise's.
 @test "a copy in mise's own installs is left" {
   mise_stub 0
