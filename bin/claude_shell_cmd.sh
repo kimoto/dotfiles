@@ -738,7 +738,7 @@ git_push_branches() {
   # Indexed, not "${words[@]:1}": bash 3.2 calls an empty array unbound.
   for ((i = 1; i < ${#words[@]}; i++)); do
     src=${words[i]#+} src=${src%%:*} src=${src#refs/heads/}
-    case $src in refs/*) ;; *'*'*) all=1 ;; esac
+    case $src in refs/tags/*) ;; *'*'*) all=1 ;; esac
   done
   # Every branch: --all and its kin, or a refspec with a glob.
   if [ -n "$all" ]; then
@@ -792,7 +792,7 @@ git_push_words() {
   read -ra args <<<"$1"
   for w in ${args[@]+"${args[@]}"}; do
     if [ "$skip" -eq 1 ]; then skip=0; continue; fi
-    case $w in
+    case ${w#+} in
       [0-9]*'>'* | [0-9]*'<'* | '>'* | '<'* | '&>'* | '*>'*) ;;
       --delete | -d) return 1 ;;
       # Deletes that one ref; the other refspecs still send theirs.

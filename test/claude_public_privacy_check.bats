@@ -272,7 +272,7 @@ hook_on_git() {
   done
 }
 
-@test "a repo GitHub does not show without credentials is private, and remembered" {
+@test "a repo GitHub does not show without credentials is private for a while" {
   mkrepo o/hidden
   printf 'secretword\n' >"$REPO/a.txt"
   mkdir -p "$TMP/bin"
@@ -281,7 +281,12 @@ hook_on_git() {
   PATH="$TMP/bin:$PATH" bash_hook "git add a.txt && git commit -m x"
   [ "$status" -eq 0 ]
   [ ! -e "$ASKED" ]
-  [ "$(cat "$XDG_STATE_HOME/public-privacy-check/o%hidden")" = private ]
+  # Not for a week: a 404 is also a repo not made yet, or one made public later.
+  [ ! -e "$XDG_STATE_HOME/public-privacy-check/o%hidden" ]
+  touch -t 202001010000 "$XDG_STATE_HOME/public-privacy-check/o%hidden.hidden"
+  printf '#!/bin/sh\nprintf "{\\"private\\":false}\\n200"\n' >"$TMP/bin/curl"
+  PATH="$TMP/bin:$PATH" bash_hook "git add a.txt && git commit -m x"
+  [ "$status" -eq 2 ]
 }
 
 @test "a failed visibility lookup is not retried for a while, so offline commits do not wait" {

@@ -40,9 +40,10 @@ judge() {
 
 # is_public <owner> <repo>: whether GitHub shows the repo without credentials,
 # cached for a week. A 404 is private: GitHub hides a private repo that way.
-# Any other failure (offline, a timeout, the rate limit) counts as public, so
-# what goes out is reviewed; it is remembered for 10 minutes, or offline every
-# commit and push would wait the full 3 s timeout again.
+# It is kept 10 minutes only, as a repo not made yet, or one made public
+# since, answers the same. Any other failure (offline, a timeout, the rate
+# limit) counts as public, so what goes out is reviewed; it too is kept 10
+# minutes, or offline every commit and push would wait the 3 s timeout again.
 is_public() {
   local dir="${XDG_STATE_HOME:-$HOME/.local/state}/public-privacy-check" v reply code
   local cache="$dir/$1%$2"
@@ -50,13 +51,14 @@ is_public() {
     [ "$(cat "$cache")" = public ]
     return
   fi
+  [ -z "$(find "$cache.hidden" -mmin -10 2>/dev/null)" ] || return 1
   [ -z "$(find "$cache.failed" -mmin -10 2>/dev/null)" ] || return 0
   reply=$(curl -sS --max-time 3 -w '\n%{http_code}' "https://api.github.com/repos/$1/$2" 2>/dev/null)
   code=${reply##*$'\n'}
   case $code in
     200) v=$(jq -r 'if .private == false then "public" elif .private == true then "private" else empty end' \
       <<<"${reply%$'\n'*}" 2>/dev/null) ;;
-    404) v=private ;;
+    404) mkdir -p "$dir" && : >"$cache.hidden"; return 1 ;;
     *) v="" ;;
   esac
   mkdir -p "$dir" || return 0

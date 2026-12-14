@@ -17,7 +17,8 @@
 #    public, and a review that cannot run or gives no verdict blocks. It
 #    applies to Claude only, so the owner can still publish by hand.
 #
-# Takes a few seconds, and only on a write to a public repo; every other call
+# Takes a few seconds, and only on a write to a public repo, or to one whose
+# visibility GitHub did not answer; every other call
 # leaves before the model is asked (latency.md: the wait is the check).
 set -uo pipefail
 

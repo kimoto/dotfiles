@@ -218,6 +218,10 @@ git|W|origin"
   [ "$(git_push_branches "origin :" "$W" | sort | tr '\n' ' ')" = "main other " ]
   [ -z "$(git_push_branches "origin --delete other" "$W")" ]
   [ -z "$(git_push_branches "origin :other" "$W")" ]
+  [ "$(git_push_branches "origin +:" "$W" | sort | tr '\n' ' ')" = "main other " ]
+  [ -z "$(git_push_branches "origin +:other" "$W")" ]
+  # A glob over other refs may write any branch.
+  [ "$(git_push_branches "origin refs/remotes/o/*:refs/heads/*" "$W" | sort | tr '\n' ' ')" = "main other " ]
   # A tag glob sends no branch.
   [ -z "$(git_push_branches "origin refs/tags/*" "$W")" ]
 }

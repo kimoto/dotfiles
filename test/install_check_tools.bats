@@ -14,7 +14,7 @@ setup() {
   printf '#!/bin/sh\nexec "$@"\n' >"$TMP/sysbin/sudo"
   chmod +x "$TMP/sysbin/sudo"
 
-  for real in id uname dirname readlink jq ln cat; do
+  for real in id uname dirname readlink jq ln cat cp; do
     real_path="$(command -v "$real")" || return 1
     ln -s "$real_path" "$TMP/sysbin/$real"
   done
@@ -111,13 +111,13 @@ run_with_home() {
   [ ! -L "$TMP/home/.local/bin/python3" ]
 }
 
-@test "a copy after the link on PATH shadows nothing and is left" {
+@test "a replaced copy is kept beside its link" {
   mise_stub 0
   home_copies uv
-  run env CHECK_TOOLS_BIN_DIR="$TMP/out" HOME="$TMP/home" MISE_VERSION="$STUB_PIN" \
-    PATH="$TMP/out:$TMP/home/.local/bin:$TMP/sysbin" "$REPO_ROOT/bin/install_check_tools.sh"
+  run_with_home
   [ "$status" -eq 0 ]
-  [ ! -L "$TMP/home/.local/bin/uv" ]
+  [ "$(readlink "$TMP/home/.local/bin/uv")" = "$TMP/out/uv" ]
+  [ "$("$TMP/home/.local/bin/uv.unpinned")" = image ]
 }
 
 # Another version mise installed, on PATH for some other project, is mise's.
