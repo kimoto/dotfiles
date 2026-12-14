@@ -213,6 +213,13 @@ git|W|origin"
     [ "$(git_push_branches "$w" "$W" | sort | tr '\n' ' ')" = "main other " ] || { echo "read: $w"; false; }
   done
   [ "$(git_push_branches "origin @" "$W")" = main ]
+  # A delete in one refspec still sends the others; a lone : sends matching ones.
+  [ "$(git_push_branches "origin :old other" "$W")" = other ]
+  [ "$(git_push_branches "origin :" "$W" | sort | tr '\n' ' ')" = "main other " ]
+  [ -z "$(git_push_branches "origin --delete other" "$W")" ]
+  [ -z "$(git_push_branches "origin :other" "$W")" ]
+  # A tag glob sends no branch.
+  [ -z "$(git_push_branches "origin refs/tags/*" "$W")" ]
 }
 
 @test "a push remote the shell expands is unknown" {

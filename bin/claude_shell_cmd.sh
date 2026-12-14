@@ -732,13 +732,13 @@ git_push_remote() {
 # delete or a tags-only push sends none. A refspec the shell expands at run
 # time is taken for the branch checked out, the push it most often is.
 git_push_branches() {
-  local tags=0 all="" mirror="" src i
+  local tags=0 all="" mirror="" dels="" src i
   local -a words=()
   git_push_words "$1" || return 0
   # Indexed, not "${words[@]:1}": bash 3.2 calls an empty array unbound.
   for ((i = 1; i < ${#words[@]}; i++)); do
     src=${words[i]#+} src=${src%%:*} src=${src#refs/heads/}
-    case $src in *'*'*) all=1 ;; esac
+    case $src in refs/*) ;; *'*'*) all=1 ;; esac
   done
   # Every branch: --all and its kin, or a refspec with a glob.
   if [ -n "$all" ]; then
@@ -753,7 +753,7 @@ git_push_branches() {
       printf '%s\n' "$src"
     fi
   done
-  if [ "${#words[@]}" -lt 2 ] && [ "$tags" -eq 0 ]; then
+  if [ "${#words[@]}" -lt 2 ] && [ "$tags" -eq 0 ] && [ -z "$dels" ]; then
     git -C "$2" symbolic-ref --short -q HEAD
   fi
   return 0
@@ -763,7 +763,7 @@ git_push_branches() {
 # refs/tags/<name>: every refspec whose source is one, or all of them with
 # --tags, --mirror or a glob. A delete sends none.
 git_push_tags() {
-  local tags=0 all="" mirror="" src i
+  local tags=0 all="" mirror="" dels="" src i
   local -a words=()
   git_push_words "$1" || return 0
   if [ "$tags" -eq 1 ] || [ -n "$mirror" ]; then
@@ -784,8 +784,8 @@ git_push_tags() {
 }
 
 # git_push_words <words after push>: in git_push_branches and git_push_tags,
-# its remote and refspecs into words, and tags, all and mirror set for its
-# options; 1 when it deletes.
+# its remote and refspecs into words, and tags, all, mirror and dels (a
+# refspec deletes a ref) set for its options; 1 when it deletes only.
 git_push_words() {
   local w skip=0
   local -a args=()
@@ -794,7 +794,11 @@ git_push_words() {
     if [ "$skip" -eq 1 ]; then skip=0; continue; fi
     case $w in
       [0-9]*'>'* | [0-9]*'<'* | '>'* | '<'* | '&>'* | '*>'*) ;;
-      --delete | -d | :*) return 1 ;;
+      --delete | -d) return 1 ;;
+      # Deletes that one ref; the other refspecs still send theirs.
+      :?*) dels=1 ;;
+      # Every branch the remote also has: taken for every branch.
+      :) all=1 ;;
       --mirror) all=1 mirror=1 ;;
       --all | --branches) all=1 ;;
       --tags) tags=1 ;;
