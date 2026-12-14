@@ -153,14 +153,17 @@ bin_dir="${CHECK_TOOLS_BIN_DIR:-/usr/local/bin}"
 # Any other name is left: python3 or pip under $HOME may be a venv's, which
 # a link would break.
 unshadow() {
-  local found real
+  local found real installs
   case ${1##*/} in ruff | uv | uvx) ;; *) return 0 ;; esac
   [ -n "${HOME:-}" ] || return 0
   real=$(readlink -f "$1") || return 0
+  installs=$(readlink -f "${MISE_DATA_DIR:-${XDG_DATA_HOME:-$HOME/.local/share}/mise}/installs" 2>/dev/null) ||
+    installs=${MISE_DATA_DIR:-${XDG_DATA_HOME:-$HOME/.local/share}/mise}/installs
   while IFS= read -r found; do
     case $found in "$HOME"/*) ;; *) continue ;; esac
-    # Another version mise installed is mise's to manage.
-    case $found in "${MISE_DATA_DIR:-${XDG_DATA_HOME:-$HOME/.local/share}/mise}/installs/"*) continue ;; esac
+    # Another version mise installed is mise's to manage. Both sides resolved:
+    # MISE_DATA_DIR may end in / or name a link.
+    case $(readlink -f "${found%/*}")/ in "$installs"/*) continue ;; esac
     case $(readlink -f "$found") in "$real" | */mise) continue ;; esac
     if ln -snf "$1" "$found"; then
       echo "[check-tools] $found now runs the pinned ${1##*/}"

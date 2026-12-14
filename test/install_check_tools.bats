@@ -131,6 +131,14 @@ run_with_home() {
     PATH="$other:$TMP/out:$TMP/sysbin" "$REPO_ROOT/bin/install_check_tools.sh"
   [ "$status" -eq 0 ]
   [ ! -L "$other/uv" ]
+  # Named with a trailing / or through a link, it is the same directory.
+  ln -s "$TMP/home/m" "$TMP/home/mlink"
+  for d in "$TMP/home/m/" "$TMP/home/mlink"; do
+    run env CHECK_TOOLS_BIN_DIR="$TMP/out" HOME="$TMP/home" MISE_VERSION="$STUB_PIN" MISE_DATA_DIR="$d" \
+      PATH="$other:$TMP/out:$TMP/sysbin" "$REPO_ROOT/bin/install_check_tools.sh"
+    [ "$status" -eq 0 ]
+    [ ! -L "$other/uv" ] || { echo "replaced with MISE_DATA_DIR=$d"; false; }
+  done
 }
 
 @test "a copy that cannot be replaced is a warning, and the install goes on" {
