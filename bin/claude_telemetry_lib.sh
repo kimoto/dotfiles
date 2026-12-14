@@ -22,6 +22,8 @@ telemetry_send() {
   [ -n "$token" ] && [ -z "${TELEMETRY_URL:-}" ] && [ -n "${OTEL_EXPORTER_OTLP_LOGS_ENDPOINT:-}" ] &&
     echo "$0: TELEMETRY_URL is not set, so nothing is sent (OTEL_EXPORTER_OTLP_LOGS_ENDPOINT is not used)" >&2
   [ -n "$token" ] && [[ $endpoint == https://* ]] || return 0
+  # The token is written into a curl config line, where a quote, a backslash or a line break would break it.
+  [[ $token != *[\"\\$'\n\r']* ]] || return 0
   command -v jq >/dev/null 2>&1 && command -v curl >/dev/null 2>&1 || return 0
 
   # The receiver keeps hook.* keys only from service.name claude-hooks.

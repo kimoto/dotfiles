@@ -155,3 +155,12 @@ reading_ago() {
   [ "$status" -eq 0 ]
   [ ! -e "$SENT.claude-args" ]
 }
+
+# The token is written into a curl config line, so a quote, a backslash or a
+# line break in it would break that line; such a token is not sent at all.
+@test "a token that would break the curl config line is not sent" {
+  export TELEMETRY_INGEST_TOKEN='to"k\\1'
+  run "$REPORT"
+  [ "$status" -eq 0 ]
+  [ ! -e "$SENT.stdin" ]
+}
