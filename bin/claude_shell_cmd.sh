@@ -617,6 +617,18 @@ git_subs_unsure() {
   return 1
 }
 
+# git_config_keeps_push <key=value>: a -c setting that leaves a push going where
+# the repo says, with its hooks. A list of what may pass: any other setting
+# can name a remote, a URL rewrite or a hook, so it stays unread.
+git_config_keeps_push() {
+  case $1 in
+    # How the pack is built, not where it goes. A shallow clone needs it to
+    # push a thin pack, so agents type it on most pushes.
+    push.negotiate=true | push.negotiate=false) return 0 ;;
+  esac
+  return 1
+}
+
 # git_subs_emit <kind> <words...>: in git_subs, print the words' git <sub>
 # as kind (git when empty, ? when git's options set its config or repo),
 # where it runs and what follows it; 1 when they are none.
@@ -633,11 +645,14 @@ git_subs_emit() {
     case $skip in
       C) gdir=$(walk "$gdir" "$w") skip="" ; continue ;;
       c) skip="" ; continue ;;
+      cfg) skip="" ; git_config_keeps_push "$w" || kind='?' ; continue ;;
     esac
     case $w in
       -C) skip=C ;;
-      -c | --config-env | --git-dir | --work-tree) skip=c kind='?' ;;
-      -c* | --config-env=* | --git-dir=* | --work-tree=*) kind='?' ;;
+      -c) skip=cfg ;;
+      --config-env | --git-dir | --work-tree) skip=c kind='?' ;;
+      -c*) git_config_keeps_push "${w#-c}" || kind='?' ;;
+      --config-env=* | --git-dir=* | --work-tree=*) kind='?' ;;
       --exec-path | --namespace) skip=c ;;
     esac
   done

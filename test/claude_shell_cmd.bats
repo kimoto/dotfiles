@@ -193,6 +193,16 @@ git|W|origin"
     "git --config-env=a.b=V push pub"; do
     subs_are "$c" "?|W|pub"
   done
+  # A setting that cannot move the push or switch its hooks off is read as plain
+  # git; the same key with another value, or a key that only starts like it, is not.
+  for c in "git -c push.negotiate=true push pub" "git -cpush.negotiate=false push pub"; do
+    subs_are "$c" "git|W|pub"
+  done
+  for c in "git -c push.negotiate=x push pub" "git -c push.negotiate=true.x push pub" \
+    "git -c push.negotiateany=true push pub" "git -c push.negotiate=true -c a.b=c push pub" \
+    "git -c push.negotiate push pub"; do
+    subs_are "$c" "?|W|pub"
+  done
   # An option value that holds the whole command: the push is in that word.
   for c in "env -S 'git push pub'" "env -S'git push pub'" "env --split-string='git push pub'" \
     "env -S 'git push' pub"; do

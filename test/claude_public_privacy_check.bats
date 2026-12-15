@@ -272,6 +272,25 @@ hook_on_git() {
   done
 }
 
+# A thin-pack push from a shallow clone is typed with -c push.negotiate=true;
+# the push still goes where the repo says, so its visibility is still read.
+@test "push: a harmless -c setting does not hide where the push goes" {
+  mkrepo o/priv
+  visibility o priv private
+  printf 'secretword\n' >"$REPO/a.txt"
+  git -C "$REPO" add a.txt
+  git -C "$REPO" -c user.name=t -c user.email=t@example.com commit -q -m "add a"
+  bash_hook "git -c push.negotiate=true push -u origin HEAD"
+  [ "$status" -eq 0 ]
+  [ ! -e "$ASKED" ]
+  bash_hook "git -c remote.origin.url=https://github.com/o/pub push -u origin HEAD"
+  [ "$status" -eq 2 ]
+  git -C "$REPO" remote set-url origin https://github.com/o/pub.git
+  visibility o pub public
+  bash_hook "git -c push.negotiate=true push -u origin HEAD"
+  [ "$status" -eq 2 ]
+}
+
 @test "a repo GitHub does not show without credentials is private for a while" {
   mkrepo o/hidden
   printf 'secretword\n' >"$REPO/a.txt"
