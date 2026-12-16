@@ -38,12 +38,25 @@ judge() {
     jq -r '.result // empty' | sed -E '/^```/d'
 }
 
+# gh_visibility <owner> <repo>: "public" or "private" as gh's own credentials
+# see it, else nothing. A cloud session's proxy answers an anonymous lookup
+# with 403 for every repo it has not attached, so without this a private repo
+# there counts as public and its pushes go to the reviewer, which blocks them.
+gh_visibility() {
+  command -v gh >/dev/null 2>&1 || return 0
+  local t=""
+  command -v timeout >/dev/null 2>&1 && t="timeout 3"
+  $t gh api "repos/$1/$2" --jq 'if .private == false then "public" elif .private == true then "private" else empty end' \
+    2>/dev/null | grep -xE 'public|private'
+}
+
 # is_public <owner> <repo>: whether GitHub shows the repo without credentials,
 # cached for a week. A 404 is private: GitHub hides a private repo that way.
 # It is kept 10 minutes only, as a repo not made yet, or one made public
-# since, answers the same. Any other failure (offline, a timeout, the rate
-# limit) counts as public, so what goes out is reviewed; it too is kept 10
-# minutes, or offline every commit and push would wait the 3 s timeout again.
+# since, answers the same. Any other answer asks gh_visibility; if that has
+# none either (offline, a timeout, the rate limit), it counts as public, so
+# what goes out is reviewed; it too is kept 10 minutes, or offline every
+# commit and push would wait the 3 s timeout again.
 is_public() {
   local dir="${XDG_STATE_HOME:-$HOME/.local/state}/public-privacy-check" v reply code
   local cache="$dir/$1%$2"
@@ -59,7 +72,7 @@ is_public() {
     200) v=$(jq -r 'if .private == false then "public" elif .private == true then "private" else empty end' \
       <<<"${reply%$'\n'*}" 2>/dev/null) ;;
     404) mkdir -p "$dir" && : >"$cache.hidden"; return 1 ;;
-    *) v="" ;;
+    *) v=$(gh_visibility "$1" "$2") ;;
   esac
   mkdir -p "$dir" || return 0
   if [ -z "$v" ]; then
