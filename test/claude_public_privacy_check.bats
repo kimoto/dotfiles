@@ -750,3 +750,25 @@ T -X POST -H 'X: secretword'"; do
   [ "$status" -eq 0 ]
   [ ! -e "$ASKED" ]
 }
+
+# A push that sends no commit the remote lacks still has the command, and any
+# commit or tag it makes, read: an empty log is not a reason to skip review.
+@test "push: nothing new to push still has the command reviewed" {
+  mkrepo o/pub
+  visibility o pub public
+  git -C "$REPO" update-ref "refs/remotes/origin/$(git -C "$REPO" symbolic-ref --short HEAD)" HEAD
+  bash_hook "git commit --allow-empty -m 'about the secretword' && git push"
+  [ "$status" -eq 2 ]
+  bash_hook "git tag -a v1 -m 'about the secretword' && git push origin v1"
+  [ "$status" -eq 2 ]
+}
+
+@test "commit and push: a repo with no commit yet is still reviewed" {
+  REPO="$TMP/repo"
+  mkdir -p "$REPO"
+  git -C "$REPO" init -q
+  git -C "$REPO" remote add origin "https://github.com/o/pub.git"
+  visibility o pub public
+  bash_hook "git commit --allow-empty -m 'about the secretword' && git push"
+  [ "$status" -eq 2 ]
+}

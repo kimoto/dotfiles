@@ -244,10 +244,11 @@ pushed_text() {
     if [ -n "$tags" ]; then
       section_head "tags to push"
       # shellcheck disable=SC2086 # one ref per line, and a ref has no space
-      git -C "$proot" for-each-ref --count=100 --format='tag %(refname:short)%0a%(contents)' $tags
+      git -C "$proot" for-each-ref --count=100 --format='tag %(refname:short)%0a%(contents)' $tags || true
     fi
     section_head "commits to push"
-    (cd "$proot" && commits_text "${refs[@]}" ${not[@]+"${not[@]}"})
+    # No commit to show is no failure: grep -v finding no line returns 1.
+    (cd "$proot" && commits_text "${refs[@]}" ${not[@]+"${not[@]}"}) || true
   done <<<"$1"
 }
 
@@ -297,7 +298,10 @@ collect() {
   cmd=$REPLY
   local starts='(^|[;&|(]|&&|\|\|)[[:space:]]*([A-Za-z_][A-Za-z0-9_]*=[^[:space:]]*[[:space:]]+)*'
   # has_git_sub <sub>: the command runs git <sub> (commit, push).
-  has_git_sub() { git_subs_to "$cmd" "${cwd:-.}" "$1" && [ -n "$GIT_SUBS" ]; }
+  has_git_sub() {
+    git_subs_to "$cmd" "${cwd:-.}" "$1"
+    [ -n "$GIT_SUBS" ]
+  }
   if has_git_sub commit; then
     kind=commit
   elif has_git_sub push; then
