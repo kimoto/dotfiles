@@ -150,14 +150,12 @@ section_head() {
 # answers no verdict: what goes to a public repo unread is what this guards.
 # It runs only for Claude, so the owner can still publish by hand.
 privacy_verdict() {
-  local text verdict private nl=$'\n'
+  local text verdict private
   text=$(head -c "$PRIVACY_MAX_BYTES")
   [ -n "$text" ] || return 0
   verdict=$(judge <<<"$text") || verdict=""
   private=$(jq -r 'if .private == true then "yes" elif .private == false then "no" else empty end' \
-    <<<"$verdict" 2>/dev/null)
-  # Its first answer, as head -n 1 would take it.
-  private=${private%%"$nl"*}
+    <<<"$verdict" 2>/dev/null | head -n 1)
   if [ -z "$private" ]; then
     {
       echo "This goes to a public repo (or one whose visibility GitHub did not answer), and it could not be"
