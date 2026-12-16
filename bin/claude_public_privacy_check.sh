@@ -63,7 +63,7 @@ gh_api_sends_fields() {
 # nothing and the reviewer's minute is spent for nothing. Listed are the reads;
 # a subcommand not listed counts as a write, so a new one is still judged. A gh
 # this cannot see the start of (after xargs, an env prefix) counts as a write
-# too. The command is shell_cmd_read output, one word per word gh gets.
+# too. The command is shell_cmd_read_to output, one word per word gh gets.
 gh_reads_only() {
   local call
   gh_calls_to "$1"
@@ -91,6 +91,7 @@ gh_reads_only() {
 # nothing that ends a command after its first word, is all one call, which
 # needs no grep to tell.
 gh_calls_to() {
+  # x: so an empty command is a key of its own, not the empty start value.
   [ "${GH_CALLS_OF-}" != "x$1" ] || return 0
   GH_CALLS_OF=x$1 GH_CALLS="" GH_CALLS_N=0 GH_WORDS=0
   local m l rest=${1:3}
@@ -313,9 +314,9 @@ collect() {
   [ -n "$kind" ] || exit 0
 
   # pushes: a line for each push in the command, which may leave from
-  # different repos to different remotes: git or ? (git_subs), its repo, its
+  # different repos to different remotes: git or ? (git_subs_to), its repo, its
   # remote, its words after push and its directory, apart by \x1c. The repo
-  # is empty where it runs in none; the remote is empty where git_subs is
+  # is empty where it runs in none; the remote is empty where git_subs_to is
   # unsure of the push, the shell picks it at run time, or the command sets
   # git's config or repo in its environment. Those are judged, and not left
   # to git's hook.

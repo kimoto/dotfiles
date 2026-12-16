@@ -4,7 +4,7 @@
 # This file is *sourced*, not executed, by the review gate, the secret scan,
 # the privacy check and the PR reminder, so all four see the same command.
 #
-# shell_cmd_read <tool> <command> prints it on one line:
+# shell_cmd_read_to <tool> <command> sets REPLY to it, on one line:
 # - commands are joined by " ; ", and each word is printed with its quotes,
 #   escapes and line continuations resolved: git 'pu'sh is git push;
 # - a blank, a line break or a ;&|()<> that quoting made part of a word is
@@ -33,30 +33,25 @@
 # agent's own judgement, not a wall.
 # A hook's quick exit tests shell_cmd_squeeze of the payload under
 # nocasematch, so it does not skip a spelling this file reads.
-# The two bytes shell_cmd_read writes for text inside a word. A pattern that
+# The two bytes shell_cmd_read_to writes for text inside a word. A pattern that
 # looks for the start of a word leaves them out of its boundary class, so a
 # word quoted inside another is not one: [^A-Za-z0-9_$SHELL_CMD_TEXT-].
 SHELL_CMD_TEXT=$'\x1f\x1e'
 
-# git's own options in shell_cmd_read output, up to its subcommand: -C dir,
+# git's own options in shell_cmd_read_to output, up to its subcommand: -C dir,
 # -c x=y, --no-pager, and a redirection, which may sit anywhere in a command.
 # shellcheck disable=SC2034 # read by the hooks that source this file
 SHELL_CMD_GIT_OPTS='([[:space:]]+(-[^[:space:]]+([[:space:]]+[^[:space:]-][^[:space:]]*)?'
 SHELL_CMD_GIT_OPTS+='|([0-9*]*[<>]|&>)[^[:space:]]*))*'
 
 # Each fork of a process is a few ms on every shell call, so the steps below
-# keep their results in REPLY (or a named global) and print only for a caller
-# that asked for the printing form.
+# keep their results in REPLY (or a named global) rather than print them for a
+# $(...) to read.
 SHELL_CMD_NL=$'\n'
 # Results kept for the rest of a run, never taken from the environment.
 unset SHELL_CMD_GIT_VERSION
 
-shell_cmd_read() {
-  shell_cmd_read_to "$1" "$2"
-  printf '%s\n' "$REPLY"
-}
-
-# shell_cmd_read_to <tool> <command>: REPLY is what $(shell_cmd_read ...) is.
+# shell_cmd_read_to <tool> <command>: REPLY is the command as read above.
 # A Bash command with no .exe in it skips the sed, which would leave it as it is.
 shell_cmd_read_to() {
   local c
@@ -191,7 +186,7 @@ shell_cmd_plain() {
     <<<"$2"
 }
 
-# shell_cmd_scan <tool>: stdin, the command as typed, read as shell_cmd_read
+# shell_cmd_scan <tool>: stdin, the command as typed, read as shell_cmd_read_to
 # describes, before the names are made plain. A quote that never closes is
 # taken as a plain character, so it hides nothing after it.
 shell_cmd_scan() {
@@ -588,23 +583,16 @@ walk_to() {
   shell_cmd_chomp
 }
 
-
-# git_subs <scanned> <cwd> <sub>: prints GIT_SUBS, as git_subs_to sets it.
-git_subs() {
-  git_subs_to "$@"
-  printf '%s' "$GIT_SUBS"
-}
-
-# git_subs_to <scanned> <cwd> <sub>: GIT_SUBS is one line for each git <sub> (an ERE: commit,
-# push) the command runs: git, a tab, the directory it runs in, a tab, and its
-# words after <sub>. A git <sub> is one at the start of a command, after
-# assignments, a command that runs the rest (timeout, env, sudo, ...) and
-# git's own options (SHELL_CMD_GIT_OPTS), so git stash push is not a push.
-# One this cannot place so prints ? for git, for the caller to judge: after
-# another command, where a quoted case left the reading in a pattern, run in
-# another directory (env -C, sudo -D) or as another user (sudo, doas, whose
-# git hooks are not these), or with git's config or repo set for it (-c,
-# --config-env, --git-dir, --work-tree).
+# git_subs_to <scanned> <cwd> <sub>: GIT_SUBS is one line for each git <sub>
+# (an ERE: commit, push) the command runs: git, a tab, the directory it runs
+# in, a tab, and its words after <sub>. A git <sub> is one at the start of a
+# command, after assignments, a command that runs the rest (timeout, env,
+# sudo, ...) and git's own options (SHELL_CMD_GIT_OPTS), so git stash push is
+# not a push. One this cannot place has ? for git, for the caller to judge:
+# after another command, where a quoted case left the reading in a pattern,
+# run in another directory (env -C, sudo -D) or as another user (sudo, doas,
+# whose git hooks are not these), or with git's config or repo set for it
+# (-c, --config-env, --git-dir, --work-tree).
 # The directory follows each cd, pushd and popd before it that runs in git's
 # own shell, then each -C among git's own options, each taken from the one
 # before. A ( ... ) is a subshell: what moves inside it stays inside; a case
@@ -669,7 +657,7 @@ git_subs_to() {
   done
 }
 
-# git_subs_save_stack: in git_subs, the pushd stack into saved_stack[depth],
+# git_subs_save_stack: in git_subs_to, the pushd stack into saved_stack[depth],
 # joined by \x1d, as $(...) would leave it.
 git_subs_save_stack() {
   local IFS=$'\x1d'
@@ -678,7 +666,7 @@ git_subs_save_stack() {
   saved_stack[depth]=$REPLY
 }
 
-# git_subs_run: in git_subs, the command in seg, which t ends: a move, or a
+# git_subs_run: in git_subs_to, the command in seg, which t ends: a move, or a
 # git <sub> to print.
 git_subs_run() {
   local w
@@ -725,7 +713,7 @@ git_subs_run() {
   return 0
 }
 
-# git_subs_wrapped: in git_subs, a git <sub> that a wrapper's option value
+# git_subs_wrapped: in git_subs_to, a git <sub> that a wrapper's option value
 # holds (env -S 'git push', its spaces read as \037), printed as ?.
 git_subs_wrapped() {
   local j w
@@ -736,7 +724,7 @@ git_subs_wrapped() {
   return 1
 }
 
-# git_subs_unsure <from>: in git_subs, a git <sub> in seg at or after word
+# git_subs_unsure <from>: in git_subs_to, a git <sub> in seg at or after word
 # from, printed as ?; 1 when there is none.
 git_subs_unsure() {
   local j
@@ -759,7 +747,7 @@ git_config_keeps_push() {
   return 1
 }
 
-# git_subs_emit <kind> <words...>: in git_subs, print the words' git <sub>
+# git_subs_emit <kind> <words...>: in git_subs_to, add the words' git <sub>
 # as kind (git when empty, ? when git's options set its config or repo),
 # where it runs and what follows it; 1 when they are none.
 git_subs_emit() {
@@ -789,14 +777,8 @@ git_subs_emit() {
   GIT_SUBS+="$kind"$'\t'"${gdir:-.}"$'\t'"$rest"$'\n'
 }
 
-# git_sub_dir <scanned> <cwd> <sub>: prints the directory the command's last
-# git <sub> runs in, as git_subs reads it; cwd when it runs none.
-git_sub_dir() {
-  git_sub_dir_to "$@"
-  printf '%s\n' "$REPLY"
-}
-
-# git_sub_dir_to <scanned> <cwd> <sub>: REPLY is what $(git_sub_dir ...) is.
+# git_sub_dir_to <scanned> <cwd> <sub>: REPLY is the directory the command's
+# last git <sub> runs in, as git_subs_to reads it; cwd when it runs none.
 git_sub_dir_to() {
   local last
   git_subs_to "$@"
@@ -808,7 +790,7 @@ git_sub_dir_to() {
   shell_cmd_chomp
 }
 
-# dir_move <cd|pushd|popd> [its words]: dir and stack, in git_subs, after
+# dir_move <cd|pushd|popd> [its words]: dir and stack, in git_subs_to, after
 # that command, as bash runs it: pushd -n and popd -n change only the stack.
 # A move to a directory that is not there fails, and the shell stays put.
 dir_move() {
@@ -849,18 +831,11 @@ dir_move() {
   esac
 }
 
-# git_push_remote <words after push> <dir>: the remote that push sends to, as
-# git picks it: the first word after push, else --repo, else dir's
-# branch.<name>.pushRemote, remote.pushDefault, branch.<name>.remote, then
-# origin. A URL or a path prints as typed. Prints nothing when the shell picks
-# it at run time ($), so a caller can fail closed.
-git_push_remote() {
-  git_push_remote_to "$@" || return 0
-  printf '%s\n' "$REPLY"
-}
-
-# git_push_remote_to <words after push> <dir>: REPLY is what
-# $(git_push_remote ...) is; 1 when it prints nothing.
+# git_push_remote_to <words after push> <dir>: REPLY is the remote that push
+# sends to, as git picks it: the first word after push, else --repo, else
+# dir's branch.<name>.pushRemote, remote.pushDefault, branch.<name>.remote,
+# then origin. A URL or a path is kept as typed. Empty, and 1, when the shell
+# picks it at run time ($), so a caller can fail closed.
 git_push_remote_to() {
   local w skip="" arg="" repo="" b
   REPLY=""
@@ -900,17 +875,11 @@ redirect_alone() {
   [[ $1 =~ ^[0-9]*(\>\>?|\<|\>\&|\&\>\>?)$ ]]
 }
 
-# git_push_branches <words after push> <dir>: the local branches that push
-# sends: every refspec whose source is one, else the branch checked out. A
-# delete or a tags-only push sends none. A refspec the shell expands at run
-# time is taken for the branch checked out, the push it most often is.
-git_push_branches() {
-  git_push_branches_to "$@"
-  [ -z "$REPLY" ] || printf '%s\n' "$REPLY"
-}
-
-# git_push_branches_to <words after push> <dir>: REPLY is what
-# $(git_push_branches ...) is.
+# git_push_branches_to <words after push> <dir>: REPLY is the local branches
+# that push sends, one a line: every refspec whose source is one, else the
+# branch checked out. A delete or a tags-only push sends none. A refspec the
+# shell expands at run time is taken for the branch checked out, the push it
+# most often is.
 git_push_branches_to() {
   local tags=0 all="" mirror="" dels="" src i out
   local -a words=()
@@ -944,16 +913,9 @@ git_push_branches_to() {
   return 0
 }
 
-# git_push_tags <words after push> <dir>: the local tags that push sends, as
-# refs/tags/<name>: every refspec whose source is one, or all of them with
-# --tags, --mirror or a glob. A delete sends none.
-git_push_tags() {
-  git_push_tags_to "$@"
-  [ -z "$REPLY" ] || printf '%s\n' "$REPLY"
-}
-
-# git_push_tags_to <words after push> <dir>: REPLY is what
-# $(git_push_tags ...) is.
+# git_push_tags_to <words after push> <dir>: REPLY is the local tags that
+# push sends, one a line, as refs/tags/<name>: every refspec whose source is
+# one, or all of them with --tags, --mirror or a glob. A delete sends none.
 git_push_tags_to() {
   local tags=0 all="" mirror="" dels="" src i
   local -a words=()
@@ -978,9 +940,10 @@ git_push_tags_to() {
   return 0
 }
 
-# git_push_words <words after push>: in git_push_branches and git_push_tags,
-# its remote and refspecs into words, and tags, all, mirror and dels (a
-# refspec deletes a ref) set for its options; 1 when it deletes only.
+# git_push_words <words after push>: in git_push_branches_to and
+# git_push_tags_to, its remote and refspecs into words, and tags, all, mirror
+# and dels (a refspec deletes a ref) set for its options; 1 when it deletes
+# only.
 git_push_words() {
   local w skip=0
   local -a args=()

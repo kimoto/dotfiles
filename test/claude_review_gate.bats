@@ -478,10 +478,18 @@ feat/x"
 @test "gh pr create --head names the branch, wherever the session stands" {
   pre_bash "gh pr create --head feat/x --fill" "$TMP"
   [ "$(decision)" = deny ]
+  [[ "$(reason)" == *"PR for feat/x in"* ]]
   pre_bash "gh pr create --head feat/x --fill" "$TMP"
   [ -z "$output" ]
   pre_bash "gh pr create -H feat/other --fill" "$TMP"
   [ "$(decision)" = deny ]
+  [[ "$(reason)" == *"PR for feat/other in"* ]]
+}
+
+@test "a CR in the command is dropped, as from a native jq.exe" {
+  pre_bash $'gh pr create --head fea\rture --fill' "$TMP"
+  [ "$(decision)" = deny ]
+  [[ "$(reason)" == *"PR for feature in"* ]]
 }
 
 @test "a branch named like a sibling store keeps its own mark" {

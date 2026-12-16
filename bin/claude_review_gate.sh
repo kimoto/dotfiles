@@ -37,6 +37,7 @@ pr_dir="$state_dir-pr"
 # a bare container has it where shasum may be missing. The _to forms set REPLY
 # and take a repo's checksum once, as a push asks for the same key thrice.
 repo_key_to() {
+  # x: so an empty repo path is a key of its own, not the empty start value.
   if [ "${repo_sum_of-}" != "x$1" ]; then
     repo_sum=$(cksum < <(printf '%s' "$1"))
     repo_sum=${repo_sum%% *} repo_sum_of=x$1
@@ -211,7 +212,7 @@ judge_branch() {
   deny "This push publishes $lines changed lines on $branch that no review has seen, over the $budget-line budget (\`git -C $(printf '%q' "$dir") log -p --diff-merges=remerge $(printf '%q' "${shown%% *}")${shown#"${shown%% *}"}\`). Review them before they leave this machine, as $(skill_ref) says. Then run \`$(gate_cmd) mark $(printf '%q' "$dir") $session\` and push again. If these commits need no review (a revert), say why and push again." push_unreviewed
 }
 
-# Every git push in the command, each where it runs, as git_subs reads it,
+# Every git push in the command, each where it runs, as git_subs_to reads it,
 # one it is unsure of too. Each branch it sends is judged.
 push_gate() {
   local dir rest b
@@ -227,7 +228,7 @@ push_gate() {
 
 # PowerShell: Claude Code's other shell tool on Windows, where git and gh are
 # typed the same way.
-# A command without the word reads no further: git_subs walks every word.
+# A command without the word reads no further: git_subs_to walks every word.
 if [[ "$tool" == Bash || "$tool" == PowerShell ]] && [[ $cmd == *push* ]]; then
   push_gate
 fi

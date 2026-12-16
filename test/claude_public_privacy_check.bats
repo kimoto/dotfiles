@@ -772,3 +772,43 @@ T -X POST -H 'X: secretword'"; do
   bash_hook "git commit --allow-empty -m 'about the secretword' && git push"
   [ "$status" -eq 2 ]
 }
+
+# A native jq.exe under Git Bash ends each line it prints with CR LF.
+@test "payload: a CR on the tool name or cwd is dropped, as from a native jq.exe" {
+  mkrepo o/pub
+  visibility o pub public
+  local c="git commit -m 'about the secretword'"
+  hook "{\"tool_name\":\"Bash\\r\",\"cwd\":\"$REPO\\r\",\"tool_input\":{\"command\":\"$c\"}}"
+  [ "$status" -eq 2 ]
+}
+
+@test "a judge that prints more than one verdict is taken at its first" {
+  mkrepo o/pub
+  visibility o pub public
+  local yes='echo "{\"private\":true,\"quotes\":[\"x\"],\"why\":\"w\"}"' no='echo "{\"private\":false}"'
+  PRIVACY_JUDGE="cat >/dev/null; $yes; $no" bash_hook "git commit -m \"about the weather\""
+  [ "$status" -eq 2 ]
+  PRIVACY_JUDGE="cat >/dev/null; $no; $yes" bash_hook "git commit -m \"about the weather\""
+  [ "$status" -eq 0 ]
+}
+
+@test "gh: a read whose words name gh again is still judged as a write" {
+  mkrepo o/pub
+  visibility o pub public
+  bash_hook "gh pr view 1 gh secretword"
+  [ "$status" -eq 2 ]
+}
+
+@test "commit: an event name that only holds commit-msg is not that event" {
+  mkrepo o/pub
+  visibility o pub public
+  git_hooks_on commit-msg
+  for e in xcommit-msg commit-msg-x; do
+    git -C "$REPO" config hook.claude-privacy-commit.event "$e"
+    hook_on_git 2.54.0 "git commit -m \"the secretword\""
+    [ "$status" -eq 2 ] || { echo "left to git: $e"; false; }
+  done
+  git -C "$REPO" config --add hook.claude-privacy-commit.event commit-msg
+  hook_on_git 2.54.0 "git commit -m \"the secretword\""
+  [ "$status" -eq 0 ]
+}
