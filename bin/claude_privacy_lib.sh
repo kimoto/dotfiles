@@ -51,7 +51,7 @@ gh_visibility() {
   command -v gh >/dev/null 2>&1 || return 0
   local t
   t=$(command -v timeout || command -v gtimeout) || return 0
-  "$t" 3 gh api "repos/$1/$2" --jq "$VISIBILITY_JQ" 2>/dev/null | grep -xE 'public|private'
+  "$t" -k 1 3 gh api "repos/$1/$2" --jq "$VISIBILITY_JQ" 2>/dev/null | grep -xE 'public|private'
 }
 
 # is_public <owner> <repo>: whether GitHub shows the repo without credentials,
@@ -73,7 +73,8 @@ is_public() {
   reply=$(curl -sS --max-time 3 -w '\n%{http_code}' "https://api.github.com/repos/$1/$2" 2>/dev/null)
   code=${reply##*$'\n'}
   case $code in
-    200) v=$(jq -r "$VISIBILITY_JQ" <<<"${reply%$'\n'*}" 2>/dev/null) ;;
+    200) v=$(jq -r "$VISIBILITY_JQ" <<<"${reply%$'\n'*}" 2>/dev/null)
+      [ -n "$v" ] || v=$(gh_visibility "$1" "$2") ;;
     404) mkdir -p "$dir" && : >"$cache.hidden"; return 1 ;;
     *) v=$(gh_visibility "$1" "$2") ;;
   esac

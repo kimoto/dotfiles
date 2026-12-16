@@ -282,7 +282,9 @@ hook_on_git() {
   printf '#!/bin/sh\nprintf "{}\\n403"\n' >"$TMP/bin/curl"
   chmod +x "$TMP/bin/curl"
   printf '#!/bin/sh\necho private\n' >"$TMP/bin/gh"
-  chmod +x "$TMP/bin/gh"
+  # Stock macOS has no timeout, and gh is not asked without one.
+  printf '#!/bin/sh\nshift 3\nexec "$@"\n' >"$TMP/bin/timeout"
+  chmod +x "$TMP/bin/gh" "$TMP/bin/timeout"
   PATH="$TMP/bin:$PATH" bash_hook "git add a.txt && git commit -m x"
   [ "$status" -eq 0 ]
   [ ! -e "$ASKED" ]
