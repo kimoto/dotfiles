@@ -198,3 +198,21 @@ JSON
     | select(contains("claude_pr_description_reminder.sh"))' \
     "$REPO_ROOT/claudecode/settings-cloud.json" >/dev/null
 }
+
+# Payloads Claude Code never sends: what jq reads of them decides, and one jq
+# that fails on any of the input leaves the hook silent.
+@test "payload: an escaped NUL or several documents are read; a broken one is silent" {
+  run bash -c "printf '%s' \"\$1\" | '$HOOK'" _ '{"tool_input":{"command":"git push \u0000-u"}}'
+  [[ "$output" == *"A git push just ran"* ]]
+  run bash -c "printf '%s' \"\$1\" | '$HOOK'" _ \
+    '{"tool_input":{"command":"echo"}} {"tool_input":{"command":"git push"}}'
+  [[ "$output" == *"A git push just ran"* ]]
+  run bash -c "printf '%s' \"\$1\" | '$HOOK'" _ '{"tool_input":{"command":"git push"}} {'
+  [ "$status" -eq 0 ]
+  [ -z "$output" ]
+  run bash -c "printf '%s' \"\$1\" | '$HOOK'" _ '{"tool_input":{"command":"git push"}} "push"'
+  [ "$status" -eq 0 ]
+  [ -z "$output" ]
+  run bash -c "printf '%s' \"\$1\" | '$HOOK'" _ '{"tool_input":{"command":["git push"]}}'
+  [ -z "$output" ]
+}

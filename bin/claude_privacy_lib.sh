@@ -65,7 +65,8 @@ is_public() {
   local dir="${XDG_STATE_HOME:-$HOME/.local/state}/public-privacy-check" v reply code
   local cache="$dir/$1%$2"
   if [ -n "$(find "$cache" -mtime -7 2>/dev/null)" ]; then
-    [ "$(cat "$cache")" = public ]
+    privacy_read_file "$cache"
+    [ "$REPLY" = public ]
     return
   fi
   [ -z "$(find "$cache.hidden" -mmin -10 2>/dev/null)" ] || return 1
@@ -88,6 +89,16 @@ is_public() {
   [ "$v" = public ]
 }
 
+# privacy_read_file <file>: REPLY is what $(cat file) would be, read without
+# a process: NUL bytes dropped, trailing line breaks taken off.
+privacy_read_file() {
+  local chunk nl=$'\n'
+  REPLY=""
+  while IFS= read -r -d '' chunk; do REPLY+=$chunk; done <"$1"
+  REPLY+=$chunk
+  while [[ $REPLY == *"$nl" ]]; do REPLY=${REPLY%"$nl"}; done
+}
+
 # reviewed_key <tree> <message>: names a commit the commit-msg review already
 # passed, by what it publishes. Same tree and message is the same content, so
 # pre-push need not ask the model about it again.
@@ -102,9 +113,33 @@ reviewed_key() {
 # git accepts for it: any scheme, a user, a port, www., any case, a trailing
 # slash. A push names its URL as typed, and one this misses is not reviewed.
 owner_repo() {
-  local u
-  u=$(tr '[:upper:]' '[:lower:]' <<<"$1" | sed -E 's#/+$##; s#\.git$##')
-  sed -nE 's#^([a-z+]+://)?([^@/]*@)?(www\.)?github\.com(:[0-9]+)?[:/]+([^/]+)/([^/]+)$#\5 \6#p' <<<"$u"
+  owner_repo_to "$1"
+  [ -z "$REPLY" ] || printf '%s\n' "$REPLY"
+}
+
+# owner_repo_to <url>: REPLY is what $(owner_repo ...) is. A URL of plain
+# ASCII URL characters on one line, as remotes are, is read in bash with the
+# same expression; anything else goes through tr and sed.
+owner_repo_to() {
+  local u c re='^([a-z+]+://)?([^@/]*@)?(www\.)?github\.com(:[0-9]+)?[:/]+([^/]+)/([^/]+)$'
+  local upper=ABCDEFGHIJKLMNOPQRSTUVWXYZ lower=abcdefghijklmnopqrstuvwxyz
+  case $1 in
+    *[!0123456789${lower}${upper}:/@.+_~%-]*)
+      u=$(tr '[:upper:]' '[:lower:]' <<<"$1" | sed -E 's#/+$##; s#\.git$##')
+      REPLY=$(sed -nE "s#$re#\\5 \\6#p" <<<"$u")
+      return 0
+      ;;
+  esac
+  REPLY=""
+  u=$1
+  while [ -n "$upper" ]; do
+    c=${upper:0:1} upper=${upper:1}
+    u=${u//"$c"/${lower:0:1}} lower=${lower:1}
+  done
+  while [[ $u == */ ]]; do u=${u%/}; done
+  u=${u%.git}
+  [[ $u =~ $re ]] && REPLY="${BASH_REMATCH[5]} ${BASH_REMATCH[6]}"
+  return 0
 }
 
 # commits_text <git log range...>: messages and added lines of those commits;
@@ -118,9 +153,13 @@ commits_text() {
 }
 
 # section <title>: stdin under a heading, so the model can say where.
+# section_head prints the heading alone, for text that needs no cat to pass.
 section() {
-  printf '\n=== %s ===\n' "$1"
+  section_head "$1"
   cat
+}
+section_head() {
+  printf '\n=== %s ===\n' "$1"
 }
 
 # privacy_verdict: judge the text on stdin. Prints the refusal to stderr and

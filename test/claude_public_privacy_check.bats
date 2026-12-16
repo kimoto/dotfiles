@@ -751,3 +751,89 @@ T -X POST -H 'X: secretword'"; do
   bash_hook "git push origin v1"
   [ "$status" -eq 2 ]
 }
+
+# Payloads Claude Code never sends, read the way one jq per field reads them:
+# an escaped NUL is dropped, every document counts, and what parses before a
+# broken one still does.
+@test "payload: an escaped NUL, several documents, or a broken tail still reach the reviewer" {
+  mkrepo o/pub
+  visibility o pub public
+  local c="git commit -m 'about the secret\\u0000word'"
+  hook "{\"tool_name\":\"Ba\\u0000sh\",\"cwd\":\"$REPO\",\"tool_input\":{\"command\":\"$c\"}}"
+  [ "$status" -eq 2 ]
+  hook "{\"tool_name\":\"Bash\",\"cwd\":\"$REPO\",\"tool_input\":{\"command\":\"echo hi\"}}
+    {\"tool_input\":{\"command\":\"git commit -m 'about the secretword'\"}}"
+  [ "$status" -eq 2 ]
+  hook "\"text\" {\"tool_name\":\"Bash\",\"cwd\":\"$REPO\",\"tool_input\":{\"command\":\"git commit -m secretword\"}} {"
+  [ "$status" -eq 2 ]
+  rm -f "$ASKED"
+  hook "{\"tool_name\":\"Bash\",\"cwd\":\"$REPO\",\"tool_input\":\"git commit -m secretword\"}"
+  [ "$status" -eq 0 ]
+  hook "{\"tool_name\":\"Bash\",\"cwd\":\"$REPO\",\"tool_input\":{\"command\":\"git commit -m secretword\"}"
+  [ "$status" -eq 0 ]
+  hook "{\"tool_name\":[\"Bash\"],\"cwd\":\"$REPO\",\"tool_input\":{\"command\":\"git commit -m secretword\"}}"
+  [ "$status" -eq 0 ]
+  [ ! -e "$ASKED" ]
+}
+
+# A push that sends no commit the remote lacks still has the command, and any
+# commit or tag it makes, read: an empty log is not a reason to skip review.
+@test "push: nothing new to push still has the command reviewed" {
+  mkrepo o/pub
+  visibility o pub public
+  git -C "$REPO" update-ref "refs/remotes/origin/$(git -C "$REPO" symbolic-ref --short HEAD)" HEAD
+  bash_hook "git commit --allow-empty -m 'about the secretword' && git push"
+  [ "$status" -eq 2 ]
+  bash_hook "git tag -a v1 -m 'about the secretword' && git push origin v1"
+  [ "$status" -eq 2 ]
+}
+
+@test "commit and push: a repo with no commit yet is still reviewed" {
+  REPO="$TMP/repo"
+  mkdir -p "$REPO"
+  git -C "$REPO" init -q
+  git -C "$REPO" remote add origin "https://github.com/o/pub.git"
+  visibility o pub public
+  bash_hook "git commit --allow-empty -m 'about the secretword' && git push"
+  [ "$status" -eq 2 ]
+}
+
+# A native jq.exe under Git Bash ends each line it prints with CR LF.
+@test "payload: a CR on the tool name or cwd is dropped, as from a native jq.exe" {
+  mkrepo o/pub
+  visibility o pub public
+  local c="git commit -m 'about the secretword'"
+  hook "{\"tool_name\":\"Bash\\r\",\"cwd\":\"$REPO\\r\",\"tool_input\":{\"command\":\"$c\"}}"
+  [ "$status" -eq 2 ]
+}
+
+@test "a judge that prints more than one verdict is taken at its first" {
+  mkrepo o/pub
+  visibility o pub public
+  local yes='echo "{\"private\":true,\"quotes\":[\"x\"],\"why\":\"w\"}"' no='echo "{\"private\":false}"'
+  PRIVACY_JUDGE="cat >/dev/null; $yes; $no" bash_hook "git commit -m \"about the weather\""
+  [ "$status" -eq 2 ]
+  PRIVACY_JUDGE="cat >/dev/null; $no; $yes" bash_hook "git commit -m \"about the weather\""
+  [ "$status" -eq 0 ]
+}
+
+@test "gh: a read whose words name gh again is still judged as a write" {
+  mkrepo o/pub
+  visibility o pub public
+  bash_hook "gh pr view 1 gh secretword"
+  [ "$status" -eq 2 ]
+}
+
+@test "commit: an event name that only holds commit-msg is not that event" {
+  mkrepo o/pub
+  visibility o pub public
+  git_hooks_on commit-msg
+  for e in xcommit-msg commit-msg-x; do
+    git -C "$REPO" config hook.claude-privacy-commit.event "$e"
+    hook_on_git 2.54.0 "git commit -m \"the secretword\""
+    [ "$status" -eq 2 ] || { echo "left to git: $e"; false; }
+  done
+  git -C "$REPO" config --add hook.claude-privacy-commit.event commit-msg
+  hook_on_git 2.54.0 "git commit -m \"the secretword\""
+  [ "$status" -eq 0 ]
+}

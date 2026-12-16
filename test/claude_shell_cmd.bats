@@ -1,9 +1,11 @@
 #!/usr/bin/env bats
 
-# Tests for bin/claude_shell_cmd.sh: shell_cmd_read prints a command as the
+# Tests for bin/claude_shell_cmd.sh: shell_cmd_read_to reads a command as the
 # shell reads it, one line, with the words git and gh will get. In the output
 # here a blank that quoting kept in a word shows as _, and any other
 # character quoting made text, as ~.
+
+bats_require_minimum_version 1.5.0
 
 setup() {
   REPO_ROOT="$(cd "$BATS_TEST_DIRNAME/.." && pwd)"
@@ -18,7 +20,8 @@ setup() {
 # read_as <expected> <command> [tool]
 read_as() {
   local got
-  got=$(shell_cmd_read "${3:-Bash}" "$2" | tr '\037\036' '_~')
+  shell_cmd_read_to "${3:-Bash}" "$2"
+  got=$(printf '%s' "$REPLY" | tr '\037\036' '_~')
   [ "$got" = "$1" ] || { printf 'command:  %s\nexpected: %s\ngot:      %s\n' "$2" "$1" "$got"; return 1; }
 }
 
@@ -89,6 +92,12 @@ read_as() {
   read_as "echo a\"b" 'echo "a`"b"' PowerShell
 }
 
+@test "git.exe and gh.exe in any case, or a path to them, are git and gh" {
+  read_as "git push" 'GIT.EXE push'
+  read_as "git push" 'C:/x/Git.Exe push'
+  read_as "gh pr create" 'gh.EXE pr create'
+}
+
 @test "PowerShell: comments, here-strings and subexpressions" {
   read_as "echo a" 'echo a # git push' PowerShell
   read_as "echo a" $'<# git push\n#> echo a' PowerShell
@@ -118,7 +127,9 @@ read_as() {
 # $W, a repo that holds every directory named here.
 sub_dir_is() {
   local got
-  got=$(git_sub_dir "$(shell_cmd_read Bash "$2")" "$W" push)
+  shell_cmd_read_to Bash "$2"
+  git_sub_dir_to "$REPLY" "$W" push
+  got=$REPLY
   [ "$got" = "$1" ] || { printf 'command: %s\nexpected: %s\ngot: %s\n' "$2" "$1" "$got"; return 1; }
 }
 
@@ -156,10 +167,12 @@ sub_dir_is() {
 }
 
 # subs_are <command> <expected lines>: each git push the command runs, as
-# git_subs prints it, with $W written as W and a tab as |.
+# git_subs_to has it, with $W written as W and a tab as |.
 subs_are() {
   local got
-  got=$(git_subs "$(shell_cmd_read Bash "$1")" "$W" push | sed "s#$W#W#g" | tr '\t' '|')
+  shell_cmd_read_to Bash "$1"
+  git_subs_to "$REPLY" "$W" push || true
+  got=$(printf '%s' "$GIT_SUBS" | sed "s#$W#W#g" | tr '\t' '|')
   [ "$got" = "$2" ] || { printf 'command: %s\nexpected: %s\ngot: %s\n' "$1" "$2" "$got"; return 1; }
 }
 
@@ -214,36 +227,44 @@ git|W|origin"
   subs_are "echo git stash push" ""
 }
 
+# branches <words after push> <dir>: git_push_branches_to's branches, one a line.
+branches() {
+  git_push_branches_to "$1" "$2"
+  [ -z "$REPLY" ] || printf '%s\n' "$REPLY"
+}
+
 @test "a push of every branch, a glob or @ names the branches it sends" {
   W="$BATS_TEST_TMPDIR/w"
   git init -q -b main "$W"
   git -C "$W" -c user.name=t -c user.email=t@example.com commit -q --allow-empty -m x
   git -C "$W" branch other
   for w in "--all" "--mirror" "--branches" "origin refs/heads/*:refs/heads/*" "origin *"; do
-    [ "$(git_push_branches "$w" "$W" | sort | tr '\n' ' ')" = "main other " ] || { echo "read: $w"; false; }
+    [ "$(branches "$w" "$W" | sort | tr '\n' ' ')" = "main other " ] || { echo "read: $w"; false; }
   done
-  [ "$(git_push_branches "origin @" "$W")" = main ]
+  [ "$(branches "origin @" "$W")" = main ]
   # A delete in one refspec still sends the others; a lone : sends matching ones.
-  [ "$(git_push_branches "origin :old other" "$W")" = other ]
-  [ "$(git_push_branches "origin :" "$W" | sort | tr '\n' ' ')" = "main other " ]
-  [ -z "$(git_push_branches "origin --delete other" "$W")" ]
-  [ -z "$(git_push_branches "origin :other" "$W")" ]
-  [ "$(git_push_branches "origin +:" "$W" | sort | tr '\n' ' ')" = "main other " ]
-  [ -z "$(git_push_branches "origin +:other" "$W")" ]
+  [ "$(branches "origin :old other" "$W")" = other ]
+  [ "$(branches "origin :" "$W" | sort | tr '\n' ' ')" = "main other " ]
+  [ -z "$(branches "origin --delete other" "$W")" ]
+  [ -z "$(branches "origin :other" "$W")" ]
+  [ "$(branches "origin +:" "$W" | sort | tr '\n' ' ')" = "main other " ]
+  [ -z "$(branches "origin +:other" "$W")" ]
   # A glob over other refs may write any branch.
-  [ "$(git_push_branches "origin refs/remotes/o/*:refs/heads/*" "$W" | sort | tr '\n' ' ')" = "main other " ]
+  [ "$(branches "origin refs/remotes/o/*:refs/heads/*" "$W" | sort | tr '\n' ' ')" = "main other " ]
   # A redirect's target is a file, not a refspec.
-  [ "$(git_push_branches "origin > /tmp/log" "$W")" = main ]
-  [ "$(git_push_branches "origin 2>> /tmp/log other" "$W")" = other ]
-  [ "$(git_push_remote "> /tmp/log" "$W")" = origin ]
+  [ "$(branches "origin > /tmp/log" "$W")" = main ]
+  [ "$(branches "origin 2>> /tmp/log other" "$W")" = other ]
+  git_push_remote_to "> /tmp/log" "$W"
+  [ "$REPLY" = origin ]
   # A tag glob sends no branch.
-  [ -z "$(git_push_branches "origin refs/tags/*" "$W")" ]
+  [ -z "$(branches "origin refs/tags/*" "$W")" ]
 }
 
 @test "a push remote the shell expands is unknown" {
-  [ "$(git_push_remote 'pub' .)" = pub ]
+  git_push_remote_to 'pub' .
+  [ "$REPLY" = pub ]
   for w in 'p{u,}b' 'pu*' 'pu?' '[p]ub' '$R'; do
-    [ -z "$(git_push_remote "$w" .)" ] || { echo "read: $w"; false; }
+    ! git_push_remote_to "$w" . && [ -z "$REPLY" ] || { echo "read: $w"; false; }
   done
 }
 
@@ -282,8 +303,21 @@ git|W|origin"
 }
 
 @test "a word quoted inside another word does not start one" {
-  ! git_hooks_tampered "$(shell_cmd_read Bash 'git commit -m "Bump env"')"
-  git_hooks_tampered "$(shell_cmd_read Bash 'env X=1 git commit -m x')"
+  shell_cmd_read_to Bash 'git commit -m "Bump env"'
+  run ! git_hooks_tampered "$REPLY"
+  shell_cmd_read_to Bash 'env X=1 git commit -m x'
+  git_hooks_tampered "$REPLY"
+}
+
+# The grep that reads past a line break or a non-ASCII byte gives the same
+# answer as bash's own reading of a plain line.
+@test "a commit's -n or --no-verify is found past other text and lines" {
+  git_skips_hooks "git commit -n -m '日本語'" commit
+  git_skips_hooks "git commit --no-verify -m '日本語'" commit
+  run ! git_skips_hooks "git commit -m '日本語'" commit
+  git_skips_hooks $'echo a\ngit commit -n' commit
+  run ! git_skips_hooks $'git commit -m a\necho -n' commit
+  git_skips_hooks $'git push --no-verify\necho 日本語' push
 }
 
 # Every hook reads every shell call through this; a long here-document body,
@@ -292,10 +326,10 @@ git|W|origin"
 @test "a 20 KB command is read in well under a second" {
   local body out cpu
   body=$(seq 1 400 | sed 's/^/line of text with "quotes" and $vars /')
-  out=$({ TIMEFORMAT='%U %S'; time shell_cmd_read Bash "cat >b.md <<'EOF'
+  out=$({ TIMEFORMAT='%U %S'; time shell_cmd_read_to Bash "cat >b.md <<'EOF'
 $body
 EOF
-gh pr view --json body" >"$BATS_TEST_TMPDIR/out"; } 2>&1)
+gh pr view --json body"; printf '%s\n' "$REPLY" >"$BATS_TEST_TMPDIR/out"; } 2>&1)
   [ "$(cat "$BATS_TEST_TMPDIR/out")" = "cat >b.md << EOF ; gh pr view --json body" ]
   cpu=$(awk '{ print ($1 + $2 < 0.5) }' <<<"$out")
   [ "$cpu" = 1 ]

@@ -40,19 +40,28 @@ shopt -s nocasematch
 shell_cmd_squeeze "$payload"
 [[ "$REPLY" == *commit* ]] || exit 0
 shopt -u nocasematch
-cmd=$(jq -r '.tool_input.command // empty' <<<"$payload" 2>/dev/null)
-cwd=$(jq -r '.cwd // empty' <<<"$payload" 2>/dev/null | tr -d '\r')
-tool=$(jq -r '.tool_name // empty' <<<"$payload" 2>/dev/null | tr -d '\r')
+if shell_cmd_json "$payload" .tool_input.command cr:.cwd cr:.tool_name; then
+  cmd=${SHELL_CMD_JSON[0]} cwd=${SHELL_CMD_JSON[1]} tool=${SHELL_CMD_JSON[2]}
+else
+  shell_cmd_json_one "$payload" .tool_input.command
+  cmd=$REPLY
+  shell_cmd_json_one "$payload" cr:.cwd
+  cwd=$REPLY
+  shell_cmd_json_one "$payload" cr:.tool_name
+  tool=$REPLY
+fi
 [ -n "$cmd" ] || exit 0
-cmd=$(shell_cmd_read "$tool" "$cmd")
+shell_cmd_read_to "$tool" "$cmd"
+cmd=$REPLY
 
 # Same shape as bin/claude_pr_description_reminder.sh: git (with options such
 # as -C <dir>) followed by commit, at the start of a command in the line.
 commit_re="(^|[;&|(]|&&|\\|\\|)[[:space:]]*git${SHELL_CMD_GIT_OPTS}[[:space:]]+commit([[:space:]]|\$)"
-grep -qE "$commit_re" <<<"$cmd" || exit 0
+shell_cmd_grep_q "$commit_re" "$cmd" || exit 0
 
 # A cd or git -C before the commit moves it out of cwd.
-dir=$(git_sub_dir "$cmd" "${cwd:-.}" commit)
+git_sub_dir_to "$cmd" "${cwd:-.}" commit
+dir=$REPLY
 root=$(git -C "$dir" rev-parse --show-toplevel 2>/dev/null) || exit 0
 
 if ! git_skips_hooks "$cmd" commit; then
