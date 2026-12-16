@@ -291,6 +291,8 @@ hook_on_git() {
   printf '#!/bin/sh\necho public\n' >"$TMP/bin/gh"
   PATH="$TMP/bin:$PATH" bash_hook "git add a.txt && git commit -m x"
   [ "$status" -eq 2 ]
+  [ -e "$ASKED" ]  # the reviewer blocked it, not some other path
+  [ "$(cat "$XDG_STATE_HOME/public-privacy-check/o%attached")" = public ]
 }
 
 # A thin-pack push from a shallow clone is typed with -c push.negotiate=true;

@@ -42,12 +42,16 @@ judge() {
 # see it, else nothing. A cloud session's proxy answers an anonymous lookup
 # with 403 for every repo it has not attached, so without this a private repo
 # there counts as public and its pushes go to the reviewer, which blocks them.
+VISIBILITY_JQ='if .private == false then "public" elif .private == true then "private" else empty end'
+
+# gh has no time limit of its own, so without timeout (stock macOS has none)
+# it is not asked: a stalled network would hold every hook. The repo then
+# counts as public, as before this lookup existed.
 gh_visibility() {
   command -v gh >/dev/null 2>&1 || return 0
-  local t=""
-  command -v timeout >/dev/null 2>&1 && t="timeout 3"
-  $t gh api "repos/$1/$2" --jq 'if .private == false then "public" elif .private == true then "private" else empty end' \
-    2>/dev/null | grep -xE 'public|private'
+  local t
+  t=$(command -v timeout || command -v gtimeout) || return 0
+  "$t" 3 gh api "repos/$1/$2" --jq "$VISIBILITY_JQ" 2>/dev/null | grep -xE 'public|private'
 }
 
 # is_public <owner> <repo>: whether GitHub shows the repo without credentials,
@@ -56,7 +60,7 @@ gh_visibility() {
 # since, answers the same. Any other answer asks gh_visibility; if that has
 # none either (offline, a timeout, the rate limit), it counts as public, so
 # what goes out is reviewed; it too is kept 10 minutes, or offline every
-# commit and push would wait the 3 s timeout again.
+# commit and push would wait again: up to 6 s, curl's 3 s then gh's.
 is_public() {
   local dir="${XDG_STATE_HOME:-$HOME/.local/state}/public-privacy-check" v reply code
   local cache="$dir/$1%$2"
@@ -69,8 +73,7 @@ is_public() {
   reply=$(curl -sS --max-time 3 -w '\n%{http_code}' "https://api.github.com/repos/$1/$2" 2>/dev/null)
   code=${reply##*$'\n'}
   case $code in
-    200) v=$(jq -r 'if .private == false then "public" elif .private == true then "private" else empty end' \
-      <<<"${reply%$'\n'*}" 2>/dev/null) ;;
+    200) v=$(jq -r "$VISIBILITY_JQ" <<<"${reply%$'\n'*}" 2>/dev/null) ;;
     404) mkdir -p "$dir" && : >"$cache.hidden"; return 1 ;;
     *) v=$(gh_visibility "$1" "$2") ;;
   esac
