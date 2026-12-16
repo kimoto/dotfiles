@@ -21,6 +21,8 @@
 # visibility GitHub did not answer; every other call
 # leaves before the model is asked (latency.md: the wait is the check).
 set -uo pipefail
+# gh_calls_to's last command, never taken from the environment.
+GH_CALLS_OF=""
 
 # gh_method_flags_all_read <call>: 0 when every -X or --method in a gh api
 # call names GET or HEAD outright, 1 when any does not (another method, -X
@@ -63,10 +65,9 @@ gh_api_sends_fields() {
 # this cannot see the start of (after xargs, an env prefix) counts as a write
 # too. The command is shell_cmd_read output, one word per word gh gets.
 gh_reads_only() {
-  local call calls words
-  calls=$(grep -oE '(^|[;&|(])[[:space:]]*gh[[:space:]][^;&|)]*' <<<"$1" | sed -E 's/^[;&|(]?[[:space:]]*//')
-  words=$(grep -oE "(^|[^A-Za-z0-9_./$SHELL_CMD_TEXT-])gh[[:space:]]" <<<"$1" | wc -l)
-  [ "$(printf '%s\n' "$calls" | grep -c .)" -eq "$words" ] || return 1
+  local call
+  gh_calls_to "$1"
+  [ "$GH_CALLS_N" -eq "$GH_WORDS" ] || return 1
   while IFS= read -r call; do
     if [[ $call =~ ^gh[[:space:]]+api([[:space:]]|$) ]]; then
       # An expansion the shell does at run time: its words are not known.
@@ -81,13 +82,46 @@ gh_reads_only() {
       [[ $call =~ ^gh[[:space:]]+(pr|issue|release)[[:space:]]+([a-z]+) ]] || return 1
       case ${BASH_REMATCH[2]} in view | list | status | diff | checks | checkout | download) ;; *) return 1 ;; esac
     fi
-  done <<<"$calls"
+  done <<<"$GH_CALLS"
+}
+
+# gh_calls_to <command>: GH_CALLS is each gh call in it from its gh on, one a
+# line, GH_CALLS_N how many, and GH_WORDS how many words gh it holds; the same
+# command is read once. A lone gh call of plain ASCII, with no other gh and
+# nothing that ends a command after its first word, is all one call, which
+# needs no grep to tell.
+gh_calls_to() {
+  [ "${GH_CALLS_OF-}" != "x$1" ] || return 0
+  GH_CALLS_OF=x$1 GH_CALLS="" GH_CALLS_N=0 GH_WORDS=0
+  local m l rest=${1:3}
+  if shell_cmd_ascii "$1" && [[ $1 == gh[\ $'\t']* && $rest != *[\;\&\|\)]* && $rest != *gh* &&
+    $1 != *"$SHELL_CMD_NL"* ]]; then
+    GH_CALLS=$1 GH_CALLS_N=1 GH_WORDS=1
+    return 0
+  fi
+  # As sed 's/^[;&|(]?[[:space:]]*//' takes each line.
+  m=$(grep -oE '(^|[;&|(])[[:space:]]*gh[[:space:]][^;&|)]*' <<<"$1")
+  if [ -n "$m" ]; then
+    while IFS= read -r l; do
+      case $l in [\;\&\|\(]*) l=${l:1} ;; esac
+      while [[ $l == [[:space:]]* ]]; do l=${l:1}; done
+      GH_CALLS+=$l$'\n'
+      [ -z "$l" ] || GH_CALLS_N=$((GH_CALLS_N + 1))
+    done <<<"$m"
+    REPLY=$GH_CALLS
+    shell_cmd_chomp
+    GH_CALLS=$REPLY
+  fi
+  m=$(grep -oE "(^|[^A-Za-z0-9_./$SHELL_CMD_TEXT-])gh[[:space:]]" <<<"$1")
+  [ -z "$m" ] || while IFS= read -r l; do GH_WORDS=$((GH_WORDS + 1)); done <<<"$m"
 }
 
 # repo_words <text>: "owner repo" for each repo gh would read from it: an API
 # path (repos/OWNER/REPO, or a full URL to one), and -R/--repo or GH_REPO
 # (a scheme and HOST/ before OWNER/REPO are dropped).
 repo_words() {
+  # Nothing to find without one of these: as grep finding nothing.
+  case $1 in *repos/* | *-R* | *--repo* | *GH_REPO=*) ;; *) return 1 ;; esac
   grep -oE '[[:space:]](https://[^/[:space:]]+)?/?repos/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+' <<<"$1" |
     sed -E 's#^[[:space:]](https://[^/]+)?/?repos/##; s#/# #'
   grep -oE '((-R|--repo)[[:space:]=]+|GH_REPO=)[^[:space:];&|()]+' <<<"$1" |
@@ -97,6 +131,7 @@ repo_words() {
 
 # url_repos <text>: "owner repo" of each github.com PR or issue URL in it.
 url_repos() {
+  case $1 in *github.com/*) ;; *) return 1 ;; esac
   grep -oE 'github\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/(pull|issues)/' <<<"$1" |
     sed -E 's#^github\.com/##; s#/(pull|issues)/$##; s#/# #'
 }
@@ -106,10 +141,10 @@ url_repos() {
 # checkout's). When a gh cannot be lined up with its call (after xargs, an env
 # prefix), every repo named anywhere counts, and the default too.
 gh_write_targets() {
-  local call calls t seen
-  calls=$(grep -oE '(^|[;&|(])[[:space:]]*gh[[:space:]][^;&|)]*' <<<"$1" | sed -E 's/^[;&|(]?[[:space:]]*//')
-  seen=$(grep -oE "(^|[^A-Za-z0-9_./$SHELL_CMD_TEXT-])gh[[:space:]]" <<<"$1" | wc -l)
-  if [ "$(printf '%s\n' "$calls" | grep -c .)" -ne "$seen" ]; then
+  local call calls t
+  gh_calls_to "$1"
+  calls=$GH_CALLS
+  if [ "$GH_CALLS_N" -ne "$GH_WORDS" ]; then
     printf '%s\n' "$2"
     repo_words " $1"
   fi
@@ -118,7 +153,11 @@ gh_write_targets() {
     # Only gh api reads a repo from its words; a title or body may name one.
     t=""
     [[ $call =~ ^gh[[:space:]]+api[[:space:]] ]] && t=$(repo_words "$call" | head -n 1)
-    [ -n "$t" ] || t=$(repo_words "$(grep -oE '(-R|--repo)[[:space:]=]+[^[:space:]]+' <<<"$call")" | head -n 1)
+    case $call in
+      *-R* | *--repo*)
+        [ -n "$t" ] || t=$(repo_words "$(grep -oE '(-R|--repo)[[:space:]=]+[^[:space:]]+' <<<"$call")" | head -n 1)
+        ;;
+    esac
     printf '%s\n' "${t:-$2}"
     # A PR or issue named by URL is in that repo. Text may name one too, so it
     # adds a repo to judge and never takes one away.
@@ -126,14 +165,13 @@ gh_write_targets() {
   done <<<"$calls"
 }
 
-# push_urls <root> <remote>: each URL git pushes to for a remote's name;
-# for a URL or a path typed in its place, that, as git first rewrites it by
-# the longest url.<base>.pushInsteadOf it starts with, else by insteadOf.
-# Nothing for a word that is neither: a bare name no remote has may be one
-# the command adds. A path is one that says so (/, ./, ../) or a name with a
-# / that exists from <dir>, where the push runs.
-push_urls() {
-  git -C "$1" remote get-url --push --all "$2" 2>/dev/null && return
+# push_url_rewrite <root> <word> <dir>: for a word no remote has, a URL or
+# a path typed in its place, that, as git first rewrites it by the longest
+# url.<base>.pushInsteadOf it starts with, else by insteadOf. Nothing for a
+# word that is neither: a bare name no remote has may be one the command
+# adds. A path is one that says so (/, ./, ../) or a name with a / that
+# exists from <dir>, where the push runs.
+push_url_rewrite() {
   case $2 in
     *:* | /* | ./* | ../*) ;;
     */*) [ -e "$3/$2" ] || return 0 ;;
@@ -150,20 +188,27 @@ push_urls() {
   printf '%s\n' "$2"
 }
 
-# push_targets <root> <remote> <dir>: "owner repo" of each repo a push sends
-# to; "? ?", which counts as public, where the hook cannot place it: a remote
-# the shell picks at run time or no config names, or a URL that names GitHub
-# in a shape owner_repo cannot read.
-push_targets() {
-  local urls url t
-  [ -n "$1" ] && [ -n "$2" ] || { echo '? ?'; return; }
-  urls=$(push_urls "$1" "$2" "$3")
-  [ -n "$urls" ] || { echo '? ?'; return; }
+# push_targets_to <root> <remote> <dir>: REPLY is "owner repo" of each repo
+# a push sends to, a line each, for each URL git pushes the remote to; "? ?",
+# which counts as public, where the hook cannot place it: a remote the shell
+# picks at run time or no config names, or a URL that names GitHub in a shape
+# owner_repo cannot read.
+push_targets_to() {
+  local urls url t all=""
+  REPLY='? ?'
+  [ -n "$1" ] && [ -n "$2" ] || return 0
+  # git remote get-url prints nothing when it fails.
+  urls=$(git -C "$1" remote get-url --push --all "$2" 2>/dev/null) ||
+    urls=$(push_url_rewrite "$1" "$2" "$3")
+  [ -n "$urls" ] || return 0
   while IFS= read -r url; do
-    t=$(owner_repo "$url")
+    owner_repo_to "$url"
+    t=$REPLY
     if [ -z "$t" ] && [[ $(tr '[:upper:]' '[:lower:]' <<<"$url") == *github* ]]; then t='? ?'; fi
-    printf '%s\n' "$t"
+    all+=$t$'\n'
   done <<<"$urls"
+  REPLY=$all
+  shell_cmd_chomp
 }
 
 # pushed_text <pushes>: for each push (see collect), the commits of each
@@ -185,18 +230,24 @@ pushed_text() {
     # Tags as they are, with their messages; branches by name. Neither read
     # (a commit, a ref this cannot place): HEAD. One log for all of them, so
     # commits they share are read once and its cap holds for the push.
-    tags=$(git_push_tags "$rest" "$proot")
+    git_push_tags_to "$rest" "$proot"
+    tags=$REPLY
     refs=()
     while IFS= read -r b; do
       [ -z "$b" ] || refs+=("$b")
-    done < <(printf '%s\n' "$tags"; git_push_branches "$rest" "$proot" | sed 's#^#refs/heads/#')
+    done <<<"$tags"
+    git_push_branches_to "$rest" "$proot"
+    [ -z "$REPLY" ] || while IFS= read -r b; do
+      refs+=("refs/heads/$b")
+    done <<<"$REPLY"
     [ "${#refs[@]}" -gt 0 ] || refs=(HEAD)
     if [ -n "$tags" ]; then
+      section_head "tags to push"
       # shellcheck disable=SC2086 # one ref per line, and a ref has no space
-      git -C "$proot" for-each-ref --count=100 --format='tag %(refname:short)%0a%(contents)' $tags |
-        section "tags to push" || true
+      git -C "$proot" for-each-ref --count=100 --format='tag %(refname:short)%0a%(contents)' $tags
     fi
-    (cd "$proot" && commits_text "${refs[@]}" ${not[@]+"${not[@]}"}) | section "commits to push" || true
+    section_head "commits to push"
+    (cd "$proot" && commits_text "${refs[@]}" ${not[@]+"${not[@]}"})
   done <<<"$1"
 }
 
@@ -204,8 +255,15 @@ pushed_text() {
 # nothing to a public repo.
 collect() {
   local payload=$1 tool ran cmd cwd dir root target owner repo f kind=""
-  tool=$(jq -r '.tool_name // empty' <<<"$payload" 2>/dev/null | tr -d '\r')
-  cwd=$(jq -r '.cwd // empty' <<<"$payload" 2>/dev/null | tr -d '\r')
+  local ran_read=""
+  if shell_cmd_json "$payload" cr:.tool_name cr:.cwd .tool_input.command; then
+    tool=${SHELL_CMD_JSON[0]} cwd=${SHELL_CMD_JSON[1]} ran=${SHELL_CMD_JSON[2]} ran_read=1
+  else
+    shell_cmd_json_one "$payload" cr:.tool_name
+    tool=$REPLY
+    shell_cmd_json_one "$payload" cr:.cwd
+    cwd=$REPLY
+  fi
 
   # PowerShell: Claude Code's other shell tool on Windows, where git and gh
   # are typed the same way.
@@ -230,18 +288,22 @@ collect() {
     return
   fi
 
-  ran=$(jq -r '.tool_input.command // empty' <<<"$payload" 2>/dev/null)
+  if [ -z "$ran_read" ]; then
+    shell_cmd_json_one "$payload" .tool_input.command
+    ran=$REPLY
+  fi
   # cmd is for matching; the reviewer reads what runs.
-  cmd=$(shell_cmd_read "$tool" "$ran")
+  shell_cmd_read_to "$tool" "$ran"
+  cmd=$REPLY
   local starts='(^|[;&|(]|&&|\|\|)[[:space:]]*([A-Za-z_][A-Za-z0-9_]*=[^[:space:]]*[[:space:]]+)*'
   # has_git_sub <sub>: the command runs git <sub> (commit, push).
-  # Not | grep -q: under pipefail, git_subs writing past grep's exit fails it.
-  has_git_sub() { [ -n "$(git_subs "$cmd" "${cwd:-.}" "$1")" ]; }
+  has_git_sub() { git_subs_to "$cmd" "${cwd:-.}" "$1" && [ -n "$GIT_SUBS" ]; }
   if has_git_sub commit; then
     kind=commit
   elif has_git_sub push; then
     kind=push
-  elif grep -qE "${starts}gh[[:space:]]+(pr|issue|release|api)[[:space:]]" <<<"$cmd" && ! gh_reads_only "$cmd"; then
+  elif shell_cmd_grep_q "${starts}gh[[:space:]]+(pr|issue|release|api)[[:space:]]" "$cmd" &&
+    ! gh_reads_only "$cmd"; then
     kind=gh
   fi
   [ -n "$kind" ] || exit 0
@@ -254,18 +316,20 @@ collect() {
   # git's config or repo in its environment. Those are judged, and not left
   # to git's hook.
   local pushes="" pkind pdir prest proot r overridden=""
-  grep -qE 'GIT_(CONFIG|DIR)' <<<"$cmd" && overridden=1
-  while IFS=$'\t' read -r pkind pdir prest; do
+  [[ $cmd =~ GIT_(CONFIG|DIR) ]] && overridden=1
+  git_subs_to "$cmd" "${cwd:-.}" push
+  [ -z "$GIT_SUBS" ] || while IFS=$'\t' read -r pkind pdir prest; do
     proot=$(git -C "$pdir" rev-parse --show-toplevel 2>/dev/null)
     [ -n "$proot" ] || [ "$pkind" = '?' ] || continue
     r=""
-    [ -n "$overridden" ] || [ "$pkind" = '?' ] || r=$(git_push_remote "$prest" "$proot")
+    [ -n "$overridden" ] || [ "$pkind" = '?' ] || { git_push_remote_to "$prest" "$proot"; r=$REPLY; }
     pushes+="$pkind"$'\x1c'"$proot"$'\x1c'"$r"$'\x1c'"$prest"$'\x1c'"$pdir"$'\n'
-  done < <(git_subs "$cmd" "${cwd:-.}" push)
+  done <<<"${GIT_SUBS%"$SHELL_CMD_NL"}"
 
   # A commit is judged in its own repo, even when a push elsewhere follows.
   if [ "$kind" = commit ]; then
-    root=$(git -C "$(git_sub_dir "$cmd" "${cwd:-.}" commit)" rev-parse --show-toplevel 2>/dev/null)
+    git_sub_dir_to "$cmd" "${cwd:-.}" commit
+    root=$(git -C "$REPLY" rev-parse --show-toplevel 2>/dev/null)
     [ -n "$root" ] || exit 0
   elif [ "$kind" = gh ]; then
     root=$(git -C "${cwd:-.}" rev-parse --show-toplevel 2>/dev/null)
@@ -296,10 +360,11 @@ collect() {
   # A commit, and gh by default, go to the checkout's origin; a push to the
   # remote it names.
   if [ "$kind" != push ] && [ -n "$root" ]; then
-    target=$(owner_repo "$(git -C "$root" remote get-url origin 2>/dev/null)")
+    owner_repo_to "$(git -C "$root" remote get-url origin 2>/dev/null)"
+    target=$REPLY
   fi
   while IFS=$'\x1c' read -r pkind proot r prest pdir; do
-    [ -z "$pkind" ] || target+=$'\n'$(push_targets "$proot" "$r" "$pdir")
+    [ -z "$pkind" ] || { push_targets_to "$proot" "$r" "$pdir"; target+=$'\n'$REPLY; }
   done <<<"$pushes"
   [ "$kind" != gh ] || target=$(gh_write_targets "$cmd" "$target")
   local public=""
@@ -309,14 +374,16 @@ collect() {
   done <<<"$target"
   [ -n "$public" ] || exit 0
 
-  printf '%s\n' "$ran" | section "command"
+  section_head "command"
+  printf '%s\n' "$ran"
   case "$kind" in
     commit)
       # Against HEAD, not only the index: `git add x && git commit` arrives as
       # one command, before x is staged.
-      git -C "$root" diff --no-color --no-ext-diff HEAD 2>/dev/null | grep '^[+@]' | section "change to commit"
-      (cd "$root" && git ls-files -z --others --exclude-standard | xargs -0 -r head -c 20000 2>/dev/null) |
-        section "untracked files"
+      section_head "change to commit"
+      git -C "$root" diff --no-color --no-ext-diff HEAD 2>/dev/null | grep '^[+@]'
+      section_head "untracked files"
+      (cd "$root" && git ls-files -z --others --exclude-standard | xargs -0 -r head -c 20000 2>/dev/null)
       # A commit and a push in one command: the push carries what is already
       # committed, too.
       pushed_text "$pushes"
@@ -331,7 +398,8 @@ collect() {
         case "$f" in /* | [A-Za-z]:[/\\]*) ;; *) f="${cwd:-.}/$f" ;; esac
         # shellcheck disable=SC2094 # the name is only a heading; nothing writes $f
         if [ -f "$f" ]; then section "$(basename "$f")" <"$f"; fi
-      done < <(grep -oE '(--body-file|-F)[[:space:]=]+[^[:space:];&|]+' <<<"$cmd" |
+      done < <([[ $cmd == *--body-file* || $cmd == *-F* ]] || exit 0
+        grep -oE '(--body-file|-F)[[:space:]=]+[^[:space:];&|]+' <<<"$cmd" |
         sed -E 's/^(--body-file|-F)[[:space:]=]+//')
       ;;
   esac

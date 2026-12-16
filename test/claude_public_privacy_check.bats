@@ -726,3 +726,27 @@ T -X POST -H 'X: secretword'"; do
   bash_hook "git push origin v1"
   [ "$status" -eq 2 ]
 }
+
+# Payloads Claude Code never sends, read the way one jq per field reads them:
+# an escaped NUL is dropped, every document counts, and what parses before a
+# broken one still does.
+@test "payload: an escaped NUL, several documents, or a broken tail still reach the reviewer" {
+  mkrepo o/pub
+  visibility o pub public
+  local c="git commit -m 'about the secret\\u0000word'"
+  hook "{\"tool_name\":\"Ba\\u0000sh\",\"cwd\":\"$REPO\",\"tool_input\":{\"command\":\"$c\"}}"
+  [ "$status" -eq 2 ]
+  hook "{\"tool_name\":\"Bash\",\"cwd\":\"$REPO\",\"tool_input\":{\"command\":\"echo hi\"}}
+    {\"tool_input\":{\"command\":\"git commit -m 'about the secretword'\"}}"
+  [ "$status" -eq 2 ]
+  hook "\"text\" {\"tool_name\":\"Bash\",\"cwd\":\"$REPO\",\"tool_input\":{\"command\":\"git commit -m secretword\"}} {"
+  [ "$status" -eq 2 ]
+  rm -f "$ASKED"
+  hook "{\"tool_name\":\"Bash\",\"cwd\":\"$REPO\",\"tool_input\":\"git commit -m secretword\"}"
+  [ "$status" -eq 0 ]
+  hook "{\"tool_name\":\"Bash\",\"cwd\":\"$REPO\",\"tool_input\":{\"command\":\"git commit -m secretword\"}"
+  [ "$status" -eq 0 ]
+  hook "{\"tool_name\":[\"Bash\"],\"cwd\":\"$REPO\",\"tool_input\":{\"command\":\"git commit -m secretword\"}}"
+  [ "$status" -eq 0 ]
+  [ ! -e "$ASKED" ]
+}

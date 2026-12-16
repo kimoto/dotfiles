@@ -44,8 +44,112 @@ SHELL_CMD_TEXT=$'\x1f\x1e'
 SHELL_CMD_GIT_OPTS='([[:space:]]+(-[^[:space:]]+([[:space:]]+[^[:space:]-][^[:space:]]*)?'
 SHELL_CMD_GIT_OPTS+='|([0-9*]*[<>]|&>)[^[:space:]]*))*'
 
+# Each fork of a process is a few ms on every shell call, so the steps below
+# keep their results in REPLY (or a named global) and print only for a caller
+# that asked for the printing form.
+SHELL_CMD_NL=$'\n'
+# Results kept for the rest of a run, never taken from the environment.
+unset SHELL_CMD_GIT_VERSION
+
 shell_cmd_read() {
-  shell_cmd_plain "$1" "$(shell_cmd_scan "$1" <<<"$2")"
+  shell_cmd_read_to "$1" "$2"
+  printf '%s\n' "$REPLY"
+}
+
+# shell_cmd_read_to <tool> <command>: REPLY is what $(shell_cmd_read ...) is.
+# A Bash command with no .exe in it skips the sed, which would leave it as it is.
+shell_cmd_read_to() {
+  local c
+  if [ "$1" = PowerShell ]; then
+    c=$(shell_cmd_scan "$1" <<<"$2")
+  else
+    c=$(awk -v ps=0 -v Q="'" "$SHELL_CMD_AWK" <<<"$2")
+    case $c in
+      *.[Ee][Xx][Ee]*) ;;
+      *) REPLY=$c && return ;;
+    esac
+  fi
+  REPLY=$(shell_cmd_plain "$1" "$c")
+}
+
+# shell_cmd_ascii <text>: every byte of it is ASCII. Where that holds, and
+# the text is one line, a bash [[ =~ ]] reads it as grep -E does; grep marks
+# a line with a byte that is not valid in the locale as binary.
+shell_cmd_ascii() {
+  local LC_ALL=C
+  case $1 in *[$'\x80'-$'\xff']*) return 1 ;; esac
+}
+
+# shell_cmd_grep_q <ERE> <text>: grep -qE <ERE> <<<text, in bash where it
+# reads the same.
+shell_cmd_grep_q() {
+  if [[ $2 != *"$SHELL_CMD_NL"* ]] && shell_cmd_ascii "$2"; then
+    [[ $2 =~ $1 ]]
+  else
+    grep -qE "$1" <<<"$2"
+  fi
+}
+
+# shell_cmd_printf_grep_q <ERE> <text>: printf '%s' text | grep -qE <ERE>,
+# under pipefail, in bash where it reads the same: text short enough that
+# printf has written it all before grep can stop reading.
+shell_cmd_printf_grep_q() {
+  if [ "${#2}" -lt 4096 ] && [[ $2 != *"$SHELL_CMD_NL"* ]] && shell_cmd_ascii "$2"; then
+    [[ $2 =~ $1 ]]
+  else
+    printf '%s' "$2" | grep -qE "$1"
+  fi
+}
+
+# shell_cmd_chomp: REPLY without its trailing line breaks, as $(...) leaves a
+# value.
+shell_cmd_chomp() {
+  while [[ $REPLY == *"$SHELL_CMD_NL" ]]; do REPLY=${REPLY%"$SHELL_CMD_NL"}; done
+}
+
+# shell_cmd_json <payload> <filter>...: SHELL_CMD_JSON[i] is what
+# shell_cmd_json_one would set REPLY to for filter i, all from one jq. That
+# holds when the payload is one JSON document whose fields are each a string
+# or absent, with no NUL or \x1d in them, which is what Claude Code sends;
+# for anything else (several documents, a broken one, a field of another
+# type) it returns 1, and the caller reads each field with
+# shell_cmd_json_one where it always did, so a malformed payload reads, and
+# warns, as before.
+# shellcheck disable=SC2034 # read by the hooks that source this file
+shell_cmd_json() {
+  local payload=$1 f prog="" out rest v i=0 sep=$'\x1d' cr=$'\r'
+  shift
+  for f in "$@"; do
+    prog+="${prog:+, }[try (${f#cr:} // empty) catch \"\\u0000\"]"
+  done
+  SHELL_CMD_JSON=()
+  out=$(jq -j "[$prog] | if all(.[]; length <= 1 and
+      all(.[]; type == \"string\" and (explode | all(.[]; . != 0 and . != 29))))
+    then \"\\u001d\" + (map(.[0] // \"\") | join(\"\\u001d\")) + \"\\u001d\" else \"!\" end" \
+    <<<"$payload" 2>/dev/null) || return 1
+  [ "${out:0:1}" = "$sep" ] || return 1
+  rest=${out:1}
+  for f in "$@"; do
+    v=${rest%%"$sep"*}
+    rest=${rest:${#v}+1}
+    case $f in cr:*) v=${v//"$cr"/} ;; esac
+    REPLY=$v
+    shell_cmd_chomp
+    SHELL_CMD_JSON[i]=$REPLY i=$((i + 1))
+  done
+  # More than one document.
+  [ -z "$rest" ]
+}
+
+# shell_cmd_json_one <payload> <filter>: REPLY is
+# $(jq -r '<filter> // empty' <<<"$payload" 2>/dev/null), and the status
+# jq's; a filter written cr:<f> is read through tr -d '\r', for a jq.exe that
+# ends lines with CR LF.
+shell_cmd_json_one() {
+  case $2 in
+    cr:*) REPLY=$(jq -r "${2#cr:} // empty" <<<"$1" 2>/dev/null | tr -d '\r') ;;
+    *) REPLY=$(jq -r "$2 // empty" <<<"$1" 2>/dev/null) ;;
+  esac
 }
 
 # shell_cmd_squeeze <payload>: sets REPLY to the hook payload with the
@@ -67,38 +171,45 @@ shell_cmd_squeeze() {
 # output, however the shell let them be spelled. Bracket classes, not sed's I
 # flag: BSD sed has no I.
 shell_cmd_plain() {
-  local c=$2
   local git='[Gg][Ii][Tt]' gh='[Gg][Hh]' exe='\.[Ee][Xx][Ee]'
+  local -a ps=()
   if [ "$1" = PowerShell ]; then
     local loc='[Ll][Oo][Cc][Aa][Tt][Ii][Oo][Nn]' push='[Pp][Uu][Ss][Hh]'
     local cd_words="[Ss][Ee][Tt]-$loc|[Ss][Ll]|$push-$loc|${push}[Dd]|[Cc][Dd]|[Cc][Hh][Dd][Ii][Rr]"
-    c=$(sed -E \
-      -e "s/&[[:space:]]*([^[:space:];&|]*[\\\\/])?($git|$gh)($exe)?([[:space:]]|\$)/\\& \\2\\4/g" \
-      -e "s/(^|[;&|({])([[:space:]]*)($cd_words)[[:space:]]+(-[A-Za-z]+(:|[[:space:]]+))?/\\1\\2cd /g" \
-      -e "s/(^|[;&|({[:space:]])$git([[:space:]]|\$)/\\1git\\2/g" \
-      -e "s/(^|[;&|({[:space:]])$gh([[:space:]]|\$)/\\1gh\\2/g" \
-      <<<"$c")
+    ps=(
+      -e "s/&[[:space:]]*([^[:space:];&|]*[\\\\/])?($git|$gh)($exe)?([[:space:]]|\$)/\\& \\2\\4/g"
+      -e "s/(^|[;&|({])([[:space:]]*)($cd_words)[[:space:]]+(-[A-Za-z]+(:|[[:space:]]+))?/\\1\\2cd /g"
+      -e "s/(^|[;&|({[:space:]])$git([[:space:]]|\$)/\\1git\\2/g"
+      -e "s/(^|[;&|({[:space:]])$gh([[:space:]]|\$)/\\1gh\\2/g"
+    )
   fi
-  sed -E \
+  # One sed for both: its expressions run in order on each line, as a pipe
+  # of two would.
+  sed -E ${ps[@]+"${ps[@]}"} \
     -e "s/(^|[;&|({[:space:]])([^[:space:];&|(){}\"']*[\\\\/])?($git)$exe([[:space:]]|\$)/\\1git\\4/g" \
     -e "s/(^|[;&|({[:space:]])([^[:space:];&|(){}\"']*[\\\\/])?($gh)$exe([[:space:]]|\$)/\\1gh\\4/g" \
-    <<<"$c"
+    <<<"$2"
 }
 
 # shell_cmd_scan <tool>: stdin, the command as typed, read as shell_cmd_read
 # describes, before the names are made plain. A quote that never closes is
 # taken as a plain character, so it hides nothing after it.
 shell_cmd_scan() {
-  local ps=0
-  [ "$1" = PowerShell ] && ps=1
   # PowerShell takes the curly quotes for quotes too; awk may count bytes, not
   # characters, so they become plain ones before it reads them.
-  if [ "$ps" = 1 ]; then
+  if [ "$1" = PowerShell ]; then
     sed -e $'s/\xe2\x80\x98/\'/g; s/\xe2\x80\x99/\'/g; s/\xe2\x80\x9a/\'/g; s/\xe2\x80\x9b/\'/g' \
-      -e $'s/\xe2\x80\x9c/"/g; s/\xe2\x80\x9d/"/g; s/\xe2\x80\x9e/"/g'
+      -e $'s/\xe2\x80\x9c/"/g; s/\xe2\x80\x9d/"/g; s/\xe2\x80\x9e/"/g' |
+      awk -v ps=1 -v Q="'" "$SHELL_CMD_AWK"
   else
-    cat
-  fi | awk -v ps="$ps" -v Q="'" '
+    awk -v ps=0 -v Q="'" "$SHELL_CMD_AWK"
+  fi
+}
+
+# The scanner itself, kept in a variable so a caller can run awk on it with
+# no shell function, and so no subshell, around it.
+# shellcheck disable=SC2016 # awk's program: its $ are awk's, not the shell's
+SHELL_CMD_AWK='
     # The frame of the command being read; nested saves and restores it
     # around a substitution. W: the word so far; INW: a word has begun (an
     # empty "" begins one); WQ: some of it was quoted; LINE: the words of the
@@ -442,13 +553,13 @@ shell_cmd_scan() {
       op = (d == c) ? c d : c
       tok(op); i += length(op); CMDPOS = 1; return 0
     }
-  '
-}
+'
 
-# resolve <p>: a path as the shell would read it, as far as a hook can: ~ and $HOME expand,
-# any other variable leaves it unknown (empty). A blank quoted into it is one
-# again.
-resolve() {
+# resolve_to <p>: REPLY is the path as the shell would read it, as far as a
+# hook can: ~ and $HOME expand, any other variable leaves it unknown (empty). A
+# blank quoted into it is one again.
+resolve_to() {
+  REPLY=""
   local p=${1//$'\x1f'/ }
   # shellcheck disable=SC2016 # matching the literal text $HOME
   case $p in
@@ -458,24 +569,33 @@ resolve() {
     '${HOME}/'*) p="$HOME/${p#\$\{HOME\}/}" ;;
   esac
   case $p in *'$'* | '~'*) return ;; esac
-  printf '%s' "$p"
+  REPLY=$p
+  shell_cmd_chomp
 }
 
-# walk <dir> <p>: dir after a cd or git -C to p: an absolute p replaces it, a relative one is
-# taken from it, and one resolve cannot read leaves it as it was. Absolute is
-# /… or, on Windows, a drive: C:/… or C:\….
-walk() {
+# walk_to <dir> <p>: REPLY is dir after a cd or git -C to p: an absolute p
+# replaces it, a relative one is taken from it, and one resolve cannot read
+# leaves it as it was. Absolute is /… or, on Windows, a drive: C:/… or C:\….
+walk_to() {
   local p
-  p=$(resolve "$2")
+  resolve_to "$2"
+  p=$REPLY
   case $p in
-    '') printf '%s' "$1" ;;
-    /* | [A-Za-z]:[/\\]*) printf '%s' "$p" ;;
-    *) printf '%s/%s' "$1" "$p" ;;
+    '') REPLY=$1 ;;
+    /* | [A-Za-z]:[/\\]*) REPLY=$p ;;
+    *) REPLY="$1/$p" ;;
   esac
+  shell_cmd_chomp
 }
 
 
-# git_subs <scanned> <cwd> <sub>: one line for each git <sub> (an ERE: commit,
+# git_subs <scanned> <cwd> <sub>: prints GIT_SUBS, as git_subs_to sets it.
+git_subs() {
+  git_subs_to "$@"
+  printf '%s' "$GIT_SUBS"
+}
+
+# git_subs_to <scanned> <cwd> <sub>: GIT_SUBS is one line for each git <sub> (an ERE: commit,
 # push) the command runs: git, a tab, the directory it runs in, a tab, and its
 # words after <sub>. A git <sub> is one at the start of a command, after
 # assignments, a command that runs the rest (timeout, env, sudo, ...) and
@@ -493,7 +613,8 @@ walk() {
 # popd with +N or -N, and a path the hook cannot read leave the directory as
 # it was, and so does a move to a directory that does not exist. Not followed:
 # a cd inside a function.
-git_subs() {
+git_subs_to() {
+  GIT_SUBS=""
   local dir=$2 w t depth=0 piped="" cases="" i
   local re="^([A-Za-z_][A-Za-z0-9_]*=[^[:space:]]*[[:space:]]+)*"
   re+="git(${SHELL_CMD_GIT_OPTS})[[:space:]]+($3)([[:space:]]|\$)"
@@ -531,7 +652,7 @@ git_subs() {
     case $t in
       '(')
         saved_dir[depth]=$dir saved_piped[depth]=$piped
-        saved_stack[depth]=$(IFS=$'\x1d' && printf '%s' "${stack[*]-}")
+        git_subs_save_stack
         depth=$((depth + 1)) piped=""
         ;;
       ')')
@@ -546,6 +667,15 @@ git_subs() {
       ';' | '&&' | '||' | '&') piped="" ;;
     esac
   done
+}
+
+# git_subs_save_stack: in git_subs, the pushd stack into saved_stack[depth],
+# joined by \x1d, as $(...) would leave it.
+git_subs_save_stack() {
+  local IFS=$'\x1d'
+  REPLY="${stack[*]-}"
+  shell_cmd_chomp
+  saved_stack[depth]=$REPLY
 }
 
 # git_subs_run: in git_subs, the command in seg, which t ends: a move, or a
@@ -643,7 +773,7 @@ git_subs_emit() {
   gdir=$dir
   for w in ${ws[@]+"${ws[@]}"}; do
     case $skip in
-      C) gdir=$(walk "$gdir" "$w") skip="" ; continue ;;
+      C) walk_to "$gdir" "$w"; gdir=$REPLY skip="" ; continue ;;
       c) skip="" ; continue ;;
       cfg) skip="" ; git_config_keeps_push "$w" || kind='?' ; continue ;;
     esac
@@ -656,16 +786,26 @@ git_subs_emit() {
       --exec-path | --namespace) skip=c ;;
     esac
   done
-  printf '%s\t%s\t%s\n' "$kind" "${gdir:-.}" "$rest"
+  GIT_SUBS+="$kind"$'\t'"${gdir:-.}"$'\t'"$rest"$'\n'
 }
 
-# git_sub_dir <scanned> <cwd> <sub>: the directory the command's last git
-# <sub> runs in, as git_subs reads it; cwd when it runs none.
+# git_sub_dir <scanned> <cwd> <sub>: prints the directory the command's last
+# git <sub> runs in, as git_subs reads it; cwd when it runs none.
 git_sub_dir() {
+  git_sub_dir_to "$@"
+  printf '%s\n' "$REPLY"
+}
+
+# git_sub_dir_to <scanned> <cwd> <sub>: REPLY is what $(git_sub_dir ...) is.
+git_sub_dir_to() {
   local last
-  last=$(git_subs "$@" | tail -n 1)
+  git_subs_to "$@"
+  # The last line, as tail -n 1 takes it.
+  last=${GIT_SUBS%"$SHELL_CMD_NL"}
+  last=${last##*"$SHELL_CMD_NL"}
   last=${last#*$'\t'}
-  if [ -n "$last" ]; then printf '%s\n' "${last%%$'\t'*}"; else printf '%s\n' "$2"; fi
+  if [ -n "$last" ]; then REPLY=${last%%$'\t'*}; else REPLY=$2; fi
+  shell_cmd_chomp
 }
 
 # dir_move <cd|pushd|popd> [its words]: dir and stack, in git_subs, after
@@ -675,7 +815,8 @@ dir_move() {
   local cmd=$1 t only_stack=""
   shift
   if [ "$cmd" = cd ]; then
-    t=$(cd_target "$dir" "$@")
+    cd_target_to "$dir" "$@"
+    t=$REPLY
     [ -d "$t" ] && dir=$t
     return 0
   fi
@@ -695,7 +836,8 @@ dir_move() {
         stack[${#stack[@]} - 1]=$dir dir=$t
         return 0
       fi
-      t=$(walk "$dir" "$1")
+      walk_to "$dir" "$1"
+      t=$REPLY
       [ -d "$t" ] || return 0
       if [ -n "$only_stack" ]; then stack+=("$t"); else stack+=("$dir") dir=$t; fi
       ;;
@@ -713,7 +855,15 @@ dir_move() {
 # origin. A URL or a path prints as typed. Prints nothing when the shell picks
 # it at run time ($), so a caller can fail closed.
 git_push_remote() {
+  git_push_remote_to "$@" || return 0
+  printf '%s\n' "$REPLY"
+}
+
+# git_push_remote_to <words after push> <dir>: REPLY is what
+# $(git_push_remote ...) is; 1 when it prints nothing.
+git_push_remote_to() {
   local w skip="" arg="" repo="" b
+  REPLY=""
   local -a args=()
   read -ra args <<<"$1"
   for w in ${args[@]+"${args[@]}"}; do
@@ -739,8 +889,9 @@ git_push_remote() {
       { [ -n "$b" ] && git -C "$2" config "branch.$b.remote"; } || echo origin)
   fi
   # Expanded by the shell at run time: a variable, a brace or a glob.
-  case $arg in *['$*?[{']*) return 0 ;; esac
-  printf '%s\n' "${arg//$'\x1f'/ }"
+  case $arg in *['$*?[{']*) return 1 ;; esac
+  REPLY=${arg//$'\x1f'/ }
+  shell_cmd_chomp
 }
 
 # redirect_alone <word>: true for a redirect whose target is the next word
@@ -754,8 +905,16 @@ redirect_alone() {
 # delete or a tags-only push sends none. A refspec the shell expands at run
 # time is taken for the branch checked out, the push it most often is.
 git_push_branches() {
-  local tags=0 all="" mirror="" dels="" src i
+  git_push_branches_to "$@"
+  [ -z "$REPLY" ] || printf '%s\n' "$REPLY"
+}
+
+# git_push_branches_to <words after push> <dir>: REPLY is what
+# $(git_push_branches ...) is.
+git_push_branches_to() {
+  local tags=0 all="" mirror="" dels="" src i out
   local -a words=()
+  REPLY=""
   git_push_words "$1" || return 0
   # Indexed, not "${words[@]:1}": bash 3.2 calls an empty array unbound.
   for ((i = 1; i < ${#words[@]}; i++)); do
@@ -764,20 +923,24 @@ git_push_branches() {
   done
   # Every branch: --all and its kin, or a refspec with a glob.
   if [ -n "$all" ]; then
-    git -C "$2" for-each-ref --format='%(refname:short)' refs/heads/
+    REPLY=$(git -C "$2" for-each-ref --format='%(refname:short)' refs/heads/)
     return 0
   fi
+  # symbolic-ref prints one line or none.
   for ((i = 1; i < ${#words[@]}; i++)); do
     src=${words[i]#+} src=${src%%:*} src=${src#refs/heads/}
     if [ -z "$src" ] || [ "$src" = HEAD ] || [ "$src" = @ ] || [[ $src == *'$'* ]]; then
-      git -C "$2" symbolic-ref --short -q HEAD
+      out=$(git -C "$2" symbolic-ref --short -q HEAD)
+      [ -z "$out" ] || REPLY+=$out$'\n'
     elif git -C "$2" rev-parse -q --verify "refs/heads/$src" >/dev/null; then
-      printf '%s\n' "$src"
+      REPLY+=$src$'\n'
     fi
   done
   if [ "${#words[@]}" -lt 2 ] && [ "$tags" -eq 0 ] && [ -z "$dels" ]; then
-    git -C "$2" symbolic-ref --short -q HEAD
+    out=$(git -C "$2" symbolic-ref --short -q HEAD)
+    [ -z "$out" ] || REPLY+=$out$'\n'
   fi
+  shell_cmd_chomp
   return 0
 }
 
@@ -785,23 +948,33 @@ git_push_branches() {
 # refs/tags/<name>: every refspec whose source is one, or all of them with
 # --tags, --mirror or a glob. A delete sends none.
 git_push_tags() {
+  git_push_tags_to "$@"
+  [ -z "$REPLY" ] || printf '%s\n' "$REPLY"
+}
+
+# git_push_tags_to <words after push> <dir>: REPLY is what
+# $(git_push_tags ...) is.
+git_push_tags_to() {
   local tags=0 all="" mirror="" dels="" src i
   local -a words=()
+  REPLY=""
   git_push_words "$1" || return 0
   if [ "$tags" -eq 1 ] || [ -n "$mirror" ]; then
-    git -C "$2" for-each-ref --format='%(refname)' refs/tags/
+    REPLY=$(git -C "$2" for-each-ref --format='%(refname)' refs/tags/)
     return 0
   fi
   for ((i = 1; i < ${#words[@]}; i++)); do
     src=${words[i]#+} src=${src%%:*} src=${src#refs/tags/}
     [ -n "$src" ] || continue
-    # A glob may match any tag.
+    # A glob may match any tag; what came before it is printed too.
     if [[ $src == *'*'* ]]; then
-      git -C "$2" for-each-ref --format='%(refname)' refs/tags/
+      REPLY+=$(git -C "$2" for-each-ref --format='%(refname)' refs/tags/)
+      shell_cmd_chomp
       return 0
     fi
-    git -C "$2" rev-parse -q --verify "refs/tags/$src" >/dev/null && printf 'refs/tags/%s\n' "$src"
+    git -C "$2" rev-parse -q --verify "refs/tags/$src" >/dev/null && REPLY+="refs/tags/$src"$'\n'
   done
+  shell_cmd_chomp
   return 0
 }
 
@@ -833,14 +1006,15 @@ git_push_words() {
   return 0
 }
 
-# cd_target <dir> [cd's words]: dir after that cd.
-cd_target() {
+# cd_target_to <dir> [cd's words]: REPLY is dir after that cd.
+cd_target_to() {
   local dir=$1
   shift
   while [ $# -gt 0 ]; do
     case $1 in --) shift; break ;; -?*) shift ;; *) break ;; esac
   done
-  case ${1:-} in '') printf '%s' "$HOME" ;; -) printf '%s' "$dir" ;; *) walk "$dir" "$1" ;; esac
+  case ${1:-} in '') REPLY=$HOME ;; -) REPLY=$dir ;; *) walk_to "$dir" "$1" ;; esac
+  shell_cmd_chomp
 }
 
 # git_skips_hooks <bare> <commit|push>: the command's git commit (or push)
@@ -849,7 +1023,21 @@ cd_target() {
 git_skips_hooks() {
   local opts='(^|[[:space:]])(--no-v[a-z]*)([[:space:]=]|$)'
   [ "$2" = commit ] && opts='(^|[[:space:]])(--no-v[a-z]*|-[A-Za-z]*n[A-Za-z]*)([[:space:]=]|$)'
-  grep -qE "$opts" <<<"$(grep -oE "$2([[:space:]]+[^;&|]*)?" <<<"$1")"
+  local re="$2([[:space:]]+[^;&|]*)?" rest=$1 m pre
+  if [ "${#1}" -ge 16384 ] || [[ $1 == *"$SHELL_CMD_NL"* ]] || ! shell_cmd_ascii "$1"; then
+    grep -qE "$opts" <<<"$(grep -oE "$re" <<<"$1")"
+    return
+  fi
+  # grep -o's matches, each from where the one before it ended; the
+  # leftmost match starts where its text first appears.
+  while [[ $rest =~ $re ]]; do
+    m=${BASH_REMATCH[0]}
+    [[ $m =~ $opts ]] && return 0
+    pre=${rest%%"$m"*}
+    rest=${rest:${#pre}+${#m}}
+  done
+  # grep reads the empty line that no match leaves.
+  [[ "" =~ $opts ]]
 }
 
 # git_hooks_tampered <bare>: the command may change, for itself, which hooks
@@ -857,9 +1045,9 @@ git_skips_hooks() {
 # unset, or git's -c / --config-env — so a git hook is not to be counted on.
 git_hooks_tampered() {
   local assigns='(^|[;&|(]|&&|\|\|)[[:space:]]*[A-Za-z_][A-Za-z0-9_]*='
-  grep -qE "$assigns|(^|[^A-Za-z0-9_./$SHELL_CMD_TEXT-])(env|export|unset)([[:space:]]|\$)" <<<"$1" && return 0
+  shell_cmd_grep_q "$assigns|(^|[^A-Za-z0-9_./$SHELL_CMD_TEXT-])(env|export|unset)([[:space:]]|\$)" "$1" && return 0
   local opts='([[:space:]]+[^;&|[:space:]]+)*[[:space:]]+(-c|--config-env)([[:space:]=]|$)'
-  grep -qE "(^|[^A-Za-z0-9_./$SHELL_CMD_TEXT-])git$opts" <<<"$1"
+  shell_cmd_grep_q "(^|[^A-Za-z0-9_./$SHELL_CMD_TEXT-])git$opts" "$1"
 }
 
 # git_config_hook_runs <dir> <script> <event> [enabled]: Git 2.54+ runs
@@ -867,17 +1055,42 @@ git_hooks_tampered() {
 # git itself handles it. With `enabled`, a hook turned off does not count; the
 # secret scan leaves that out, since a repo that turned its scan off decided.
 git_config_hook_runs() {
-  local v maj min name
-  v=$(git --version 2>/dev/null | sed -nE 's/^git version ([0-9]+)\.([0-9]+).*/\1 \2/p')
+  local v maj min name list line out ascii="" re='^git version ([0-9]+)\.([0-9]+)'
+  # Read once a run: what sed -nE 's/^git version ([0-9]+)\.([0-9]+).*/\1 \2/p'
+  # prints first.
+  if [ -z "${SHELL_CMD_GIT_VERSION+x}" ]; then
+    SHELL_CMD_GIT_VERSION=""
+    v=$(git --version 2>/dev/null)
+    if [[ $v != *"$SHELL_CMD_NL"* ]] && shell_cmd_ascii "$v"; then
+      [[ $v =~ $re ]] &&
+        SHELL_CMD_GIT_VERSION="${BASH_REMATCH[1]} ${BASH_REMATCH[2]}"
+    else
+      SHELL_CMD_GIT_VERSION=$(sed -nE 's/^git version ([0-9]+)\.([0-9]+).*/\1 \2/p' <<<"$v")
+    fi
+  fi
+  v=$SHELL_CMD_GIT_VERSION
   read -r maj min <<<"$v"
   [ -n "${maj:-}" ] && { [ "$maj" -gt 2 ] || { [ "$maj" -eq 2 ] && [ "$min" -ge 54 ]; }; } || return 1
-  while read -r name _; do
+  # The lines grep -F "$2" keeps, and then whether an event line is "$3"
+  # (grep -qxF), read in bash where the text is plain ASCII.
+  list=$(git -C "$1" config --get-regexp '^hook\..*\.command$' 2>/dev/null)
+  [ -n "$list" ] || return 1
+  if shell_cmd_ascii "$list"; then ascii=1; else list=$(grep -F "$2" <<<"$list"); fi
+  [ -n "$list" ] || return 1
+  while IFS= read -r line; do
+    [ -z "$ascii" ] || [[ $line == *"$2"* ]] || continue
+    read -r name _ <<<"$line"
     name=${name#hook.}
     name=${name%.command}
-    git -C "$1" config --get-all "hook.$name.event" 2>/dev/null | grep -qxF "$3" || continue
+    out=$(git -C "$1" config --get-all "hook.$name.event" 2>/dev/null) || continue
+    if shell_cmd_ascii "$out"; then
+      [[ "$SHELL_CMD_NL$out$SHELL_CMD_NL" == *"$SHELL_CMD_NL$3$SHELL_CMD_NL"* ]] || continue
+    else
+      grep -qxF "$3" <<<"$out" || continue
+    fi
     [ "${4:-}" = enabled ] && [ "$(git -C "$1" config --type=bool "hook.$name.enabled" 2>/dev/null)" = false ] &&
       continue
     return 0
-  done < <(git -C "$1" config --get-regexp '^hook\..*\.command$' 2>/dev/null | grep -F "$2")
+  done <<<"$list"
   return 1
 }

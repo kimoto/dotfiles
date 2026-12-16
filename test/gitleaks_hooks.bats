@@ -364,3 +364,18 @@ commit_scan() {
   PATH="$TMP/shim:$PATH" commit_scan 'git add creds.txt && git commit -m add'
   [ "$status" -eq 0 ]
 }
+
+# Payloads Claude Code never sends: what jq reads of them decides.
+@test "commit: a payload of several documents, or with a broken tail, is read as jq reads it" {
+  command -v gitleaks >/dev/null || skip "gitleaks not installed"
+  mkrepo
+  printf 'token = "%s"\n' "$TOKEN" >"$REPO/creds.txt"
+  local p
+  p=$(jq -nc --arg d "$REPO" '{tool_name: "Bash", cwd: $d, tool_input: {command: "echo"}},
+    {tool_input: {command: "git add creds.txt && git commit -m add"}}')
+  run bash -c 'cd "$3" && printf "%s {" "$1" | "$2"' _ "$p" "$COMMIT_SCAN" "$TMP"
+  [ "$status" -eq 2 ]
+  p=$(jq -nc --arg d "$REPO" '{tool_name: "Bash", cwd: $d, tool_input: {command: ["git commit -m add"]}}')
+  run bash -c 'cd "$3" && printf "%s" "$1" | "$2"' _ "$p" "$COMMIT_SCAN" "$TMP"
+  [ "$status" -eq 0 ]
+}

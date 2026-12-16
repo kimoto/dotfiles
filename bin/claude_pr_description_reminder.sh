@@ -23,10 +23,18 @@ shell_cmd_squeeze "$payload"
 shopt -s nocasematch
 case "$REPLY" in *push* | *pr*create*) ;; *) exit 0 ;; esac
 shopt -u nocasematch
-cmd=$(jq -r '.tool_input.command // empty' <<<"$payload" 2>/dev/null) || exit 0
-[ -n "$cmd" ] || exit 0
-tool=$(jq -r '.tool_name // empty' <<<"$payload" 2>/dev/null | tr -d '\r')
-cmd=$(shell_cmd_read "$tool" "$cmd")
+if shell_cmd_json "$payload" .tool_input.command cr:.tool_name; then
+  cmd=${SHELL_CMD_JSON[0]} tool=${SHELL_CMD_JSON[1]}
+  [ -n "$cmd" ] || exit 0
+else
+  shell_cmd_json_one "$payload" .tool_input.command || exit 0
+  cmd=$REPLY
+  [ -n "$cmd" ] || exit 0
+  shell_cmd_json_one "$payload" cr:.tool_name
+  tool=$REPLY
+fi
+shell_cmd_read_to "$tool" "$cmd"
+cmd=$REPLY
 
 # Matched at the start of a command in the line.
 starts='(^|[;&|(]|&&|\|\|)[[:space:]]*'
@@ -36,13 +44,14 @@ context=""
 # git with any options (e.g. -C <dir>), then the push subcommand. What a
 # description may hold lives in one place, the pull-requests rule every session
 # already loads; the reminder only points there, so the two never drift.
-if printf '%s' "$cmd" | grep -qE "${starts}git${SHELL_CMD_GIT_OPTS}[[:space:]]+push([[:space:]]|\$)"; then
+if shell_cmd_printf_grep_q "${starts}git${SHELL_CMD_GIT_OPTS}[[:space:]]+push([[:space:]]|\$)" "$cmd"; then
   context="A git push just ran. If the pushed branch has an open pull request, re-check its title and body against ~/.claude/rules/dotfiles/pull-requests.md and fix what this push made untrue."
 fi
 
 # The URL gh prints is the proof a PR exists; without one the create failed.
 # A cloud session already hears its PRs, and its container may have no gh.
-if [ "${CLAUDE_CODE_REMOTE:-}" != "true" ] && printf '%s' "$cmd" | grep -qE "${starts}gh[[:space:]]+pr[[:space:]]+create([[:space:]]|\$)"; then
+if [ "${CLAUDE_CODE_REMOTE:-}" != "true" ] &&
+  shell_cmd_printf_grep_q "${starts}gh[[:space:]]+pr[[:space:]]+create([[:space:]]|\$)" "$cmd"; then
   url=$(jq -r '.tool_response | tostring' <<<"$payload" 2>/dev/null \
     | grep -oE 'https://github\.com/[^/[:space:]"]+/[^/[:space:]"]+/pull/[0-9]+' | head -1)
   if [ -n "$url" ]; then

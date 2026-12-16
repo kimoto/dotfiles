@@ -24,6 +24,8 @@
 # without reviewing; what the gate rules out is skipping review by not
 # remembering it.
 set -uo pipefail
+# repo_key_to's last repo, never taken from the environment.
+repo_sum_of=""
 
 state_dir="${XDG_STATE_HOME:-$HOME/.local/state}/claude-review"
 # Siblings of state_dir, so no branch name can collide with them: the HEAD a
@@ -31,11 +33,21 @@ state_dir="${XDG_STATE_HOME:-$HOME/.local/state}/claude-review"
 pushed_dir="$state_dir-pushed"
 pr_dir="$state_dir-pr"
 
-branch_key() { printf '%s' "$1" | tr '/' '%'; }
 # One file per repo and branch: two repos each have a main. cksum is POSIX, so
-# a bare container has it where shasum may be missing.
-repo_key() { printf '%s@%s' "$(branch_key "$2")" "$(printf '%s' "$1" | cksum | cut -d' ' -f1)"; }
-mark_file() { printf '%s/%s' "$state_dir" "$(repo_key "$1" "$2")"; }
+# a bare container has it where shasum may be missing. The _to forms set REPLY
+# and take a repo's checksum once, as a push asks for the same key thrice.
+repo_key_to() {
+  if [ "${repo_sum_of-}" != "x$1" ]; then
+    repo_sum=$(cksum < <(printf '%s' "$1"))
+    repo_sum=${repo_sum%% *} repo_sum_of=x$1
+  fi
+  REPLY="${2//\//%}@$repo_sum"
+}
+mark_file_to() {
+  repo_key_to "$1" "$2"
+  REPLY="$state_dir/$REPLY"
+}
+mark_file() { mark_file_to "$1" "$2" && printf '%s' "$REPLY"; }
 
 # The path this hook ran from, quoted for the agent to paste: a container has
 # the repo's bin/, not ~/bin. Only built where an instruction needs it, since
@@ -102,8 +114,8 @@ case "$REPLY" in
 esac
 shopt -u nocasematch
 
-# tr: a native jq.exe under Git Bash ends each line with CR LF, and the CR
-# would stay on every field.
+# A native jq.exe under Git Bash ends each line with CR LF, and the CR would
+# stay on every field; it is taken out of each, as tr -d would.
 {
   IFS= read -r event
   IFS= read -r session
@@ -114,7 +126,10 @@ shopt -u nocasematch
   IFS= read -r cmd
 } < <(jq -r '(.hook_event_name // ""), (.session_id // ""), (.cwd // ""), (.tool_name // ""),
   (.tool_input.head // ""), ((.tool_input.owner // "") + "/" + (.tool_input.repo // "")),
-  (.tool_input.command // "" | gsub("\n"; "\u001f"))' <<<"$payload" 2>/dev/null | tr -d '\r')
+  (.tool_input.command // "" | gsub("\n"; "\u001f"))' <<<"$payload" 2>/dev/null)
+cr=$'\r'
+event=${event//"$cr"/} session=${session//"$cr"/} cwd=${cwd//"$cr"/} tool=${tool//"$cr"/}
+head=${head//"$cr"/} gh_repo=${gh_repo//"$cr"/} cmd=${cmd//"$cr"/}
 
 [ "$event" = PreToolUse ] || exit 0
 
@@ -138,7 +153,8 @@ skill_ref() {
 
 # Lines come through jq as \x1f, as read takes one line per field.
 cmd=${cmd//$'\x1f'/$'\n'}
-cmd=$(shell_cmd_read "$tool" "$cmd")
+shell_cmd_read_to "$tool" "$cmd"
+cmd=$REPLY
 starts='(^|[;&|(]|&&|\|\|)[[:space:]]*([A-Za-z_][A-Za-z0-9_]*=[^[:space:]]*[[:space:]]+)*'
 
 # Lines a push may carry past the last review before it is stopped again. A
@@ -154,8 +170,10 @@ judge_branch() {
   local dir=$1 branch=$2 now pushed sha="" stop="" base="" def range shown lines c
   local -a not=()
   now=$(git -C "$dir" rev-parse -q --verify "refs/heads/$branch") || return 0
-  pushed="$pushed_dir/$(repo_key "$dir" "$branch")"
-  [ -f "$(mark_file "$dir" "$branch")" ] && read -r sha _ _ <"$(mark_file "$dir" "$branch")"
+  repo_key_to "$dir" "$branch"
+  pushed="$pushed_dir/$REPLY"
+  mark_file_to "$dir" "$branch"
+  [ -f "$REPLY" ] && read -r sha _ _ <"$REPLY"
   stop=$(cat "$pushed" 2>/dev/null)
   for c in "$sha" "$stop"; do
     { [ -n "$c" ] && git -C "$dir" merge-base --is-ancestor "$c" "$now" 2>/dev/null; } || continue
@@ -197,12 +215,14 @@ judge_branch() {
 # one it is unsure of too. Each branch it sends is judged.
 push_gate() {
   local dir rest b
-  while IFS=$'\t' read -r _ dir rest; do
+  git_subs_to "$cmd" "$cwd" push
+  [ -z "$GIT_SUBS" ] || while IFS=$'\t' read -r _ dir rest; do
     dir=$(git -C "$dir" rev-parse --show-toplevel 2>/dev/null) || continue
-    while IFS= read -r b; do
+    git_push_branches_to "$rest" "$dir"
+    [ -z "$REPLY" ] || while IFS= read -r b; do
       [ -z "$b" ] || judge_branch "$dir" "$b"
-    done < <(git_push_branches "$rest" "$dir")
-  done < <(git_subs "$cmd" "$cwd" push)
+    done <<<"$REPLY"
+  done <<<"${GIT_SUBS%"$SHELL_CMD_NL"}"
 }
 
 # PowerShell: Claude Code's other shell tool on Windows, where git and gh are
@@ -220,13 +240,24 @@ dir=$(git -C "$cwd" rev-parse --show-toplevel 2>/dev/null || printf '<the repo d
 if [[ "$tool" == *__create_pull_request ]]; then
   where=$gh_repo tip=""
 else
-  printf '%s' "$cmd" | grep -qE "${starts}gh[[:space:]]+pr[[:space:]]+create([[:space:];&|)]|\$)" || exit 0
-  head=$(printf '%s' "$cmd" | grep -oE '(--head|-H)[= ]+[^[:space:]]+' | head -1 | sed -E 's/^(--head|-H)[= ]+//')
+  shell_cmd_printf_grep_q "${starts}gh[[:space:]]+pr[[:space:]]+create([[:space:];&|)]|\$)" "$cmd" || exit 0
+  # The first --head or -H, read in bash as grep -o | head -1 | sed would.
+  head_re='(--head|-H)[= ]+[^[:space:]]+' head_opt='^(--head|-H)[= ]+'
+  if [[ $cmd != *"$SHELL_CMD_NL"* ]] && shell_cmd_ascii "$cmd"; then
+    head=""
+    if [[ $cmd =~ $head_re ]]; then
+      head=${BASH_REMATCH[0]}
+      [[ $head =~ $head_opt ]] && head=${head:${#BASH_REMATCH[0]}}
+    fi
+  else
+    head=$(printf '%s' "$cmd" | grep -oE "$head_re" | head -1 | sed -E "s/$head_opt//")
+  fi
   [ -n "$head" ] || head=$(git -C "$cwd" symbolic-ref --short -q HEAD 2>/dev/null)
   where=$dir tip=$(git -C "$cwd" rev-parse -q --verify "refs/heads/$head" 2>/dev/null)
 fi
 [ -n "$head" ] || exit 0
-asked="$pr_dir/$(repo_key "$where" "$head")"
+repo_key_to "$where" "$head"
+asked="$pr_dir/$REPLY"
 if [ -f "$asked" ]; then
   seen=$(cat "$asked")
   [ -z "$tip" ] || [ -z "$seen" ] && exit 0
