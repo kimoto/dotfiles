@@ -20,6 +20,9 @@ setup() {
   mkdir -p "$TMP/nonet"
   printf '#!/bin/sh\nprintf "{}\\n404"\n' >"$TMP/nonet/curl"
   chmod +x "$TMP/nonet/curl"
+  # Nor does gh answer, so its credentials never decide a test by accident.
+  printf '#!/bin/sh\nexit 1\n' >"$TMP/nonet/gh"
+  chmod +x "$TMP/nonet/gh"
   export PATH="$TMP/nonet:$PATH"
   export ASKED="$TMP/asked"
   export PRIVACY_JUDGE='tee "$ASKED" | grep -q secretword &&

@@ -20,6 +20,9 @@ setup() {
   mkdir -p "$TMP/nonet"
   printf '#!/bin/sh\nprintf "{}\\n404"\n' >"$TMP/nonet/curl"
   chmod +x "$TMP/nonet/curl"
+  # Nor does gh answer, so its credentials never decide a test by accident.
+  printf '#!/bin/sh\nexit 1\n' >"$TMP/nonet/gh"
+  chmod +x "$TMP/nonet/gh"
   export PATH="$TMP/nonet:$PATH"
   # Records what it was asked, so a test can show the reviewer never ran.
   export ASKED="$TMP/asked"
@@ -270,6 +273,28 @@ hook_on_git() {
     [ ! -e "$XDG_STATE_HOME/public-privacy-check/o%unknown" ]
     rm "$XDG_STATE_HOME/public-privacy-check/o%unknown.failed"
   done
+}
+
+@test "an anonymous lookup the proxy refuses asks gh, whose answer stands" {
+  mkrepo o/attached
+  printf 'secretword\n' >"$REPO/a.txt"
+  mkdir -p "$TMP/bin"
+  printf '#!/bin/sh\nprintf "{}\\n403"\n' >"$TMP/bin/curl"
+  chmod +x "$TMP/bin/curl"
+  printf '#!/bin/sh\necho private\n' >"$TMP/bin/gh"
+  # Stock macOS has no timeout, and gh is not asked without one.
+  printf '#!/bin/sh\nshift 3\nexec "$@"\n' >"$TMP/bin/timeout"
+  chmod +x "$TMP/bin/gh" "$TMP/bin/timeout"
+  PATH="$TMP/bin:$PATH" bash_hook "git add a.txt && git commit -m x"
+  [ "$status" -eq 0 ]
+  [ ! -e "$ASKED" ]
+  [ "$(cat "$XDG_STATE_HOME/public-privacy-check/o%attached")" = private ]
+  rm "$XDG_STATE_HOME/public-privacy-check/o%attached"
+  printf '#!/bin/sh\necho public\n' >"$TMP/bin/gh"
+  PATH="$TMP/bin:$PATH" bash_hook "git add a.txt && git commit -m x"
+  [ "$status" -eq 2 ]
+  [ -e "$ASKED" ]  # the reviewer blocked it, not some other path
+  [ "$(cat "$XDG_STATE_HOME/public-privacy-check/o%attached")" = public ]
 }
 
 # A thin-pack push from a shallow clone is typed with -c push.negotiate=true;
