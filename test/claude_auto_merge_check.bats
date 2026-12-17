@@ -22,6 +22,7 @@ EOF
   export PATH="$TMP/bin:$PATH"
   T="$TMP/transcript.jsonl"
   export XDG_STATE_HOME="$TMP/state"
+  echo me >"$TMP/gh/user"
 }
 
 teardown() {
@@ -46,8 +47,8 @@ result() { # id content-json
     '{type: "user", message: {content: [{type: "tool_result", tool_use_id: $id, content: $o}]}}' >>"$T"
 }
 
-github() { # state merged auto_merge draft, allow_auto_merge, [review-required]
-  printf '%s\t%s\t%s\t%s\t%s\n' "$1" "$2" "$3" "$4" "${6:-false}" >"$TMP/gh/repos_o_r_pulls_7"
+github() { # state merged auto_merge draft, allow_auto_merge, [review-required], [author]
+  printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$1" "$2" "$3" "$4" "${6:-false}" "${7:-me}" >"$TMP/gh/repos_o_r_pulls_7"
   printf '%s\n' "$5" >"$TMP/gh/repos_o_r"
 }
 
@@ -198,7 +199,7 @@ count() { # how many registered commands contain $1
   # Eight newer settled drafts: looked up, they would take every slot.
   for n in 0 1 2 3 4 5 6 7; do
     call "s$n" "gh pr create --draft --fill" "https://github.com/o/r/pull/10$n"
-    printf 'open\tfalse\tfalse\ttrue\tfalse\n' >"$TMP/gh/repos_o_r_pulls_10$n"
+    printf 'open\tfalse\tfalse\ttrue\tfalse\tme\n' >"$TMP/gh/repos_o_r_pulls_10$n"
     printf 'https://github.com/o/r/pull/10%s\n' "$n" >>"$XDG_STATE_HOME/claude-auto-merge/s1"
   done
   run_hook
@@ -260,7 +261,7 @@ $URL"
 @test "eight older drafts do not crowd out the PR opened last" {
   for n in 0 1 2 3 4 5 6 7; do
     call "d$n" "gh pr create --draft --fill" "https://github.com/o/r/pull/10$n"
-    printf 'open\tfalse\tfalse\ttrue\tfalse\n' >"$TMP/gh/repos_o_r_pulls_10$n"
+    printf 'open\tfalse\tfalse\ttrue\tfalse\tme\n' >"$TMP/gh/repos_o_r_pulls_10$n"
   done
   call t1 "gh pr create --fill" "$URL"
   github open false false false true
@@ -294,7 +295,7 @@ $URL"
 @test "two PRs in one repo ask for the repo once" {
   call t1 "gh pr create --fill" "https://github.com/o/r/pull/8"
   call t2 "cd sub && gh pr create --fill" "$URL"
-  printf 'open\tfalse\tfalse\tfalse\tfalse\n' >"$TMP/gh/repos_o_r_pulls_8"
+  printf 'open\tfalse\tfalse\tfalse\tfalse\tme\n' >"$TMP/gh/repos_o_r_pulls_8"
   github open false false false true
   run_hook
   [ "$(jq -r .decision <<<"$output")" = block ]
@@ -306,7 +307,7 @@ $URL"
   github open false false false true
   for n in 0 1 2 3 4 5 6 7 8; do
     call "d$n" "gh pr create --draft --fill" "https://github.com/o/r/pull/10$n"
-    printf 'open\tfalse\tfalse\ttrue\tfalse\n' >"$TMP/gh/repos_o_r_pulls_10$n"
+    printf 'open\tfalse\tfalse\ttrue\tfalse\tme\n' >"$TMP/gh/repos_o_r_pulls_10$n"
   done
   run_hook
   run_hook
@@ -362,7 +363,7 @@ $URL"
 @test "an unreadable repo setting is asked once a run" {
   call t1 "gh pr create --fill" "https://github.com/o/r/pull/8"
   call t2 "gh pr create --fill" "$URL"
-  printf 'open\tfalse\tfalse\tfalse\tfalse\n' >"$TMP/gh/repos_o_r_pulls_8"
+  printf 'open\tfalse\tfalse\tfalse\tfalse\tme\n' >"$TMP/gh/repos_o_r_pulls_8"
   github open false false false null
   run_hook
   [ -z "$output" ]
@@ -381,7 +382,7 @@ $URL"
 @test "every PR a loop of creates printed is checked" {
   call t1 "for b in a c; do gh pr create --head \$b --fill; done" "https://github.com/o/r/pull/8
 $URL"
-  printf 'open\tfalse\tfalse\tfalse\tfalse\n' >"$TMP/gh/repos_o_r_pulls_8"
+  printf 'open\tfalse\tfalse\tfalse\tfalse\tme\n' >"$TMP/gh/repos_o_r_pulls_8"
   github open false false false true
   run_hook
   [[ "$output" == *pull/8* && "$output" == *pull/7* ]]
@@ -411,4 +412,27 @@ $URL"
   github open false false false true
   run_hook
   [ ! -e "$XDG_STATE_HOME/claude-auto-merge/old" ]
+}
+
+@test "a PR another account opened is never held" {
+  call t1 "gh pr create --fill" "$URL"
+  github open false false false true false someone-else
+  run_hook
+  [ -z "$output" ]
+}
+
+@test "when the account cannot be read, nothing is held" {
+  call t1 "gh pr create --fill" "$URL"
+  github open false false false true
+  rm "$TMP/gh/user"
+  run_hook
+  [ -z "$output" ]
+}
+
+@test "an MCP review of a PR is not a create" {
+  use t1 create_pull_request_review '{"pullNumber": 7}'
+  result t1 "$(jq -cn --arg u "$URL#pullrequestreview-1" '{html_url: $u}' | jq -Rs .)"
+  github open false false false true
+  run_hook
+  [ -z "$output" ]
 }

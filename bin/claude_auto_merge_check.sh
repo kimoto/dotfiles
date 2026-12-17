@@ -36,7 +36,7 @@ grep -qE 'pulls|pr +create|create_pull_request|createPullRequest' "$transcript" 
 urls=$(jq -r '
   def text: if type == "string" then . elif type == "array" then map(.text? // "") | join("\n") else tostring end;
   def creates:
-    ((.name // "" | tostring) | test("create_pull_request"))
+    ((.name // "" | tostring) | test("create_pull_request$"))
     # gh counts where a command can start it. A mention in a grep or an echo
     # counts too: one needless hold costs a sentence, a missed create the point.
     or ((.input.command? // "" | tostring) as $c
@@ -97,6 +97,10 @@ drafts="$settled.drafts"
 urls=$({ grep -vxFf "$drafts" <<<"$urls"; grep -xFf "$drafts" <<<"$urls"; } 2>/dev/null)
 [ -n "$urls" ] || exit 0
 
+# Only a PR this account opened: a URL some output printed may be anyone's,
+# and the agent must not be told to arm a stranger's PR. Unknown: hold none.
+me=$(gh api user --jq .login 2>/dev/null)
+[ -n "$me" ] || exit 0
 missing="" settle="" looked=0 known=" " # known: "o/r=true " per repo already asked
 while IFS= read -r url; do
   # Eight PR lookups and their repos (asked once each) fit the 20 s timeout.
@@ -106,7 +110,12 @@ while IFS= read -r url; do
   repo=${path%/pull/*} num=${path##*/}
   state=$(gh api "repos/$repo/pulls/$num" \
     --jq '[.state, .merged, (.auto_merge != null), .draft,
-      ([.labels[].name] | index("review: required") != null)] | @tsv' 2>/dev/null) || continue
+      ([.labels[].name] | index("review: required") != null), .user.login] | @tsv' 2>/dev/null) || continue
+  author=${state##*$'\t'} state=${state%$'\t'*}
+  if [ "$author" != "$me" ]; then
+    echo "$url" >>"$settled"
+    continue
+  fi
   # No longer a draft: drop it from the drafts list so it is not put last.
   if [ "$drafts" != /dev/null ] && [ "$(cut -f4 <<<"$state")" != true ]; then
     { grep -vxF "$url" "$drafts" || :; } >"$drafts.tmp" && mv "$drafts.tmp" "$drafts"
