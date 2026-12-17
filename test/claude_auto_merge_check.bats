@@ -186,6 +186,23 @@ count() { # how many registered commands contain $1
   [[ "$(jq -r .reason <<<"$output")" == *pull/7* && "$(jq -r .reason <<<"$output")" == *pull/8* ]]
 }
 
+@test "a broken line in the transcript does not hide a later create" {
+  echo '{"type": "user", "message": {' >>"$T"
+  call t1 "gh pr create --fill" "$URL"
+  github open false false false true
+  run_hook
+  [ "$(jq -r .decision <<<"$output")" = block ]
+}
+
+@test "lookups stop once the time budget is spent, and nothing is settled" {
+  call t1 "gh pr create --fill" "$URL"
+  github open false false false true
+  CLAUDE_AUTO_MERGE_BUDGET=0 run_hook
+  [ -z "$output" ]
+  ! grep -q pulls/7 "$TMP/calls"
+  [ -z "$(cat "$XDG_STATE_HOME"/claude-auto-merge/* 2>/dev/null)" ]
+}
+
 @test "a create with -ftitle= is caught, and a non-string command does not stop the scan" {
   use x1 Other '{"command": ["not", "a", "string"]}'
   call t1 "gh api repos/o/r/pulls -ftitle=x -fhead=b -fbase=main" "$URL"

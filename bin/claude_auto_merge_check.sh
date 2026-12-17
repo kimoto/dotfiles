@@ -33,7 +33,9 @@ grep -qE 'pulls|pr +(create|new)|create_pull_request|createPullRequest' "$transc
 # with a body (gh api posts as soon as a field is given). The URL in its result
 # is the proof the PR exists; a failed create prints none.
 # shellcheck disable=SC2016 # jq program, not shell
-urls=$(jq -r '
+# Each line is parsed alone (-R, fromjson?), so a broken or half-written line
+# drops only itself and not every line after it.
+urls=$(jq -rR '
   def text: if type == "string" then . elif type == "array" then map(.text? // "") | join("\n") else tostring end;
   def creates:
     ((.name // "" | tostring) | test("create_pull_request$"))
@@ -50,7 +52,8 @@ urls=$(jq -r '
           # A GET is a read, unless a field only a create sends is there too.
           and (($c | test("(-X|--method)[ =]*[\"\u0027]?get"; "i") | not)
             or ($c | test("-[fF] *[\"\u0027]?(title|body|draft|issue)=")))));
-  select(.type == "assistant" or .type == "user") | (.timestamp // "" | tostring) as $ts
+  fromjson? // empty | objects
+  | select(.type == "assistant" or .type == "user") | (.timestamp // "" | tostring) as $ts
   | .message.content? // empty | if type == "array" then .[] else empty end
   | if .type == "tool_use" and creates then "use \(.id) \($ts[0:16])"
     elif .type == "tool_result" then "result \(.tool_use_id) \(.content | text | gsub("\n"; " "))"
@@ -106,13 +109,15 @@ urls=$({ grep -vFf <(sed 's/$/ /' "$drafts") <<<"$urls"; grep -Ff <(sed 's/$/ /'
 # account's and created no earlier than the minute of the create. When the
 # account cannot be read (an app token), hold nothing rather than guess: such
 # a setup gets no reminder.
+budget=${CLAUDE_AUTO_MERGE_BUDGET:-12} # seconds; tests set 0
 me=$(gh api user --jq .login 2>/dev/null)
 [ -n "$me" ] || exit 0
 missing="" settle="" looked=0 known=" " # known: "o/r=true " per repo already asked
 while read -r url since; do
-  # Eight PR lookups and their repos (asked once each) fit the 20 s timeout.
   [ -n "$since" ] || continue # the create has no time: unknown, ask again next turn
-  [ "$looked" -lt 8 ] || break
+  # Stop well inside the 20 s hook timeout, so a slow link still writes what
+  # was learned and the rest is asked next turn rather than never.
+  [ "$looked" -lt 8 ] && [ "$SECONDS" -lt "$budget" ] || break
   looked=$((looked + 1))
   path=${url#https://github.com/}
   repo=${path%/pull/*} num=${path##*/}
