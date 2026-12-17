@@ -168,14 +168,22 @@ count() { # how many registered commands contain $1
   [ -z "$output" ]
 }
 
-@test "a PR printed before a create, but older than the session, is not held" {
-  jq -cn '{type: "user", timestamp: "2026-12-17T00:30:00.000Z", message: {content: "hi"}}' >"$T"
+@test "a PR printed before a create, but created before it, is not held" {
   call t1 "gh pr view 3 --json url && gh pr create --fill" "https://github.com/o/r/pull/3 $URL"
   github open false false false true
   printf 'open\tfalse\tfalse\tfalse\tfalse\tme\t2026-12-01T00:00\n' >"$TMP/gh/repos_o_r_pulls_3" # older
   run_hook
   [[ "$(jq -r .reason <<<"$output")" == *"$URL"* ]]
   [[ "$(jq -r .reason <<<"$output")" != *"pull/3"* ]]
+}
+
+@test "a create after ; or && with no space, or as gh pr new, is caught" {
+  call t1 "true;gh pr create --fill" "$URL"
+  call t2 "make &&gh pr new --fill" "https://github.com/o/r/pull/8"
+  github open false false false true
+  cp "$TMP/gh/repos_o_r_pulls_7" "$TMP/gh/repos_o_r_pulls_8"
+  run_hook
+  [[ "$(jq -r .reason <<<"$output")" == *pull/7* && "$(jq -r .reason <<<"$output")" == *pull/8* ]]
 }
 
 @test "a create with -ftitle= is caught, and a non-string command does not stop the scan" {
@@ -255,7 +263,7 @@ $URL"
   [ -z "$(ls -A "$XDG_STATE_HOME/claude-auto-merge" 2>/dev/null)" ]
 }
 
-@test "a read with --method=GET, or piped into grep -F x=y, is not a create" {
+@test "a read with --method=GET, or piped into grep and cut, is not a create" {
   call t1 "gh api repos/o/r/pulls --method=GET -f state=open" "$URL"
   call t2 "gh api repos/o/r/pulls | grep -F b | cut -f1" "$URL"
   github open false false false true
@@ -394,7 +402,6 @@ $URL"
 }
 
 @test "a PR read before a create in one command is not taken for it" {
-  jq -cn '{type: "user", timestamp: "2026-12-17T00:30:00.000Z", message: {content: "hi"}}' >"$T"
   call t1 "gh api repos/o/r/pulls/3 && gh pr create --fill" "{\"html_url\": \"https://github.com/o/r/pull/3\"}
 $URL"
   github open false false false true

@@ -27,7 +27,7 @@ settled="$state_dir/$session"
 [ -n "$transcript" ] && [ -r "$transcript" ] || exit 0
 
 # Most turns open no PR; leave before parsing the whole transcript.
-grep -qE 'pulls|pr +create|create_pull_request|createPullRequest' "$transcript" || exit 0
+grep -qE 'pulls|pr +(create|new)|create_pull_request|createPullRequest' "$transcript" || exit 0
 
 # A create is `gh pr create`, an MCP create_pull_request, or `gh api …/pulls`
 # with a body (gh api posts as soon as a field is given). The URL in its result
@@ -40,7 +40,7 @@ urls=$(jq -r '
     # gh counts where a command can start it. A mention in a grep or an echo
     # counts too: one needless hold costs a sentence, a missed create the point.
     or ((.input.command? // "" | tostring) as $c
-      | ($c | test("(^|[ ({/`\n])gh +pr +create"))
+      | ($c | test("(^|[ ({/`\n;&|])gh +pr +(create|new)"))
         or (($c | test("(^|[ ({/`\n])gh +api +graphql")) and ($c | test("createPullRequest")))
         # A POST to pulls: a method, or a field only a PR create sends (so a
         # `| cut -f1` or `awk -F/` after a read is not one).
@@ -111,6 +111,7 @@ me=$(gh api user --jq .login 2>/dev/null)
 missing="" settle="" looked=0 known=" " # known: "o/r=true " per repo already asked
 while read -r url since; do
   # Eight PR lookups and their repos (asked once each) fit the 20 s timeout.
+  [ -n "$since" ] || continue # the create has no time: unknown, ask again next turn
   [ "$looked" -lt 8 ] || break
   looked=$((looked + 1))
   path=${url#https://github.com/}
@@ -121,7 +122,6 @@ while read -r url since; do
     2>/dev/null) || continue
   created=${state##*$'\t'} state=${state%$'\t'*}
   author=${state##*$'\t'} state=${state%$'\t'*}
-  [ -n "$since" ] || continue # the create has no time: unknown, ask again next turn
   if [ "$author" != "$me" ] || [[ "$created" < "$since" ]]; then
     echo "$url" >>"$settled"
     continue
