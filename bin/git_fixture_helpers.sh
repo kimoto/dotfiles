@@ -37,7 +37,13 @@
 # A caller's `git -c` (GIT_CONFIG_PARAMETERS) and GIT_AUTHOR_*/GIT_COMMITTER_*
 # reach every fixture through the pre-commit hook, so an identity the caller
 # chose for its own commit would otherwise decide what a fixture commits as.
+#
+# Telemetry: a cloud session holds the real ingest key, so a hook a fixture
+# provokes (the review gate's tests deny over a hundred pushes a run) would be
+# counted as a stop an agent actually hit, and the wrong hook gets loosened.
+# A test of the sender sets its own fake receiver after this.
 isolate_git_env() {
+  unset TELEMETRY_INGEST_TOKEN TELEMETRY_URL
   unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR GIT_PREFIX \
     GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_NAMESPACE \
     GIT_QUARANTINE_PATH GIT_INTERNAL_SUPER_PREFIX \
