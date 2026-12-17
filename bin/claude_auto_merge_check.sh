@@ -27,7 +27,7 @@ settled="$state_dir/$session"
 [ -n "$transcript" ] && [ -r "$transcript" ] || exit 0
 
 # Most turns open no PR; leave before parsing the whole transcript.
-grep -qE 'pulls|pr +create|create_pull_request' "$transcript" || exit 0
+grep -qE 'pulls|pr +create|create_pull_request|createPullRequest' "$transcript" || exit 0
 
 # A create is `gh pr create`, an MCP create_pull_request, or `gh api …/pulls`
 # with a body (gh api posts as soon as a field is given). The URL in its result
@@ -38,7 +38,7 @@ urls=$(jq -r '
   def creates:
     ((.name // "" | tostring) | test("create_pull_request"))
     or ((.input.command? // "" | tostring) as $c
-      | ($c | test("gh +pr +create"))
+      | ($c | test("gh +pr +create|createPullRequest"))
         # Each piece of a pipe or chain alone, so `| cut -f1` is not a field.
         or any($c | splits("[|;&]+");
           test("gh +api") and test("repos/[^/ ]+/[^/ ]+/pulls([^/0-9]|$)")
@@ -61,7 +61,8 @@ urls=$(jq -r '
       last = substr(line, RSTART, RLENGTH); line = substr(line, RSTART + RLENGTH)
     }
     if (last != "") print last
-  }' | sort -u)
+  }' | awk '!seen[$0]++ { u[++n] = $0 } END { while (n) print u[n--] }')
+# Newest first: the PR opened last is the one most likely still missing auto-merge.
 [ -n "$urls" ] || exit 0
 mkdir -p "$state_dir" 2>/dev/null
 touch "$settled" 2>/dev/null || settled=/dev/null # unwritable: hold once a turn, as without the file

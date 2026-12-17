@@ -263,3 +263,22 @@ $URL"
   run_hook
   [ -z "$output" ]
 }
+
+@test "eight older drafts do not crowd out the PR opened last" {
+  for n in 0 1 2 3 4 5 6 7; do
+    call "d$n" "gh pr create --draft --fill" "https://github.com/o/r/pull/10$n"
+    printf 'open\tfalse\tfalse\ttrue\tfalse\n' >"$TMP/gh/repos_o_r_pulls_10$n"
+  done
+  call t1 "gh pr create --fill" "$URL"
+  github open false false false true
+  run_hook
+  [ "$(jq -r .decision <<<"$output")" = block ]
+}
+
+@test "a PR opened through a GraphQL createPullRequest is checked" {
+  call t1 "gh api graphql -f query='mutation { createPullRequest(input: {}) { pullRequest { url } } }'" \
+    "{\"data\":{\"createPullRequest\":{\"pullRequest\":{\"url\":\"$URL\"}}}}"
+  github open false false false true
+  run_hook
+  [ "$(jq -r .decision <<<"$output")" = block ]
+}
