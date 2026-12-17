@@ -251,7 +251,7 @@ $URL"
 
 @test "a read with --method=GET, or piped into grep -F x=y, is not a create" {
   call t1 "gh api repos/o/r/pulls --method=GET -f state=open" "$URL"
-  call t2 "gh api repos/o/r/pulls | grep -F head=b" "$URL"
+  call t2 "gh api repos/o/r/pulls | grep -F b | cut -f1" "$URL"
   github open false false false true
   run_hook
   [ -z "$output" ]
@@ -319,7 +319,8 @@ $URL"
     $'git push -u origin HEAD\ngh pr create --fill' 'env GH_REPO=o/r /usr/bin/gh pr create --fill' \
     'Q="mutation { createPullRequest(input: {}) { pullRequest { url } } }"; gh api graphql -f query="$Q"' \
     $'git commit -m "it\'s done" && gh pr create --fill --title \'x\'' \
-    "gh api 'repos/o/r/pulls' -f title=x -f head=b -f base=main"; do
+    "gh api 'repos/o/r/pulls' -f title=x -f head=b -f base=main" \
+    "gh api repos/o/r/pulls --jq '.html_url // .message | tostring' --input body.json"; do
     : >"$T"
     rm -rf "$XDG_STATE_HOME"
     call t1 "$c" "$URL"

@@ -42,12 +42,12 @@ urls=$(jq -r '
     or ((.input.command? // "" | tostring) as $c
       | ($c | test("(^|[ ({/`\n])gh +pr +create"))
         or (($c | test("(^|[ ({/`\n])gh +api +graphql")) and ($c | test("createPullRequest")))
-        # Each command of a pipe or chain alone, so `| cut -f1` is not a field.
-        or any($c | splits("[|;&\n]+");
-          test("(^|[ ({/`])gh +api ") and test("repos/[^/ ]+/[^/ ]+/pulls([^/0-9]|$)")
-          and (test("(-X|--method)[ =]*[\"\u0027]?post"; "i")
-            or test("(^| )-[fF] *[\"\u0027]?[A-Za-z_]+=|--raw-field|--field|--input"))
-          and (test("(-X|--method)[ =]*[\"\u0027]?get"; "i") | not)));
+        # A POST to pulls: a method, or a field only a PR create sends (so a
+        # `| cut -f1` or `awk -F/` after a read is not one).
+        or (($c | test("(^|[ ({/`\n])gh +api ")) and ($c | test("repos/[^/ ]+/[^/ ]+/pulls([^/0-9]|$)"))
+          and ($c | test("(-X|--method)[ =]*[\"\u0027]?post"; "i")
+            or test("-[fF] *[\"\u0027]?(title|head|base|body|draft|issue)=|--raw-field|--field|--input"))
+          and ($c | test("(-X|--method)[ =]*[\"\u0027]?get"; "i") | not)));
   select(.type == "assistant" or .type == "user") | .message.content? // empty
   | if type == "array" then .[] else empty end
   | if .type == "tool_use" and creates then "use \(.id)"
@@ -136,5 +136,6 @@ jq -cn --arg urls "$missing" --arg how "$how" '{
     + "Turn it on now (`\($how)`) so the owner is not asked to merge; if you marked it ready this turn, "
     + "wait until its new CI run has started, or checks skipped as a draft count as passed. "
     + "Leave it off, and say so in one sentence of your reply, if the repo keeps this PR for a human: "
-    + "it loosens a check, publishes private material, or the repo rules say the owner reads it.")
+    + "it loosens a check, publishes private material, or the repo rules say the owner reads it; "
+    + "or if this session did not open it (its URL was only in some output).")
 }'
