@@ -1,0 +1,96 @@
+#!/bin/bash
+# Claude Code Stop hook (registered by bin/install_claude_pr_hooks.sh, and by
+# settings-cloud.json in a container): before a turn ends, find the pull
+# requests this session opened and stop once if one is still open without
+# auto-merge in a repo that allows it. A PR left that way waits for the owner
+# to say "merge it", the most repeated ask an agent puts on them.
+#
+# Claude Code sends {transcript_path, stop_hook_active} on stdin and reads
+# {"decision": "block", "reason": …} back; printing nothing lets the turn end.
+# It holds each PR at most once a session and never twice in a turn
+# (stop_hook_active), so a PR the repo's rules keep for a human costs the agent
+# one sentence. A PR once settled (auto-merge on, closed, held once, or in a repo
+# without auto-merge) is remembered per session, so later turns skip gh: a Stop
+# hook is waited on, and each gh call is a network round trip.
+set -uo pipefail
+
+command -v jq >/dev/null 2>&1 || exit 0
+command -v gh >/dev/null 2>&1 || exit 0
+
+payload=$(cat)
+[ "$(jq -r '.stop_hook_active // false' <<<"$payload" 2>/dev/null)" = "true" ] && exit 0
+transcript=$(jq -r '.transcript_path // empty' <<<"$payload" 2>/dev/null)
+session=$(jq -r '.session_id // "none"' <<<"$payload" 2>/dev/null | tr -cd 'A-Za-z0-9_-')
+state_dir="${XDG_STATE_HOME:-$HOME/.local/state}/claude-auto-merge"
+settled="$state_dir/${session:-none}"
+[ -n "$transcript" ] && [ -r "$transcript" ] || exit 0
+
+# Most turns open no PR; leave before parsing the whole transcript.
+grep -qE 'pulls|pr create|create_pull_request' "$transcript" || exit 0
+
+# A create is `gh pr create`, an MCP create_pull_request, or `gh api …/pulls`
+# with a body (gh api posts as soon as a field is given). The URL in its result
+# is the proof the PR exists; a failed create prints none.
+# shellcheck disable=SC2016 # jq program, not shell
+urls=$(jq -r '
+  def text: if type == "string" then . elif type == "array" then map(.text? // "") | join("\n") else tostring end;
+  def creates:
+    ((.name // "") | test("create_pull_request"))
+    or ((.input.command? // "") as $c
+      | ($c | test("gh +pr +create"))
+        or (($c | test("gh +api")) and ($c | test("repos/[^/ ]+/[^/ ]+/pulls([^/0-9]|$)"))
+            and ($c | test("(-X|--method) *POST|(^| )-[fF] |--raw-field|--field|--input"))
+            and ($c | test("(-X|--method) *GET") | not)));
+  select(.type == "assistant" or .type == "user") | .message.content? // empty
+  | if type == "array" then .[] else empty end
+  | if .type == "tool_use" and creates then "use \(.id)"
+    elif .type == "tool_result" then "result \(.tool_use_id) \(.content | text | gsub("\n"; " "))"
+    else empty end
+' "$transcript" 2>/dev/null | awk '
+  $1 == "use" { want[$2] = 1; next }
+  $1 == "result" && want[$2] {
+    # The last PR URL: gh pr create prints it last, after any output of a
+    # command chained before it; a PR JSON ends with its own _links.
+    line = $0; last = ""
+    while (match(line, /https:\/\/github\.com\/[^\/ "]+\/[^\/ "]+\/pull\/[0-9]+/)) {
+      last = substr(line, RSTART, RLENGTH); line = substr(line, RSTART + RLENGTH)
+    }
+    if (last != "") print last
+  }' | sort -u | head -5)
+[ -n "$urls" ] || exit 0
+mkdir -p "$state_dir" 2>/dev/null
+touch "$settled" 2>/dev/null
+
+missing=""
+while IFS= read -r url; do
+  grep -qxF "$url" "$settled" 2>/dev/null && continue
+  path=${url#https://github.com/}
+  repo=${path%/pull/*} num=${path##*/}
+  state=$(gh api "repos/$repo/pulls/$num" \
+    --jq '[.state, .merged, (.auto_merge != null), .draft,
+      ([.labels[].name] | index("review: required") != null)] | @tsv' 2>/dev/null) || continue
+  case "$state" in
+    "$(printf 'open\tfalse\tfalse\ttrue\tfalse')") continue ;; # a draft may still become ready
+    "$(printf 'open\tfalse\tfalse\tfalse\tfalse')") ;;
+    # review: required (docs/routine-prs.md) waits for the owner by design.
+    *) echo "$url" >>"$settled"; continue ;;
+  esac
+  echo "$url" >>"$settled"
+  [ "$(gh api "repos/$repo" --jq .allow_auto_merge 2>/dev/null)" = "true" ] || continue
+  missing="${missing:+$missing }$url"
+done <<<"$urls"
+[ -n "$missing" ] || exit 0
+
+if [ "${CLAUDE_CODE_REMOTE:-}" = "true" ]; then
+  how='gh api -X PUT repos/OWNER/REPO/pulls/N/ccr/auto_merge -f merge_method=squash'
+else
+  how='gh pr merge N --repo OWNER/REPO --auto --squash'
+fi
+jq -cn --arg urls "$missing" --arg how "$how" '{
+  decision: "block",
+  reason: ("This session opened \($urls) without auto-merge, in a repo that allows it. "
+    + "Turn it on now (`\($how)`) so the owner is not asked to merge; if you marked it ready this turn, "
+    + "wait until its new CI run has started, or checks skipped as a draft count as passed. "
+    + "Leave it off, and say so in one sentence of your reply, if the repo keeps this PR for a human: "
+    + "it loosens a check, publishes private material, or the repo rules say the owner reads it.")
+}'

@@ -1,0 +1,172 @@
+#!/usr/bin/env bats
+
+# Tests for bin/claude_auto_merge_check.sh, the Stop hook that holds a turn
+# once when the session opened a PR without auto-merge. gh is a stub that
+# answers from files, so each test says what GitHub would report.
+
+setup() {
+  REPO_ROOT="$(cd "$BATS_TEST_DIRNAME/.." && pwd)"
+  HOOK="$REPO_ROOT/bin/claude_auto_merge_check.sh"
+  TMP="$(mktemp -d)"
+  unset CLAUDE_CODE_REMOTE
+  mkdir -p "$TMP/bin"
+  # The stub prints $TMP/gh/<path with / as _> for `gh api <path> --jq …`.
+  cat >"$TMP/bin/gh" <<EOF
+#!/bin/sh
+f="$TMP/gh/\$(printf '%s' "\$2" | tr / _)"
+[ -f "\$f" ] && cat "\$f" || exit 1
+EOF
+  chmod +x "$TMP/bin/gh"
+  mkdir -p "$TMP/gh"
+  export PATH="$TMP/bin:$PATH"
+  T="$TMP/transcript.jsonl"
+  export XDG_STATE_HOME="$TMP/state"
+}
+
+teardown() {
+  rm -rf "$TMP"
+}
+
+URL="https://github.com/o/r/pull/7"
+
+# One tool call and its result, as the transcript records them.
+call() {
+  use "$1" Bash "$(jq -cn --arg c "$2" '{command: $c}')"
+  result "$1" "$(jq -cn --arg o "$3" '$o')"
+}
+
+use() { # id name input-json
+  jq -cn --arg id "$1" --arg n "$2" --argjson i "$3" \
+    '{type: "assistant", message: {content: [{type: "tool_use", id: $id, name: $n, input: $i}]}}' >>"$T"
+}
+
+result() { # id content-json
+  jq -cn --arg id "$1" --argjson o "$2" \
+    '{type: "user", message: {content: [{type: "tool_result", tool_use_id: $id, content: $o}]}}' >>"$T"
+}
+
+github() { # state merged auto_merge draft, allow_auto_merge, [review-required]
+  printf '%s\t%s\t%s\t%s\t%s\n' "$1" "$2" "$3" "$4" "${6:-false}" >"$TMP/gh/repos_o_r_pulls_7"
+  printf '%s\n' "$5" >"$TMP/gh/repos_o_r"
+}
+
+run_hook() {
+  run bash -c "printf '%s' \"\$1\" | '$HOOK'" _ \
+    "$(jq -cn --arg t "$T" --argjson a "${1:-false}" --arg s "${SESSION:-s1}" \
+      '{transcript_path: $t, stop_hook_active: $a, session_id: $s}')"
+}
+
+@test "a PR opened through gh api without auto-merge holds the turn, naming it" {
+  call t1 "gh api repos/o/r/pulls -f title=x -f head=b -f base=main" "{\"html_url\": \"$URL\"}"
+  github open false false false true
+  run_hook
+  [ "$status" -eq 0 ]
+  [ "$(jq -r .decision <<<"$output")" = block ]
+  [[ "$(jq -r .reason <<<"$output")" == *"$URL"* ]]
+}
+
+@test "a cloud session is told the ccr endpoint" {
+  call t1 "gh api -X POST repos/o/r/pulls --input body.json" "$URL"
+  github open false false false true
+  CLAUDE_CODE_REMOTE=true run_hook
+  [[ "$(jq -r .reason <<<"$output")" == *"ccr/auto_merge"* ]]
+}
+
+@test "auto-merge already on lets the turn end" {
+  call t1 "gh pr create --fill" "$URL"
+  github open false true false true
+  run_hook
+  [ -z "$output" ]
+}
+
+@test "a repo that does not allow auto-merge lets the turn end" {
+  call t1 "gh pr create --fill" "$URL"
+  github open false false false false
+  run_hook
+  [ -z "$output" ]
+}
+
+@test "a merged or draft PR lets the turn end" {
+  call t1 "gh pr create --fill" "$URL"
+  github open false false true true
+  run_hook
+  [ -z "$output" ]
+  github closed true false false true
+  run_hook
+  [ -z "$output" ]
+}
+
+@test "a PR is held once a session; later turns and settled PRs skip GitHub" {
+  call t1 "gh pr create --fill" "$URL"
+  github open false false false true
+  run_hook
+  [ "$(jq -r .decision <<<"$output")" = block ]
+  run_hook
+  [ -z "$output" ]
+  rm "$TMP/gh/repos_o_r_pulls_7" # a call to GitHub now fails; the hook must not need one
+  run_hook
+  [ -z "$output" ]
+  github open false false false true
+  SESSION=s2 run_hook
+  [ "$(jq -r .decision <<<"$output")" = block ]
+}
+
+@test "a PR only read, not created, is not checked" {
+  call t1 "gh api repos/o/r/pulls/7" "{\"html_url\": \"$URL\"}"
+  call t2 "gh api repos/o/r/pulls?state=open" "$URL"
+  call t3 "gh api repos/o/r/pulls -X GET -f state=open --jq '.[].html_url'" "$URL"
+  github open false false false true
+  run_hook
+  [ -z "$output" ]
+}
+
+@test "the second stop of a turn is never held, so it cannot loop" {
+  call t1 "gh pr create --fill" "$URL"
+  github open false false false true
+  run_hook true
+  [ -z "$output" ]
+}
+
+@test "a PR opened through an MCP tool is checked too" {
+  use m1 mcp__github__create_pull_request '{}'
+  result m1 "$(jq -cn --arg o "$URL" '[{type: "text", text: $o}]')"
+  github open false false false true
+  run_hook
+  [ "$(jq -r .decision <<<"$output")" = block ]
+}
+
+count() { # how many registered commands contain $1
+  jq --arg s "$1" '[.hooks[][]?.hooks[]? | select(.command | contains($s))] | length' "$HOME/.claude/settings.json"
+}
+
+@test "the installer registers it on Stop next to the PR reminder, and removes both" {
+  export HOME="$TMP/home"
+  mkdir -p "$HOME"
+  "$REPO_ROOT/bin/install_claude_pr_hooks.sh"
+  jq -e '.hooks.Stop[].hooks[].command | select(contains("claude_auto_merge_check.sh"))' \
+    "$HOME/.claude/settings.json" >/dev/null
+  "$REPO_ROOT/bin/install_claude_pr_hooks.sh"
+  [ "$(count claude_auto_merge_check.sh)" -eq 1 ]
+  "$REPO_ROOT/bin/install_claude_pr_hooks.sh" --uninstall
+  [ "$(count claude_)" -eq 0 ]
+}
+
+@test "the cloud settings run it on Stop" {
+  jq -e '.hooks.Stop[].hooks[].command | select(contains("claude_auto_merge_check.sh"))' \
+    "$REPO_ROOT/claudecode/settings-cloud.json" >/dev/null
+}
+
+@test "a PR labelled review: required is left for the owner" {
+  call t1 "gh pr create --fill" "$URL"
+  github open false false false true true
+  run_hook
+  [ -z "$output" ]
+}
+
+@test "the PR URL is the one gh pr create printed last" {
+  call t1 "gh pr view 3 --json url && gh pr create --fill" "https://github.com/o/r/pull/3 $URL"
+  github open false false false true
+  run_hook
+  [[ "$(jq -r .reason <<<"$output")" == *"$URL"* ]]
+  [[ "$(jq -r .reason <<<"$output")" != *"pull/3"* ]]
+}
