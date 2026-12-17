@@ -229,6 +229,23 @@ $URL"
   [ -z "$output" ]
 }
 
+@test "a PR made in the same loop as a refused create is still checked" {
+  call t1 "for b in a c; do gh pr create --head \$b --fill; done" \
+    "a pull request for branch \"a\" into branch \"main\" already exists:
+https://github.com/o/r/pull/3
+$URL"
+  github open false false false true
+  run_hook
+  [ "$(jq -r .decision <<<"$output")" = block ]
+}
+
+@test "a read of pulls piped into awk -F is not a create" {
+  call t1 "gh api repos/o/r/pulls --jq '.[].html_url' | awk -F/ '{print}'" "$URL"
+  github open false false false true
+  run_hook
+  [ -z "$output" ]
+}
+
 @test "without a session id nothing is settled, so no session skips another's PR" {
   call t1 "gh pr create --fill" "$URL"
   github open false false false true

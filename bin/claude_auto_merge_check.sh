@@ -40,7 +40,7 @@ urls=$(jq -r '
     or ((.input.command? // "" | tostring) as $c
       | ($c | test("gh +pr +create"))
         or (($c | test("gh +api")) and ($c | test("repos/[^/ ]+/[^/ ]+/pulls([^/0-9]|$)"))
-            and ($c | test("(-X|--method) *POST|(^| )-[fF]( |[^ -])|--raw-field|--field|--input"))
+            and ($c | test("(-X|--method) *POST|(^| )-[fF] *\"?[A-Za-z_]+=|--raw-field|--field|--input"))
             and ($c | test("(-X|--method) *GET") | not)));
   select(.type == "assistant" or .type == "user") | .message.content? // empty
   | if type == "array" then .[] else empty end
@@ -49,10 +49,12 @@ urls=$(jq -r '
     else empty end
 ' "$transcript" 2>/dev/null | awk '
   $1 == "use" { want[$2] = 1; next }
-  $1 == "result" && want[$2] && !/pull request for branch .* already exists/ {
+  $1 == "result" && want[$2] {
     # The last PR URL: gh pr create prints it last, after any output of a
     # command chained before it; a PR JSON ends with its own _links.
     line = $0; last = ""
+    # A refused create names the PR that already exists; that one is not ours.
+    gsub(/already exists:[ ]*https:\/\/github\.com\/[^\/ "]+\/[^\/ "]+\/pull\/[0-9]+/, "", line)
     while (match(line, /https:\/\/github\.com\/[^\/ "]+\/[^\/ "]+\/pull\/[0-9]+/)) {
       last = substr(line, RSTART, RLENGTH); line = substr(line, RSTART + RLENGTH)
     }
@@ -67,8 +69,9 @@ urls=$(grep -vxFf "$settled" <<<"$urls" 2>/dev/null)
 
 missing="" settle="" checked=0
 while IFS= read -r url; do
-  # Five full checks keep the hook inside its timeout; drafts do not count.
-  [ "$checked" -lt 5 ] || break
+  # Eight PR lookups, plus at most as many repo lookups, fit the 20 s timeout.
+  [ "$checked" -lt 8 ] || break
+  checked=$((checked + 1))
   path=${url#https://github.com/}
   repo=${path%/pull/*} num=${path##*/}
   state=$(gh api "repos/$repo/pulls/$num" \
@@ -78,9 +81,8 @@ while IFS= read -r url; do
     "$(printf 'open\tfalse\tfalse\ttrue\tfalse')") continue ;; # a draft may still become ready
     "$(printf 'open\tfalse\tfalse\tfalse\tfalse')") ;;
     # review: required (docs/routine-prs.md) waits for the owner by design.
-    *) settle="$settle$url"$'\n'; continue ;;
+    *) echo "$url" >>"$settled"; continue ;; # no notice due, so safe to keep at once
   esac
-  checked=$((checked + 1))
   allow=$(gh api "repos/$repo" --jq .allow_auto_merge 2>/dev/null) || continue # unknown: ask again next turn
   settle="$settle$url"$'\n'
   [ "$allow" = "true" ] || continue
