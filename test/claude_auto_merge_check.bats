@@ -368,3 +368,12 @@ $URL"
   [ -z "$output" ]
   [ "$(grep -cx repos/o/r "$TMP/calls")" = 1 ]
 }
+
+@test "a PR JSON cut short is read by its own html_url, not a PR its body quotes" {
+  call t1 "gh api repos/o/r/pulls -f title=x -f head=b -f base=main" \
+    "{\"html_url\": \"$URL\", \"body\": \"follows https://github.com/o/r/pull/3 and"
+  github open false false false true
+  run_hook
+  [ "$(jq -r .decision <<<"$output")" = block ]
+  [[ "$output" == *pull/7* ]]
+}

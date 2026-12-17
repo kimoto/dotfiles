@@ -56,8 +56,11 @@ urls=$(jq -r '
 ' "$transcript" 2>/dev/null | awk '
   $1 == "use" { want[$2] = 1; next }
   $1 == "result" && want[$2] {
-    # The last PR URL: gh pr create prints it last, after any output of a
-    # command chained before it; a PR JSON ends with its own _links.
+    # A PR JSON names itself first as html_url, before a body that may quote
+    # other PRs. gh pr create prints its URL last, after any chained output.
+    if (match($0, /"html_url": *"https:\/\/github\.com\/[^\/ "]+\/[^\/ "]+\/pull\/[0-9]+/)) {
+      own = substr($0, RSTART, RLENGTH); sub(/.*"/, "", own); print own; next
+    }
     line = $0; last = ""
     # A refused create names the PR that already exists; that one is not ours.
     gsub(/already exists:[ ]*https:\/\/github\.com\/[^\/ "]+\/[^\/ "]+\/pull\/[0-9]+/, "", line)
