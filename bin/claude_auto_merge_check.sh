@@ -58,7 +58,7 @@ urls=$(jq -rR '
   | select(.type == "assistant" or .type == "user") | (.timestamp // "" | tostring) as $ts
   | .message.content? // empty | if type == "array" then .[] else empty end
   | if .type == "tool_use" and creates then "use \(.id) \($ts[0:16])"
-    elif .type == "tool_result" then "result \(.tool_use_id) \(.content | text | gsub("\n"; " "))"
+    elif .type == "tool_result" then "result \(.tool_use_id) \(.content | text | gsub("[\r\n]"; " "))"
     else empty end
 ' "$transcript" 2>/dev/null | awk '
   # A PR the create made was created no earlier than the minute it was sent,

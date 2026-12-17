@@ -254,6 +254,13 @@ count() { # how many registered commands contain $1
 }
 
 
+@test "a refused create with CRLF output does not check the PR that exists" {
+  call t1 "gh pr create --fill" "a pull request for branch \"b\" into branch \"main\" already exists:"$'\r\n'"$URL"
+  github open false false false true
+  run_hook
+  [ -z "$output" ]
+}
+
 @test "a create refused because the branch has a PR does not check that PR" {
   call t1 "gh pr create --fill" "a pull request for branch \"b\" into branch \"main\" already exists:
 $URL"
