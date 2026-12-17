@@ -36,10 +36,10 @@ urls=$(jq -r '
   def text: if type == "string" then . elif type == "array" then map(.text? // "") | join("\n") else tostring end;
   def creates:
     ((.name // "") | test("create_pull_request"))
-    or ((.input.command? // "") as $c
+    or ((.input.command? // "" | tostring) as $c
       | ($c | test("gh +pr +create"))
         or (($c | test("gh +api")) and ($c | test("repos/[^/ ]+/[^/ ]+/pulls([^/0-9]|$)"))
-            and ($c | test("(-X|--method) *POST|(^| )-[fF] |--raw-field|--field|--input"))
+            and ($c | test("(-X|--method) *POST|(^| )-[fF]( |[^ -])|--raw-field|--field|--input"))
             and ($c | test("(-X|--method) *GET") | not)));
   select(.type == "assistant" or .type == "user") | .message.content? // empty
   | if type == "array" then .[] else empty end
@@ -56,14 +56,16 @@ urls=$(jq -r '
       last = substr(line, RSTART, RLENGTH); line = substr(line, RSTART + RLENGTH)
     }
     if (last != "") print last
-  }' | sort -u | head -5)
+  }' | sort -u)
 [ -n "$urls" ] || exit 0
 mkdir -p "$state_dir" 2>/dev/null
 touch "$settled" 2>/dev/null
+# Settled PRs first, then the cap, so a PR opened late is not crowded out.
+urls=$(grep -vxFf "$settled" <<<"$urls" 2>/dev/null | head -5)
+[ -n "$urls" ] || exit 0
 
 missing=""
 while IFS= read -r url; do
-  grep -qxF "$url" "$settled" 2>/dev/null && continue
   path=${url#https://github.com/}
   repo=${path%/pull/*} num=${path##*/}
   state=$(gh api "repos/$repo/pulls/$num" \
@@ -75,8 +77,9 @@ while IFS= read -r url; do
     # review: required (docs/routine-prs.md) waits for the owner by design.
     *) echo "$url" >>"$settled"; continue ;;
   esac
+  allow=$(gh api "repos/$repo" --jq .allow_auto_merge 2>/dev/null) || continue # unknown: ask again next turn
   echo "$url" >>"$settled"
-  [ "$(gh api "repos/$repo" --jq .allow_auto_merge 2>/dev/null)" = "true" ] || continue
+  [ "$allow" = "true" ] || continue
   missing="${missing:+$missing }$url"
 done <<<"$urls"
 [ -n "$missing" ] || exit 0

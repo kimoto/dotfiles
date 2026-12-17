@@ -170,3 +170,34 @@ count() { # how many registered commands contain $1
   [[ "$(jq -r .reason <<<"$output")" == *"$URL"* ]]
   [[ "$(jq -r .reason <<<"$output")" != *"pull/3"* ]]
 }
+
+@test "a create with -ftitle= is caught, and a non-string command does not stop the scan" {
+  use x1 Other '{"command": ["not", "a", "string"]}'
+  call t1 "gh api repos/o/r/pulls -ftitle=x -fhead=b -fbase=main" "$URL"
+  github open false false false true
+  run_hook
+  [ "$(jq -r .decision <<<"$output")" = block ]
+}
+
+@test "a failed repo lookup is asked again next turn, not settled" {
+  call t1 "gh pr create --fill" "$URL"
+  github open false false false true
+  rm "$TMP/gh/repos_o_r"
+  run_hook
+  [ -z "$output" ]
+  printf 'true\n' >"$TMP/gh/repos_o_r"
+  run_hook
+  [ "$(jq -r .decision <<<"$output")" = block ]
+}
+
+@test "settled PRs do not crowd a new one out of the five checked" {
+  mkdir -p "$XDG_STATE_HOME/claude-auto-merge"
+  for n in 1 2 3 4 5; do
+    call "s$n" "gh pr create --fill" "https://github.com/o/r/pull/10$n"
+    printf 'https://github.com/o/r/pull/10%s\n' "$n" >>"$XDG_STATE_HOME/claude-auto-merge/s1"
+  done
+  call t1 "gh pr create --fill" "$URL"
+  github open false false false true
+  run_hook
+  [ "$(jq -r .decision <<<"$output")" = block ]
+}
