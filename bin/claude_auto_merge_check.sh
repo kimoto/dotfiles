@@ -38,12 +38,13 @@ urls=$(jq -r '
   def creates:
     ((.name // "" | tostring) | test("create_pull_request"))
     or ((.input.command? // "" | tostring) as $c
-      | ($c | test("gh +pr +create|createPullRequest"))
+      | ($c | test("gh +pr +create"))
         # Each piece of a pipe or chain alone, so `| cut -f1` is not a field.
         or any($c | splits("[|;&]+");
           test("gh +api") and test("repos/[^/ ]+/[^/ ]+/pulls([^/0-9]|$)")
           and test("(-X|--method)[ =]*POST|(^| )-[fF] *[\"'\'']?[A-Za-z_]+=|--raw-field|--field|--input")
-          and (test("(-X|--method)[ =]*GET") | not)));
+          and (test("(-X|--method)[ =]*GET") | not))
+        or any($c | splits("[|;&]+"); test("gh +api +graphql") and test("createPullRequest")));
   select(.type == "assistant" or .type == "user") | .message.content? // empty
   | if type == "array" then .[] else empty end
   | if .type == "tool_use" and creates then "use \(.id)"

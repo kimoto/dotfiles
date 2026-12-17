@@ -192,12 +192,14 @@ count() { # how many registered commands contain $1
 
 @test "settled PRs are skipped before any lookup is spent on them" {
   mkdir -p "$XDG_STATE_HOME/claude-auto-merge"
-  for n in 1 2 3 4 5; do
-    call "s$n" "gh pr create --fill" "https://github.com/o/r/pull/10$n"
-    printf 'https://github.com/o/r/pull/10%s\n' "$n" >>"$XDG_STATE_HOME/claude-auto-merge/s1"
-  done
   call t1 "gh pr create --fill" "$URL"
   github open false false false true
+  # Eight newer settled drafts: looked up, they would take every slot.
+  for n in 0 1 2 3 4 5 6 7; do
+    call "s$n" "gh pr create --draft --fill" "https://github.com/o/r/pull/10$n"
+    printf 'open\tfalse\tfalse\ttrue\tfalse\n' >"$TMP/gh/repos_o_r_pulls_10$n"
+    printf 'https://github.com/o/r/pull/10%s\n' "$n" >>"$XDG_STATE_HOME/claude-auto-merge/s1"
+  done
   run_hook
   [ "$(jq -r .decision <<<"$output")" = block ]
 }
@@ -278,4 +280,11 @@ $URL"
   github open false false false true
   run_hook
   [ "$(jq -r .decision <<<"$output")" = block ]
+}
+
+@test "a command that only mentions createPullRequest is not a create" {
+  call t1 "grep -rn createPullRequest notes.md" "$URL"
+  github open false false false true
+  run_hook
+  [ -z "$output" ]
 }
