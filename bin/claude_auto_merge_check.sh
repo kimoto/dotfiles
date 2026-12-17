@@ -53,34 +53,19 @@ urls=$(jq -r '
   select(.type == "assistant" or .type == "user") | .message.content? // empty
   | if type == "array" then .[] else empty end
   | if .type == "tool_use" and creates then "use \(.id)"
-    elif .type == "tool_result" then "result \(.tool_use_id) \(.content | text | gsub("\r"; "") | gsub("\n"; "\u001e"))"
+    elif .type == "tool_result" then "result \(.tool_use_id) \(.content | text | gsub("\n"; " "))"
     else empty end
 ' "$transcript" 2>/dev/null | awk '
   $1 == "use" { want[$2] = 1; next }
   $1 == "result" && want[$2] {
-    # gh pr create prints each URL on a line of its own; take them all.
-    out = $0; sub(/^result [^ ]* /, "", out)
-    n = split(out, lines, "\036"); bare = 0
-    for (i = 1; i <= n; i++)
-      if (lines[i] ~ /^ *https:\/\/github\.com\/[^\/ "]+\/[^\/ "]+\/pull\/[0-9]+ *$/) {
-        bare = 1
-        # A refused create names, on the next line, the PR that already exists.
-        if (i > 1 && lines[i - 1] ~ /already exists: *$/) continue
-        u = lines[i]; gsub(/ /, "", u); print u
-      }
-    if (bare) next
-    # A PR JSON names itself first as html_url, before a body that may quote
-    # other PRs.
-    if (match($0, /"html_url": *"https:\/\/github\.com\/[^\/ "]+\/[^\/ "]+\/pull\/[0-9]+/)) {
-      own = substr($0, RSTART, RLENGTH); sub(/.*"/, "", own); print own; next
-    }
-    line = $0; last = ""
+    # Every PR URL: which of them this session opened is told apart below by
+    # author and creation time, not guessed from where it sits in the output.
+    line = $0
     # A refused create names the PR that already exists; that one is not ours.
     gsub(/already exists:[ ]*https:\/\/github\.com\/[^\/ "]+\/[^\/ "]+\/pull\/[0-9]+/, "", line)
     while (match(line, /https:\/\/github\.com\/[^\/ "]+\/[^\/ "]+\/pull\/[0-9]+/)) {
-      last = substr(line, RSTART, RLENGTH); line = substr(line, RSTART + RLENGTH)
+      print substr(line, RSTART, RLENGTH); line = substr(line, RSTART + RLENGTH)
     }
-    if (last != "") print last
   }' | awk '!seen[$0]++ { u[++n] = $0 } END { while (n) print u[n--] }')
 # Newest first: the PR opened last is the one most likely still missing auto-merge.
 [ -n "$urls" ] || exit 0
@@ -88,7 +73,7 @@ mkdir -p "$state_dir" 2>/dev/null
 # A session's files are useless once it is over; a month is long past that.
 find "$state_dir" -type f -mtime +30 -exec rm -f {} + 2>/dev/null
 touch "$settled" 2>/dev/null || settled=/dev/null # unwritable: hold once a turn, as without the file
-# Settled PRs first, so a PR opened late is not crowded out.
+# Drop settled PRs before the cap, so a PR opened late is not crowded out.
 urls=$(grep -vxFf "$settled" <<<"$urls" 2>/dev/null)
 # Drafts seen before go last: they are looked up every turn and must not
 # take the lookups of a ready PR.
@@ -97,10 +82,12 @@ drafts="$settled.drafts"
 urls=$({ grep -vxFf "$drafts" <<<"$urls"; grep -xFf "$drafts" <<<"$urls"; } 2>/dev/null)
 [ -n "$urls" ] || exit 0
 
-# Only a PR this account opened: a URL some output printed may be anyone's,
-# and the agent must not be told to arm a stranger's PR. Unknown: hold none.
+# Only a PR this session opened: a URL some output printed may be an older PR
+# or anyone's, and the agent must not be told to arm it. So the PR must be
+# created after the session's first entry and, where the token can read the
+# account (an app token cannot), by that account.
+start=$(grep -m1 -o '"timestamp":"[0-9T:-]*' "$transcript" | cut -d'"' -f4)
 me=$(gh api user --jq .login 2>/dev/null)
-[ -n "$me" ] || exit 0
 missing="" settle="" looked=0 known=" " # known: "o/r=true " per repo already asked
 while IFS= read -r url; do
   # Eight PR lookups and their repos (asked once each) fit the 20 s timeout.
@@ -110,9 +97,11 @@ while IFS= read -r url; do
   repo=${path%/pull/*} num=${path##*/}
   state=$(gh api "repos/$repo/pulls/$num" \
     --jq '[.state, .merged, (.auto_merge != null), .draft,
-      ([.labels[].name] | index("review: required") != null), .user.login] | @tsv' 2>/dev/null) || continue
+      ([.labels[].name] | index("review: required") != null), .user.login, .created_at[0:19]] | @tsv' \
+    2>/dev/null) || continue
+  created=${state##*$'\t'} state=${state%$'\t'*}
   author=${state##*$'\t'} state=${state%$'\t'*}
-  if [ "$author" != "$me" ]; then
+  if { [ -n "$me" ] && [ "$author" != "$me" ]; } || [[ "$created" < "$start" ]]; then
     echo "$url" >>"$settled"
     continue
   fi
