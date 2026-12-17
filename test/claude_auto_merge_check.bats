@@ -52,7 +52,7 @@ github() { # state merged auto_merge draft, allow_auto_merge, [review-required]
 
 run_hook() {
   run bash -c "printf '%s' \"\$1\" | '$HOOK'" _ \
-    "$(jq -cn --arg t "$T" --argjson a "${1:-false}" --arg s "${SESSION:-s1}" \
+    "$(jq -cn --arg t "$T" --argjson a "${1:-false}" --arg s "${SESSION-s1}" \
       '{transcript_path: $t, stop_hook_active: $a, session_id: $s}')"
 }
 
@@ -208,4 +208,33 @@ count() { # how many registered commands contain $1
   printf 'x' >"$TMP/state"
   run_hook
   [ "$(jq -r .decision <<<"$output")" = block ]
+}
+
+@test "open drafts do not crowd a ready PR out of the five checked" {
+  for n in 1 2 3 4 5; do
+    call "d$n" "gh pr create --draft --fill" "https://github.com/o/r/pull/10$n"
+    printf 'open\tfalse\tfalse\ttrue\tfalse\n' >"$TMP/gh/repos_o_r_pulls_10$n"
+  done
+  call t1 "gh pr create --fill" "$URL"
+  github open false false false true
+  run_hook
+  [ "$(jq -r .decision <<<"$output")" = block ]
+}
+
+@test "a create refused because the branch has a PR does not check that PR" {
+  call t1 "gh pr create --fill" "a pull request for branch \"b\" into branch \"main\" already exists:
+$URL"
+  github open false false false true
+  run_hook
+  [ -z "$output" ]
+}
+
+@test "without a session id nothing is settled, so no session skips another's PR" {
+  call t1 "gh pr create --fill" "$URL"
+  github open false false false true
+  SESSION="" run_hook
+  [ "$(jq -r .decision <<<"$output")" = block ]
+  SESSION="" run_hook
+  [ "$(jq -r .decision <<<"$output")" = block ]
+  [ ! -e "$XDG_STATE_HOME/claude-auto-merge/none" ]
 }

@@ -5,7 +5,7 @@
 # auto-merge in a repo that allows it. A PR left that way waits for the owner
 # to say "merge it", the most repeated ask an agent puts on them.
 #
-# Claude Code sends {transcript_path, stop_hook_active} on stdin and reads
+# Claude Code sends {transcript_path, stop_hook_active, session_id} on stdin and reads
 # {"decision": "block", "reason": …} back; printing nothing lets the turn end.
 # It holds each PR at most once a session and never twice in a turn
 # (stop_hook_active), so a PR the repo's rules keep for a human costs the agent
@@ -20,9 +20,10 @@ command -v gh >/dev/null 2>&1 || exit 0
 payload=$(cat)
 [ "$(jq -r '.stop_hook_active // false' <<<"$payload" 2>/dev/null)" = "true" ] && exit 0
 transcript=$(jq -r '.transcript_path // empty' <<<"$payload" 2>/dev/null)
-session=$(jq -r '.session_id // "none"' <<<"$payload" 2>/dev/null | tr -cd 'A-Za-z0-9_-')
+session=$(jq -r '.session_id // empty' <<<"$payload" 2>/dev/null | tr -cd 'A-Za-z0-9_-')
 state_dir="${XDG_STATE_HOME:-$HOME/.local/state}/claude-auto-merge"
-settled="$state_dir/${session:-none}"
+settled="$state_dir/$session"
+[ -n "$session" ] || settled=/dev/null # no id: nothing to share between sessions
 [ -n "$transcript" ] && [ -r "$transcript" ] || exit 0
 
 # Most turns open no PR; leave before parsing the whole transcript.
@@ -48,7 +49,7 @@ urls=$(jq -r '
     else empty end
 ' "$transcript" 2>/dev/null | awk '
   $1 == "use" { want[$2] = 1; next }
-  $1 == "result" && want[$2] {
+  $1 == "result" && want[$2] && !/pull request for branch .* already exists/ {
     # The last PR URL: gh pr create prints it last, after any output of a
     # command chained before it; a PR JSON ends with its own _links.
     line = $0; last = ""
@@ -60,12 +61,14 @@ urls=$(jq -r '
 [ -n "$urls" ] || exit 0
 mkdir -p "$state_dir" 2>/dev/null
 touch "$settled" 2>/dev/null || settled=/dev/null # unwritable: hold once a turn, as without the file
-# Settled PRs first, then the cap, so a PR opened late is not crowded out.
-urls=$(grep -vxFf "$settled" <<<"$urls" 2>/dev/null | head -5)
+# Settled PRs first, so a PR opened late is not crowded out.
+urls=$(grep -vxFf "$settled" <<<"$urls" 2>/dev/null)
 [ -n "$urls" ] || exit 0
 
-missing=""
+missing="" settle="" checked=0
 while IFS= read -r url; do
+  # Five full checks keep the hook inside its timeout; drafts do not count.
+  [ "$checked" -lt 5 ] || break
   path=${url#https://github.com/}
   repo=${path%/pull/*} num=${path##*/}
   state=$(gh api "repos/$repo/pulls/$num" \
@@ -75,13 +78,16 @@ while IFS= read -r url; do
     "$(printf 'open\tfalse\tfalse\ttrue\tfalse')") continue ;; # a draft may still become ready
     "$(printf 'open\tfalse\tfalse\tfalse\tfalse')") ;;
     # review: required (docs/routine-prs.md) waits for the owner by design.
-    *) echo "$url" >>"$settled"; continue ;;
+    *) settle="$settle$url"$'\n'; continue ;;
   esac
+  checked=$((checked + 1))
   allow=$(gh api "repos/$repo" --jq .allow_auto_merge 2>/dev/null) || continue # unknown: ask again next turn
-  echo "$url" >>"$settled"
+  settle="$settle$url"$'\n'
   [ "$allow" = "true" ] || continue
   missing="${missing:+$missing }$url"
 done <<<"$urls"
+# Written only after every lookup, so a hook killed by its timeout settles nothing.
+printf %s "$settle" >>"$settled"
 [ -n "$missing" ] || exit 0
 
 if [ "${CLAUDE_CODE_REMOTE:-}" = "true" ]; then
