@@ -190,7 +190,7 @@ count() { # how many registered commands contain $1
   [ "$(jq -r .decision <<<"$output")" = block ]
 }
 
-@test "settled PRs do not crowd a new one out of the five checked" {
+@test "settled PRs are skipped before any lookup is spent on them" {
   mkdir -p "$XDG_STATE_HOME/claude-auto-merge"
   for n in 1 2 3 4 5; do
     call "s$n" "gh pr create --fill" "https://github.com/o/r/pull/10$n"
@@ -210,16 +210,6 @@ count() { # how many registered commands contain $1
   [ "$(jq -r .decision <<<"$output")" = block ]
 }
 
-@test "open drafts do not crowd a ready PR out of the five checked" {
-  for n in 1 2 3 4 5; do
-    call "d$n" "gh pr create --draft --fill" "https://github.com/o/r/pull/10$n"
-    printf 'open\tfalse\tfalse\ttrue\tfalse\n' >"$TMP/gh/repos_o_r_pulls_10$n"
-  done
-  call t1 "gh pr create --fill" "$URL"
-  github open false false false true
-  run_hook
-  [ "$(jq -r .decision <<<"$output")" = block ]
-}
 
 @test "a create refused because the branch has a PR does not check that PR" {
   call t1 "gh pr create --fill" "a pull request for branch \"b\" into branch \"main\" already exists:

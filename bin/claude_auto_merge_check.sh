@@ -91,7 +91,7 @@ while IFS= read -r url; do
   [ "$allow" = "true" ] || continue
   missing="${missing:+$missing }$url"
 done <<<"$urls"
-# Written only after every lookup, so a hook killed by its timeout settles nothing.
+# Held PRs are written only now, so a hook killed by its timeout loses no notice.
 printf %s "$settle" >>"$settled"
 [ -n "$missing" ] || exit 0
 
