@@ -57,5 +57,6 @@ if ! printf '%s\n' "$report" | grep -q '^RuleID:'; then
   exit 1
 fi
 echo "gitleaks: commit refused, a secret is staged (values redacted above)." >&2
-echo "Remove it (and rotate it if real). False positive: add its Fingerprint to .gitleaksignore." >&2
+echo "Remove it (and rotate it if real). False positive: first rename or reshape the data so the rule no longer" >&2
+echo "matches (a field name, an id format); failing that, add its Fingerprint to .gitleaksignore." >&2
 exit 1

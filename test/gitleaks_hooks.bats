@@ -54,6 +54,7 @@ commit_scan() {
   [ "$status" -eq 1 ]
   [[ "$output" == *github-pat* ]]
   [[ "$output" != *"$TOKEN"* ]]
+  [[ "$output" == *"rename or reshape the data"* ]]
 }
 
 @test "git hook: a gitleaks error is reported as a scan failure, not a found secret" {
@@ -160,6 +161,7 @@ commit_scan() {
   [ "$status" -eq 2 ]
   [[ "$output" == *github-pat* ]]
   [[ "$output" != *"$TOKEN"* ]]
+  [[ "$output" == *"rename or reshape the data"* ]]
 }
 
 @test "commit: git -C points the scan at that repo" {
