@@ -68,7 +68,9 @@ ignore rule would apply in every repo on the machine.
   hook is the after-push PR description reminder, which after `gh pr create`
   also has the agent start `bin/watch_pr.sh`
   (`bin/claude_pr_description_reminder.sh`), which `install_claude_pr_hooks.sh`
-  registers on a workstation the same way. The review gate
+  registers on a workstation the same way, together with the `Stop` hook that
+  holds a turn once when a PR the session opened has no auto-merge
+  (`bin/claude_auto_merge_check.sh`). The review gate
   (`bin/claude_review_gate.sh`, registered by `install_claude_review_gate.sh`)
   holds back a push once the changes no review has seen pass a line budget —
   on a feature branch or straight to main — and the first PR create on a
