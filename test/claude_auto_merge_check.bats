@@ -30,7 +30,7 @@ teardown() {
 }
 
 URL="https://github.com/o/r/pull/7"
-NOW="2026-12-17T01:00:00"
+NOW="2026-12-17T01:00"
 
 # One tool call and its result, as the transcript records them.
 call() {
@@ -40,7 +40,8 @@ call() {
 
 use() { # id name input-json
   jq -cn --arg id "$1" --arg n "$2" --argjson i "$3" \
-    '{type: "assistant", message: {content: [{type: "tool_use", id: $id, name: $n, input: $i}]}}' >>"$T"
+    --arg ts "${TS:-2026-12-17T01:00:00.000Z}" \
+    '{type: "assistant", timestamp: $ts, message: {content: [{type: "tool_use", id: $id, name: $n, input: $i}]}}' >>"$T"
 }
 
 result() { # id content-json
@@ -171,7 +172,7 @@ count() { # how many registered commands contain $1
   jq -cn '{type: "user", timestamp: "2026-12-17T00:30:00.000Z", message: {content: "hi"}}' >"$T"
   call t1 "gh pr view 3 --json url && gh pr create --fill" "https://github.com/o/r/pull/3 $URL"
   github open false false false true
-  printf 'open\tfalse\tfalse\tfalse\tfalse\tme\t2026-12-01T00:00:00\n' >"$TMP/gh/repos_o_r_pulls_3" # older
+  printf 'open\tfalse\tfalse\tfalse\tfalse\tme\t2026-12-01T00:00\n' >"$TMP/gh/repos_o_r_pulls_3" # older
   run_hook
   [[ "$(jq -r .reason <<<"$output")" == *"$URL"* ]]
   [[ "$(jq -r .reason <<<"$output")" != *"pull/3"* ]]
@@ -203,7 +204,7 @@ count() { # how many registered commands contain $1
   # Eight newer settled drafts: looked up, they would take every slot.
   for n in 0 1 2 3 4 5 6 7; do
     call "s$n" "gh pr create --draft --fill" "https://github.com/o/r/pull/10$n"
-    printf 'open\tfalse\tfalse\ttrue\tfalse\tme\t2026-12-17T01:00:00\n' >"$TMP/gh/repos_o_r_pulls_10$n"
+    printf 'open\tfalse\tfalse\ttrue\tfalse\tme\t2026-12-17T01:00\n' >"$TMP/gh/repos_o_r_pulls_10$n"
     printf 'https://github.com/o/r/pull/10%s\n' "$n" >>"$XDG_STATE_HOME/claude-auto-merge/s1"
   done
   run_hook
@@ -265,7 +266,7 @@ $URL"
 @test "eight older drafts do not crowd out the PR opened last" {
   for n in 0 1 2 3 4 5 6 7; do
     call "d$n" "gh pr create --draft --fill" "https://github.com/o/r/pull/10$n"
-    printf 'open\tfalse\tfalse\ttrue\tfalse\tme\t2026-12-17T01:00:00\n' >"$TMP/gh/repos_o_r_pulls_10$n"
+    printf 'open\tfalse\tfalse\ttrue\tfalse\tme\t2026-12-17T01:00\n' >"$TMP/gh/repos_o_r_pulls_10$n"
   done
   call t1 "gh pr create --fill" "$URL"
   github open false false false true
@@ -299,7 +300,7 @@ $URL"
 @test "two PRs in one repo ask for the repo once" {
   call t1 "gh pr create --fill" "https://github.com/o/r/pull/8"
   call t2 "cd sub && gh pr create --fill" "$URL"
-  printf 'open\tfalse\tfalse\tfalse\tfalse\tme\t2026-12-17T01:00:00\n' >"$TMP/gh/repos_o_r_pulls_8"
+  printf 'open\tfalse\tfalse\tfalse\tfalse\tme\t2026-12-17T01:00\n' >"$TMP/gh/repos_o_r_pulls_8"
   github open false false false true
   run_hook
   [ "$(jq -r .decision <<<"$output")" = block ]
@@ -311,7 +312,7 @@ $URL"
   github open false false false true
   for n in 0 1 2 3 4 5 6 7 8; do
     call "d$n" "gh pr create --draft --fill" "https://github.com/o/r/pull/10$n"
-    printf 'open\tfalse\tfalse\ttrue\tfalse\tme\t2026-12-17T01:00:00\n' >"$TMP/gh/repos_o_r_pulls_10$n"
+    printf 'open\tfalse\tfalse\ttrue\tfalse\tme\t2026-12-17T01:00\n' >"$TMP/gh/repos_o_r_pulls_10$n"
   done
   run_hook
   run_hook
@@ -367,7 +368,7 @@ $URL"
 @test "an unreadable repo setting is asked once a run" {
   call t1 "gh pr create --fill" "https://github.com/o/r/pull/8"
   call t2 "gh pr create --fill" "$URL"
-  printf 'open\tfalse\tfalse\tfalse\tfalse\tme\t2026-12-17T01:00:00\n' >"$TMP/gh/repos_o_r_pulls_8"
+  printf 'open\tfalse\tfalse\tfalse\tfalse\tme\t2026-12-17T01:00\n' >"$TMP/gh/repos_o_r_pulls_8"
   github open false false false null
   run_hook
   [ -z "$output" ]
@@ -386,7 +387,7 @@ $URL"
 @test "every PR a loop of creates printed is checked" {
   call t1 "for b in a c; do gh pr create --head \$b --fill; done" "https://github.com/o/r/pull/8
 $URL"
-  printf 'open\tfalse\tfalse\tfalse\tfalse\tme\t2026-12-17T01:00:00\n' >"$TMP/gh/repos_o_r_pulls_8"
+  printf 'open\tfalse\tfalse\tfalse\tfalse\tme\t2026-12-17T01:00\n' >"$TMP/gh/repos_o_r_pulls_8"
   github open false false false true
   run_hook
   [[ "$output" == *pull/8* && "$output" == *pull/7* ]]
@@ -397,7 +398,7 @@ $URL"
   call t1 "gh api repos/o/r/pulls/3 && gh pr create --fill" "{\"html_url\": \"https://github.com/o/r/pull/3\"}
 $URL"
   github open false false false true
-  printf 'open\tfalse\tfalse\tfalse\tfalse\tme\t2026-12-01T00:00:00\n' >"$TMP/gh/repos_o_r_pulls_3" # older
+  printf 'open\tfalse\tfalse\tfalse\tfalse\tme\t2026-12-01T00:00\n' >"$TMP/gh/repos_o_r_pulls_3" # older
   run_hook
   [[ "$output" == *pull/7* && "$output" != *pull/3* ]]
 }
@@ -439,7 +440,7 @@ $URL"
 @test "a loop of creates with CRLF output still checks every PR" {
   out=$(printf 'https://github.com/o/r/pull/8\r\n%s\r\n' "$URL")
   call t1 "for b in a c; do gh pr create --head \$b --fill; done" "$out"
-  printf 'open\tfalse\tfalse\tfalse\tfalse\tme\t2026-12-17T01:00:00\n' >"$TMP/gh/repos_o_r_pulls_8"
+  printf 'open\tfalse\tfalse\tfalse\tfalse\tme\t2026-12-17T01:00\n' >"$TMP/gh/repos_o_r_pulls_8"
   github open false false false true
   run_hook
   [[ "$output" == *pull/8* && "$output" == *pull/7* ]]
@@ -449,16 +450,35 @@ $URL"
   jq -cn '{type: "user", timestamp: "2026-12-17T01:30:00.000Z", message: {content: "hi"}}' >"$T"
   call t1 "gh pr view 3 --json url -q .url; gh pr create --fill" "https://github.com/o/r/pull/3
 $URL"
-  printf 'open\tfalse\tfalse\tfalse\tfalse\tme\t2026-12-01T00:00:00\n' >"$TMP/gh/repos_o_r_pulls_3"
-  github open false false false true false me 2026-12-17T01:31:00
+  printf 'open\tfalse\tfalse\tfalse\tfalse\tme\t2026-12-01T00:00\n' >"$TMP/gh/repos_o_r_pulls_3"
+  github open false false false true false me 2026-12-17T01:31
   run_hook
   [[ "$output" == *pull/7* && "$output" != *pull/3* ]]
 }
 
-@test "with an app token that cannot read the account, PRs still get checked" {
+@test "when the account cannot be read, nothing is held" {
   call t1 "gh pr create --fill" "$URL"
-  github open false false false true false 'app[bot]'
+  github open false false false true
   rm "$TMP/gh/user"
+  run_hook
+  [ -z "$output" ]
+}
+
+@test "a PR another session opened after this one began is not held" {
+  call t1 "gh pr list --json url -q '.[].url'; gh pr create --fill" "https://github.com/o/r/pull/20
+$URL"
+  printf 'open	false	false	false	false	me	2026-12-17T00:40
+' >"$TMP/gh/repos_o_r_pulls_20"
+  github open false false false true
+  run_hook
+  [[ "$output" == *pull/7* && "$output" != *pull/20* ]]
+}
+
+@test "URLs a new PR quotes do not take its lookups" {
+  quoted=$(for n in 1 2 3 4 5 6 7 8 9; do printf 'https://github.com/o/r/pull/%s ' "$n"; done)
+  body="{\"html_url\": \"$URL\", \"body\": \"$quoted\"}"
+  call t1 "gh api repos/o/r/pulls -f title=x -f head=b -f base=main" "$body"
+  github open false false false true
   run_hook
   [ "$(jq -r .decision <<<"$output")" = block ]
 }

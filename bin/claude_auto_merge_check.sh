@@ -50,46 +50,48 @@ urls=$(jq -r '
           # A GET is a read, unless a field only a create sends is there too.
           and (($c | test("(-X|--method)[ =]*[\"\u0027]?get"; "i") | not)
             or ($c | test("-[fF] *[\"\u0027]?(title|body|draft|issue)=")))));
-  select(.type == "assistant" or .type == "user") | .message.content? // empty
-  | if type == "array" then .[] else empty end
-  | if .type == "tool_use" and creates then "use \(.id)"
+  select(.type == "assistant" or .type == "user") | (.timestamp // "" | tostring) as $ts
+  | .message.content? // empty | if type == "array" then .[] else empty end
+  | if .type == "tool_use" and creates then "use \(.id) \($ts[0:16])"
     elif .type == "tool_result" then "result \(.tool_use_id) \(.content | text | gsub("\n"; " "))"
     else empty end
 ' "$transcript" 2>/dev/null | awk '
-  $1 == "use" { want[$2] = 1; next }
+  # The minute the create was sent: a PR it made was created no earlier.
+  $1 == "use" { want[$2] = 1; since[$2] = $3; next }
   $1 == "result" && want[$2] {
-    # Every PR URL: which of them this session opened is told apart below by
-    # author and creation time, not guessed from where it sits in the output.
+    # Every PR URL: which one the create made is told apart below by author
+    # and creation time, not guessed from where it sits in the output.
     line = $0
     # A refused create names the PR that already exists; that one is not ours.
     gsub(/already exists:[ ]*https:\/\/github\.com\/[^\/ "]+\/[^\/ "]+\/pull\/[0-9]+/, "", line)
     while (match(line, /https:\/\/github\.com\/[^\/ "]+\/[^\/ "]+\/pull\/[0-9]+/)) {
-      print substr(line, RSTART, RLENGTH); line = substr(line, RSTART + RLENGTH)
+      print NR, substr(line, RSTART, RLENGTH), since[$2]; line = substr(line, RSTART + RLENGTH)
     }
-  }' | awk '!seen[$0]++ { u[++n] = $0 } END { while (n) print u[n--] }')
-# Newest first: the PR opened last is the one most likely still missing auto-merge.
+  }' | sort -s -k1,1nr | awk '!seen[$2]++ { print $2, $3 }')
+# "URL since" lines, the newest create first (the one most likely still
+# missing auto-merge), and within one create in the order it printed them.
 [ -n "$urls" ] || exit 0
 mkdir -p "$state_dir" 2>/dev/null
 # A session's files are useless once it is over; a month is long past that.
 find "$state_dir" -type f -mtime +30 -exec rm -f {} + 2>/dev/null
 touch "$settled" 2>/dev/null || settled=/dev/null # unwritable: hold once a turn, as without the file
 # Drop settled PRs before the cap, so a PR opened late is not crowded out.
-urls=$(grep -vxFf "$settled" <<<"$urls" 2>/dev/null)
+urls=$(grep -vFf <(sed 's/$/ /' "$settled") <<<"$urls" 2>/dev/null)
 # Drafts seen before go last: they are looked up every turn and must not
 # take the lookups of a ready PR.
 drafts="$settled.drafts"
 [ "$settled" != /dev/null ] && touch "$drafts" 2>/dev/null || drafts=/dev/null
-urls=$({ grep -vxFf "$drafts" <<<"$urls"; grep -xFf "$drafts" <<<"$urls"; } 2>/dev/null)
+urls=$({ grep -vFf <(sed 's/$/ /' "$drafts") <<<"$urls"; grep -Ff <(sed 's/$/ /' "$drafts") <<<"$urls"; } 2>/dev/null)
 [ -n "$urls" ] || exit 0
 
-# Only a PR this session opened: a URL some output printed may be an older PR
-# or anyone's, and the agent must not be told to arm it. So the PR must be
-# created after the session's first entry and, where the token can read the
-# account (an app token cannot), by that account.
-start=$(grep -m1 -o '"timestamp":"[0-9T:-]*' "$transcript" | cut -d'"' -f4)
+# Only a PR the create made: a URL its output printed may be an older PR or
+# anyone's, and the agent must not be told to arm it. So the PR must be this
+# account's and created no earlier than the minute of the create. When the
+# account cannot be read (an app token), hold nothing rather than guess.
 me=$(gh api user --jq .login 2>/dev/null)
+[ -n "$me" ] || exit 0
 missing="" settle="" looked=0 known=" " # known: "o/r=true " per repo already asked
-while IFS= read -r url; do
+while read -r url since; do
   # Eight PR lookups and their repos (asked once each) fit the 20 s timeout.
   [ "$looked" -lt 8 ] || break
   looked=$((looked + 1))
@@ -97,11 +99,11 @@ while IFS= read -r url; do
   repo=${path%/pull/*} num=${path##*/}
   state=$(gh api "repos/$repo/pulls/$num" \
     --jq '[.state, .merged, (.auto_merge != null), .draft,
-      ([.labels[].name] | index("review: required") != null), .user.login, .created_at[0:19]] | @tsv' \
+      ([.labels[].name] | index("review: required") != null), .user.login, .created_at[0:16]] | @tsv' \
     2>/dev/null) || continue
   created=${state##*$'\t'} state=${state%$'\t'*}
   author=${state##*$'\t'} state=${state%$'\t'*}
-  if { [ -n "$me" ] && [ "$author" != "$me" ]; } || [[ "$created" < "$start" ]]; then
+  if [ "$author" != "$me" ] || [ -z "$since" ] || [[ "$created" < "$since" ]]; then
     echo "$url" >>"$settled"
     continue
   fi
