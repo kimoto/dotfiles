@@ -272,3 +272,10 @@ $URL"
   run_hook
   [ "$(jq -r .decision <<<"$output")" = block ]
 }
+
+@test "a gh api create with single-quoted fields is caught" {
+  call t1 "gh api repos/o/r/pulls -f 'title=x' -f 'head=b' -f 'base=main'" "{\"html_url\": \"$URL\"}"
+  github open false false false true
+  run_hook
+  [ "$(jq -r .decision <<<"$output")" = block ]
+}
