@@ -26,7 +26,7 @@ settled="$state_dir/${session:-none}"
 [ -n "$transcript" ] && [ -r "$transcript" ] || exit 0
 
 # Most turns open no PR; leave before parsing the whole transcript.
-grep -qE 'pulls|pr create|create_pull_request' "$transcript" || exit 0
+grep -qE 'pulls|pr +create|create_pull_request' "$transcript" || exit 0
 
 # A create is `gh pr create`, an MCP create_pull_request, or `gh api …/pulls`
 # with a body (gh api posts as soon as a field is given). The URL in its result
@@ -59,7 +59,7 @@ urls=$(jq -r '
   }' | sort -u)
 [ -n "$urls" ] || exit 0
 mkdir -p "$state_dir" 2>/dev/null
-touch "$settled" 2>/dev/null
+touch "$settled" 2>/dev/null || settled=/dev/null # unwritable: hold once a turn, as without the file
 # Settled PRs first, then the cap, so a PR opened late is not crowded out.
 urls=$(grep -vxFf "$settled" <<<"$urls" 2>/dev/null | head -5)
 [ -n "$urls" ] || exit 0

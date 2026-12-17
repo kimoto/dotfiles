@@ -201,3 +201,11 @@ count() { # how many registered commands contain $1
   run_hook
   [ "$(jq -r .decision <<<"$output")" = block ]
 }
+
+@test "an unwritable state dir still checks, once a turn" {
+  call t1 "gh  pr  create --fill" "$URL"
+  github open false false false true
+  printf 'x' >"$TMP/state"
+  run_hook
+  [ "$(jq -r .decision <<<"$output")" = block ]
+}
