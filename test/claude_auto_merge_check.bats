@@ -307,3 +307,15 @@ $URL"
   [ "$(jq -r .decision <<<"$output")" = block ]
   [ "$(grep -cx repos/o/r "$TMP/calls")" = 1 ]
 }
+
+@test "a ready PR is checked by the next turn even after more drafts than the cap" {
+  call t1 "gh pr create --fill" "$URL"
+  github open false false false true
+  for n in 0 1 2 3 4 5 6 7 8 9; do
+    call "d$n" "gh pr create --draft --fill" "https://github.com/o/r/pull/10$n"
+    printf 'open\tfalse\tfalse\ttrue\tfalse\n' >"$TMP/gh/repos_o_r_pulls_10$n"
+  done
+  run_hook
+  run_hook
+  [ "$(jq -r .decision <<<"$output")" = block ]
+}

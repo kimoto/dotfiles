@@ -70,20 +70,25 @@ mkdir -p "$state_dir" 2>/dev/null
 touch "$settled" 2>/dev/null || settled=/dev/null # unwritable: hold once a turn, as without the file
 # Settled PRs first, so a PR opened late is not crowded out.
 urls=$(grep -vxFf "$settled" <<<"$urls" 2>/dev/null)
+# Drafts seen before go last: they are looked up every turn and must not
+# take the lookups of a ready PR.
+drafts="$settled.drafts"
+[ "$settled" != /dev/null ] && touch "$drafts" 2>/dev/null || drafts=/dev/null
+urls=$({ grep -vxFf "$drafts" <<<"$urls"; grep -xFf "$drafts" <<<"$urls"; } 2>/dev/null)
 [ -n "$urls" ] || exit 0
 
-missing="" settle="" checked=0 known=" " # known: "o/r=true " per repo already asked
+missing="" settle="" looked=0 known=" " # known: "o/r=true " per repo already asked
 while IFS= read -r url; do
-  # Eight PR lookups, plus at most as many repo lookups, fit the 20 s timeout.
-  [ "$checked" -lt 8 ] || break
-  checked=$((checked + 1))
+  # Ten PR lookups and their repos fit the 20 s timeout.
+  [ "$looked" -lt 10 ] || break
+  looked=$((looked + 1))
   path=${url#https://github.com/}
   repo=${path%/pull/*} num=${path##*/}
   state=$(gh api "repos/$repo/pulls/$num" \
     --jq '[.state, .merged, (.auto_merge != null), .draft,
       ([.labels[].name] | index("review: required") != null)] | @tsv' 2>/dev/null) || continue
   case "$state" in
-    "$(printf 'open\tfalse\tfalse\ttrue\tfalse')") continue ;; # a draft may still become ready
+    "$(printf 'open\tfalse\tfalse\ttrue\tfalse')") echo "$url" >>"$drafts"; continue ;; # may still become ready
     "$(printf 'open\tfalse\tfalse\tfalse\tfalse')") ;;
     # review: required (docs/routine-prs.md) waits for the owner by design.
     *) echo "$url" >>"$settled"; continue ;; # no notice due, so safe to keep at once
