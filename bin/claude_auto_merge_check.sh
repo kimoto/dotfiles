@@ -37,15 +37,18 @@ urls=$(jq -r '
   def text: if type == "string" then . elif type == "array" then map(.text? // "") | join("\n") else tostring end;
   def creates:
     ((.name // "" | tostring) | test("create_pull_request"))
-    # Each piece of a pipe or chain alone, and only one that runs gh, so a
-    # `| cut -f1` is not a field and `grep "gh pr create"` is not a create.
-    or any(.input.command? // "" | tostring | splits("[|;&]+")
-      | select(test("^[ (!{$]*((do|then|else|time|command|exec) +)*([A-Za-z_]+=[^ ]* +)*gh "));
-      test("gh +pr +create")
-      or (test("gh +api +graphql") and test("createPullRequest"))
-      or (test("gh +api") and test("repos/[^/ ]+/[^/ ]+/pulls([^/0-9]|$)")
-        and test("(-X|--method)[ =]*POST|(^| )-[fF] *[\"'\'']?[A-Za-z_]+=|--raw-field|--field|--input")
-        and (test("(-X|--method)[ =]*GET") | not)));
+    # Quoted text is blanked first, so `grep "gh pr create"` is not a create;
+    # a field keeps its `q=` shape. gh counts where a command can start it.
+    or ((.input.command? // "" | tostring) as $raw
+      | ($raw | gsub("\u0027[^\u0027]*\u0027"; "\u0027q=\u0027") | gsub("\"[^\"$`]*\""; "\"q=\"")) as $c
+      | ($c | test("(^|[ ({/`\n])gh +pr +create"))
+        or (($c | test("(^|[ ({/`\n])gh +api +graphql")) and ($raw | test("createPullRequest")))
+        # Each command of a pipe or chain alone, so `| cut -f1` is not a field.
+        or any($c | splits("[|;&\n]+");
+          test("(^|[ ({/`\n])gh +api ") and test("repos/[^/ ]+/[^/ ]+/pulls([^/0-9]|$)")
+          and (test("(-X|--method)[ =]*[\"\u0027]?post"; "i")
+            or test("(^| )-[fF] *[\"\u0027]?[A-Za-z_]+=|--raw-field|--field|--input"))
+          and (test("(-X|--method)[ =]*[\"\u0027]?get"; "i") | not)));
   select(.type == "assistant" or .type == "user") | .message.content? // empty
   | if type == "array" then .[] else empty end
   | if .type == "tool_use" and creates then "use \(.id)"
@@ -79,8 +82,8 @@ urls=$({ grep -vxFf "$drafts" <<<"$urls"; grep -xFf "$drafts" <<<"$urls"; } 2>/d
 
 missing="" settle="" looked=0 known=" " # known: "o/r=true " per repo already asked
 while IFS= read -r url; do
-  # Ten PR lookups and their repos fit the 20 s timeout.
-  [ "$looked" -lt 10 ] || break
+  # Eight PR lookups and their repos (asked once each) fit the 20 s timeout.
+  [ "$looked" -lt 8 ] || break
   looked=$((looked + 1))
   path=${url#https://github.com/}
   repo=${path%/pull/*} num=${path##*/}
@@ -98,6 +101,8 @@ while IFS= read -r url; do
     *" $repo=false "*) allow=false ;;
     *)
       allow=$(gh api "repos/$repo" --jq .allow_auto_merge 2>/dev/null) || continue # unknown: ask again next turn
+      # null when the token cannot read the setting: unknown, not a no.
+      case "$allow" in true | false) ;; *) continue ;; esac
       known="$known$repo=$allow "
       ;;
   esac

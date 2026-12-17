@@ -14,6 +14,7 @@ setup() {
   cat >"$TMP/bin/gh" <<EOF
 #!/bin/sh
 f="$TMP/gh/\$(printf '%s' "\$2" | tr / _)"
+echo "\$2" >>"$TMP/calls"
 [ -f "\$f" ] && cat "\$f" || exit 1
 EOF
   chmod +x "$TMP/bin/gh"
@@ -301,8 +302,6 @@ $URL"
   call t2 "cd sub && gh pr create --fill" "$URL"
   printf 'open\tfalse\tfalse\tfalse\tfalse\n' >"$TMP/gh/repos_o_r_pulls_8"
   github open false false false true
-  printf '#!/bin/sh\necho "$2" >>"%s/calls"\n' "$TMP" >"$TMP/bin/log" && chmod +x "$TMP/bin/log"
-  sed -i "2i \"$TMP/bin/log\" \"\$@\"" "$TMP/bin/gh"
   run_hook
   [ "$(jq -r .decision <<<"$output")" = block ]
   [ "$(grep -cx repos/o/r "$TMP/calls")" = 1 ]
@@ -311,11 +310,44 @@ $URL"
 @test "a ready PR is checked by the next turn even after more drafts than the cap" {
   call t1 "gh pr create --fill" "$URL"
   github open false false false true
-  for n in 0 1 2 3 4 5 6 7 8 9; do
+  for n in 0 1 2 3 4 5 6 7 8; do
     call "d$n" "gh pr create --draft --fill" "https://github.com/o/r/pull/10$n"
     printf 'open\tfalse\tfalse\ttrue\tfalse\n' >"$TMP/gh/repos_o_r_pulls_10$n"
   done
   run_hook
+  run_hook
+  [ "$(jq -r .decision <<<"$output")" = block ]
+}
+
+@test "common shapes of a create are caught" {
+  for c in 'url=$(gh pr create --fill) && echo "$url"' 'if gh pr create --fill; then :; fi' \
+    'timeout 60 gh pr create --fill' 'gh api -X post repos/o/r/pulls --input b.json' \
+    $'git push -u origin HEAD\ngh pr create --fill' 'env GH_REPO=o/r /usr/bin/gh pr create --fill' \
+    'Q="mutation { createPullRequest(input: {}) { pullRequest { url } } }"; gh api graphql -f query="$Q"'; do
+    : >"$T"
+    rm -rf "$XDG_STATE_HOME"
+    call t1 "$c" "$URL"
+    github open false false false true
+    run_hook
+    [ "$(jq -r .decision <<<"$output")" = block ] || { echo "missed: $c"; return 1; }
+  done
+}
+
+@test "quoted mentions and a lowercase GET are not creates" {
+  call t1 "echo \"done; gh pr create later\"" "$URL"
+  call t2 "grep 'x|gh pr create' notes.md" "$URL"
+  call t3 "gh api repos/o/r/pulls -X get -f state=open" "$URL"
+  github open false false false true
+  run_hook
+  [ -z "$output" ]
+}
+
+@test "a repo setting the token cannot read is asked again, not settled" {
+  call t1 "gh pr create --fill" "$URL"
+  github open false false false null
+  run_hook
+  [ -z "$output" ]
+  printf 'true\n' >"$TMP/gh/repos_o_r"
   run_hook
   [ "$(jq -r .decision <<<"$output")" = block ]
 }
