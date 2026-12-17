@@ -246,7 +246,7 @@ $URL"
   [ "$(jq -r .decision <<<"$output")" = block ]
   SESSION="" run_hook
   [ "$(jq -r .decision <<<"$output")" = block ]
-  [ ! -e "$XDG_STATE_HOME/claude-auto-merge/none" ]
+  [ -z "$(ls -A "$XDG_STATE_HOME/claude-auto-merge" 2>/dev/null)" ]
 }
 
 @test "a read with --method=GET, or piped into grep -F x=y, is not a create" {
@@ -376,4 +376,39 @@ $URL"
   run_hook
   [ "$(jq -r .decision <<<"$output")" = block ]
   [[ "$output" == *pull/7* ]]
+}
+
+@test "every PR a loop of creates printed is checked" {
+  call t1 "for b in a c; do gh pr create --head \$b --fill; done" "https://github.com/o/r/pull/8
+$URL"
+  printf 'open\tfalse\tfalse\tfalse\tfalse\n' >"$TMP/gh/repos_o_r_pulls_8"
+  github open false false false true
+  run_hook
+  [[ "$output" == *pull/8* && "$output" == *pull/7* ]]
+}
+
+@test "a PR read before a create in one command is not taken for it" {
+  call t1 "gh api repos/o/r/pulls/3 && gh pr create --fill" "{\"html_url\": \"https://github.com/o/r/pull/3\"}
+$URL"
+  github open false false false true
+  run_hook
+  [[ "$output" == *pull/7* ]]
+}
+
+@test "a check then a create in one command is still a create" {
+  call t1 "gh api repos/o/r/pulls -X GET -f head=o:b --jq length; gh api repos/o/r/pulls -f title=x -f head=b" \
+    "0
+{\"html_url\": \"$URL\"}"
+  github open false false false true
+  run_hook
+  [ "$(jq -r .decision <<<"$output")" = block ]
+}
+
+@test "state files over a month old are removed" {
+  mkdir -p "$XDG_STATE_HOME/claude-auto-merge"
+  touch -t 202001010000 "$XDG_STATE_HOME/claude-auto-merge/old"
+  call t1 "gh pr create --fill" "$URL"
+  github open false false false true
+  run_hook
+  [ ! -e "$XDG_STATE_HOME/claude-auto-merge/old" ]
 }

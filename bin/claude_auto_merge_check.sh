@@ -47,17 +47,30 @@ urls=$(jq -r '
         or (($c | test("(^|[ ({/`\n])gh +api ")) and ($c | test("repos/[^/ ]+/[^/ ]+/pulls([^/0-9]|$)"))
           and ($c | test("(-X|--method)[ =]*[\"\u0027]?post"; "i")
             or test("-[fF] *[\"\u0027]?(title|head|base|body|draft|issue)=|--raw-field|--field|--input"))
-          and ($c | test("(-X|--method)[ =]*[\"\u0027]?get"; "i") | not)));
+          # A GET is a read, unless a field only a create sends is there too.
+          and (($c | test("(-X|--method)[ =]*[\"\u0027]?get"; "i") | not)
+            or ($c | test("-[fF] *[\"\u0027]?(title|body|draft|issue)=")))));
   select(.type == "assistant" or .type == "user") | .message.content? // empty
   | if type == "array" then .[] else empty end
   | if .type == "tool_use" and creates then "use \(.id)"
-    elif .type == "tool_result" then "result \(.tool_use_id) \(.content | text | gsub("\n"; " "))"
+    elif .type == "tool_result" then "result \(.tool_use_id) \(.content | text | gsub("\n"; "\u001e"))"
     else empty end
 ' "$transcript" 2>/dev/null | awk '
   $1 == "use" { want[$2] = 1; next }
   $1 == "result" && want[$2] {
+    # gh pr create prints each URL on a line of its own; take them all.
+    out = $0; sub(/^result [^ ]* /, "", out)
+    n = split(out, lines, "\036"); bare = 0
+    for (i = 1; i <= n; i++)
+      if (lines[i] ~ /^ *https:\/\/github\.com\/[^\/ "]+\/[^\/ "]+\/pull\/[0-9]+ *$/) {
+        bare = 1
+        # A refused create names, on the next line, the PR that already exists.
+        if (i > 1 && lines[i - 1] ~ /already exists: *$/) continue
+        u = lines[i]; gsub(/ /, "", u); print u
+      }
+    if (bare) next
     # A PR JSON names itself first as html_url, before a body that may quote
-    # other PRs. gh pr create prints its URL last, after any chained output.
+    # other PRs.
     if (match($0, /"html_url": *"https:\/\/github\.com\/[^\/ "]+\/[^\/ "]+\/pull\/[0-9]+/)) {
       own = substr($0, RSTART, RLENGTH); sub(/.*"/, "", own); print own; next
     }
@@ -72,6 +85,8 @@ urls=$(jq -r '
 # Newest first: the PR opened last is the one most likely still missing auto-merge.
 [ -n "$urls" ] || exit 0
 mkdir -p "$state_dir" 2>/dev/null
+# A session's files are useless once it is over; a month is long past that.
+find "$state_dir" -type f -mtime +30 -exec rm -f {} + 2>/dev/null
 touch "$settled" 2>/dev/null || settled=/dev/null # unwritable: hold once a turn, as without the file
 # Settled PRs first, so a PR opened late is not crowded out.
 urls=$(grep -vxFf "$settled" <<<"$urls" 2>/dev/null)
