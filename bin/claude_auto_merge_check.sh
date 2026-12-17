@@ -56,8 +56,22 @@ urls=$(jq -r '
     elif .type == "tool_result" then "result \(.tool_use_id) \(.content | text | gsub("\n"; " "))"
     else empty end
 ' "$transcript" 2>/dev/null | awk '
-  # The minute the create was sent: a PR it made was created no earlier.
-  $1 == "use" { want[$2] = 1; since[$2] = $3; next }
+  # A PR the create made was created no earlier than the minute it was sent,
+  # less two minutes for a local clock running ahead of the GitHub one.
+  function earlier(t,  y, mo, d, h, mi) {
+    if (t !~ /^[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]$/) return ""
+    y = substr(t, 1, 4) + 0; mo = substr(t, 6, 2) + 0; d = substr(t, 9, 2) + 0
+    h = substr(t, 12, 2) + 0; mi = substr(t, 15, 2) - 2
+    if (mi < 0) { mi += 60; h-- }
+    if (h < 0) { h += 24; d-- }
+    if (d < 1) {
+      if (--mo < 1) { mo = 12; y-- }
+      d = (mo == 2) ? ((y % 4 == 0 && (y % 100 != 0 || y % 400 == 0)) ? 29 : 28) \
+        : (mo == 4 || mo == 6 || mo == 9 || mo == 11) ? 30 : 31
+    }
+    return sprintf("%04d-%02d-%02dT%02d:%02d", y, mo, d, h, mi)
+  }
+  $1 == "use" { want[$2] = 1; since[$2] = earlier($3); next }
   $1 == "result" && want[$2] {
     # Every PR URL: which one the create made is told apart below by author
     # and creation time, not guessed from where it sits in the output.
@@ -67,7 +81,10 @@ urls=$(jq -r '
     while (match(line, /https:\/\/github\.com\/[^\/ "]+\/[^\/ "]+\/pull\/[0-9]+/)) {
       print NR, substr(line, RSTART, RLENGTH), since[$2]; line = substr(line, RSTART + RLENGTH)
     }
-  }' | sort -s -k1,1nr | awk '!seen[$2]++ { print $2, $3 }')
+  }' | sort -s -k1,1nr | awk '
+  # A URL printed again by a later create keeps the earliest create time.
+  { if (!($2 in s)) { order[++n] = $2; s[$2] = $3 } else if ($3 != "" && (s[$2] == "" || $3 < s[$2])) s[$2] = $3 }
+  END { for (i = 1; i <= n; i++) print order[i], s[order[i]] }')
 # "URL since" lines, the newest create first (the one most likely still
 # missing auto-merge), and within one create in the order it printed them.
 [ -n "$urls" ] || exit 0
@@ -87,7 +104,8 @@ urls=$({ grep -vFf <(sed 's/$/ /' "$drafts") <<<"$urls"; grep -Ff <(sed 's/$/ /'
 # Only a PR the create made: a URL its output printed may be an older PR or
 # anyone's, and the agent must not be told to arm it. So the PR must be this
 # account's and created no earlier than the minute of the create. When the
-# account cannot be read (an app token), hold nothing rather than guess.
+# account cannot be read (an app token), hold nothing rather than guess: such
+# a setup gets no reminder.
 me=$(gh api user --jq .login 2>/dev/null)
 [ -n "$me" ] || exit 0
 missing="" settle="" looked=0 known=" " # known: "o/r=true " per repo already asked

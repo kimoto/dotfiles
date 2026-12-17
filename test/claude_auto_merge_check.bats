@@ -482,3 +482,27 @@ $URL"
   run_hook
   [ "$(jq -r .decision <<<"$output")" = block ]
 }
+
+@test "a PR printed again by a later create keeps its own create time" {
+  call t1 "gh pr create --fill" "$URL"
+  TS=2026-12-17T01:05:00.000Z call t2 "gh pr list; gh pr create --head other" "$URL
+https://github.com/o/r/pull/8"
+  printf 'closed\tfalse\tfalse\tfalse\tfalse\tme\t2026-12-17T01:05\n' >"$TMP/gh/repos_o_r_pulls_8"
+  github open false false false true
+  run_hook
+  [[ "$output" == *pull/7* ]]
+}
+
+@test "a local clock a minute ahead of GitHub does not lose the PR" {
+  TS=2026-12-17T01:01:02.000Z call t1 "gh pr create --fill" "$URL"
+  github open false false false true false me 2026-12-17T01:00
+  run_hook
+  [ "$(jq -r .decision <<<"$output")" = block ]
+}
+
+@test "a create sent just after midnight on the 1st still dates its PR" {
+  TS=2026-03-01T00:00:30.000Z call t1 "gh pr create --fill" "$URL"
+  github open false false false true false me 2026-02-28T23:59
+  run_hook
+  [ "$(jq -r .decision <<<"$output")" = block ]
+}
