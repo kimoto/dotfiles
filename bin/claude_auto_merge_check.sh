@@ -36,12 +36,14 @@ grep -qE 'pulls|pr +create|create_pull_request' "$transcript" || exit 0
 urls=$(jq -r '
   def text: if type == "string" then . elif type == "array" then map(.text? // "") | join("\n") else tostring end;
   def creates:
-    ((.name // "") | test("create_pull_request"))
+    ((.name // "" | tostring) | test("create_pull_request"))
     or ((.input.command? // "" | tostring) as $c
       | ($c | test("gh +pr +create"))
-        or (($c | test("gh +api")) and ($c | test("repos/[^/ ]+/[^/ ]+/pulls([^/0-9]|$)"))
-            and ($c | test("(-X|--method) *POST|(^| )-[fF] *\"?[A-Za-z_]+=|--raw-field|--field|--input"))
-            and ($c | test("(-X|--method) *GET") | not)));
+        # Each piece of a pipe or chain alone, so `| cut -f1` is not a field.
+        or any($c | splits("[|;&]+");
+          test("gh +api") and test("repos/[^/ ]+/[^/ ]+/pulls([^/0-9]|$)")
+          and test("(-X|--method)[ =]*POST|(^| )-[fF] *\"?[A-Za-z_]+=|--raw-field|--field|--input")
+          and (test("(-X|--method)[ =]*GET") | not)));
   select(.type == "assistant" or .type == "user") | .message.content? // empty
   | if type == "array" then .[] else empty end
   | if .type == "tool_use" and creates then "use \(.id)"

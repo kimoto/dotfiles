@@ -255,3 +255,11 @@ $URL"
   [ "$(jq -r .decision <<<"$output")" = block ]
   [ ! -e "$XDG_STATE_HOME/claude-auto-merge/none" ]
 }
+
+@test "a read with --method=GET, or piped into grep -F x=y, is not a create" {
+  call t1 "gh api repos/o/r/pulls --method=GET -f state=open" "$URL"
+  call t2 "gh api repos/o/r/pulls | grep -F head=b" "$URL"
+  github open false false false true
+  run_hook
+  [ -z "$output" ]
+}
