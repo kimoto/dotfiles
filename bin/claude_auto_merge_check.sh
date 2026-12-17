@@ -37,16 +37,18 @@ grep -qE 'pulls|pr +(create|new)|create_pull_request|createPullRequest' "$transc
 # drops only itself and not every line after it.
 urls=$(jq -rR '
   def text: if type == "string" then . elif type == "array" then map(.text? // "") | join("\n") else tostring end;
+  # gh where a command can start: a line, a space, ( { / ` or a ; & | joint.
+  def gh(p): test("(^|[ ({/`\n;&|])gh +" + p);
   def creates:
     ((.name // "" | tostring) | test("create_pull_request$"))
-    # gh counts where a command can start it. A mention in a grep or an echo
-    # counts too: one needless hold costs a sentence, a missed create the point.
+    # A mention in a grep or an echo counts too: one needless hold costs a
+    # sentence, a missed create the point.
     or ((.input.command? // "" | tostring) as $c
-      | ($c | test("(^|[ ({/`\n;&|])gh +pr +(create|new)"))
-        or (($c | test("(^|[ ({/`\n])gh +api +graphql")) and ($c | test("createPullRequest")))
+      | ($c | gh("pr +(create|new)"))
+        or (($c | gh("api +graphql")) and ($c | test("createPullRequest")))
         # A POST to pulls: a method, or a field only a PR create sends (so a
         # `| cut -f1` or `awk -F/` after a read is not one).
-        or (($c | test("(^|[ ({/`\n])gh +api ")) and ($c | test("repos/[^/ ]+/[^/ ]+/pulls([^/0-9]|$)"))
+        or (($c | gh("api ")) and ($c | test("repos/[^/ ]+/[^/ ]+/pulls([^/0-9]|$)"))
           and ($c | test("(-X|--method)[ =]*[\"\u0027]?post"; "i")
             or test("-[fF] *[\"\u0027]?(title|head|base|body|draft|issue)=|--raw-field|--field|--input"))
           # A GET is a read, unless a field only a create sends is there too.

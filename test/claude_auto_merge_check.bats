@@ -186,6 +186,15 @@ count() { # how many registered commands contain $1
   [[ "$(jq -r .reason <<<"$output")" == *pull/7* && "$(jq -r .reason <<<"$output")" == *pull/8* ]]
 }
 
+@test "gh api creates right after && or ; are caught too" {
+  call t1 "make&&gh api repos/o/r/pulls -f title=x -f head=b -f base=main" "$URL"
+  call t2 "true;gh api graphql -f query='mutation{createPullRequest(input:{})}'" "https://github.com/o/r/pull/8"
+  github open false false false true
+  cp "$TMP/gh/repos_o_r_pulls_7" "$TMP/gh/repos_o_r_pulls_8"
+  run_hook
+  [[ "$(jq -r .reason <<<"$output")" == *pull/7* && "$(jq -r .reason <<<"$output")" == *pull/8* ]]
+}
+
 @test "a broken line in the transcript does not hide a later create" {
   echo '{"type": "user", "message": {' >>"$T"
   call t1 "gh pr create --fill" "$URL"
