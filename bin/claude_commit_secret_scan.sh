@@ -111,6 +111,7 @@ fi
   echo "gitleaks found what looks like a secret in the changes this commit can include (values redacted):"
   printf '%s\n' "$report" | grep -E '^(Finding|RuleID|File|Line|Secret):' | head -n 40
   echo "Remove it from the change (and rotate it if it is real) before committing."
-  echo "If it is a false positive, ask the user; do not bypass this check yourself."
+  echo "If it is a false positive, first try to rename or reshape the data so the rule no longer matches"
+  echo "(a field name, an id format); only if that cannot work, ask the user. Do not bypass this check yourself."
 } >&2
 exit 2
