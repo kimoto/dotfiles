@@ -40,7 +40,7 @@ call() {
 
 use() { # id name input-json
   jq -cn --arg id "$1" --arg n "$2" --argjson i "$3" \
-    --arg ts "${TS:-2026-12-17T01:00:00.000Z}" \
+    --arg ts "${TS-2026-12-17T01:00:00.000Z}" \
     '{type: "assistant", timestamp: $ts, message: {content: [{type: "tool_use", id: $id, name: $n, input: $i}]}}' >>"$T"
 }
 
@@ -446,8 +446,7 @@ $URL"
   [[ "$output" == *pull/8* && "$output" == *pull/7* ]]
 }
 
-@test "a PR created before the session began is not held, even if a create printed it" {
-  jq -cn '{type: "user", timestamp: "2026-12-17T01:30:00.000Z", message: {content: "hi"}}' >"$T"
+@test "a PR created well before the create that printed it is not held" {
   call t1 "gh pr view 3 --json url -q .url; gh pr create --fill" "https://github.com/o/r/pull/3
 $URL"
   printf 'open\tfalse\tfalse\tfalse\tfalse\tme\t2026-12-01T00:00\n' >"$TMP/gh/repos_o_r_pulls_3"
@@ -464,7 +463,7 @@ $URL"
   [ -z "$output" ]
 }
 
-@test "a PR another session opened after this one began is not held" {
+@test "a PR another session opened earlier is not held" {
   call t1 "gh pr list --json url -q '.[].url'; gh pr create --fill" "https://github.com/o/r/pull/20
 $URL"
   printf 'open	false	false	false	false	me	2026-12-17T00:40
@@ -485,16 +484,16 @@ $URL"
 
 @test "a PR printed again by a later create keeps its own create time" {
   call t1 "gh pr create --fill" "$URL"
-  TS=2026-12-17T01:05:00.000Z call t2 "gh pr list; gh pr create --head other" "$URL
+  TS=2026-12-17T01:30:00.000Z call t2 "gh pr list; gh pr create --head other" "$URL
 https://github.com/o/r/pull/8"
-  printf 'closed\tfalse\tfalse\tfalse\tfalse\tme\t2026-12-17T01:05\n' >"$TMP/gh/repos_o_r_pulls_8"
+  printf 'closed\tfalse\tfalse\tfalse\tfalse\tme\t2026-12-17T01:30\n' >"$TMP/gh/repos_o_r_pulls_8"
   github open false false false true
   run_hook
   [[ "$output" == *pull/7* ]]
 }
 
-@test "a local clock a minute ahead of GitHub does not lose the PR" {
-  TS=2026-12-17T01:01:02.000Z call t1 "gh pr create --fill" "$URL"
+@test "a local clock minutes ahead of GitHub does not lose the PR" {
+  TS=2026-12-17T01:08:02.000Z call t1 "gh pr create --fill" "$URL"
   github open false false false true false me 2026-12-17T01:00
   run_hook
   [ "$(jq -r .decision <<<"$output")" = block ]
@@ -505,4 +504,13 @@ https://github.com/o/r/pull/8"
   github open false false false true false me 2026-02-28T23:59
   run_hook
   [ "$(jq -r .decision <<<"$output")" = block ]
+}
+
+@test "a create with no time is asked about again, not settled" {
+  TS="" call t1 "gh pr create --fill" "$URL"
+  github open false false false true
+  run_hook
+  [ -z "$output" ]
+  run grep -c pull "$XDG_STATE_HOME/claude-auto-merge/s1"
+  [ "$output" = 0 ]
 }

@@ -57,11 +57,11 @@ urls=$(jq -r '
     else empty end
 ' "$transcript" 2>/dev/null | awk '
   # A PR the create made was created no earlier than the minute it was sent,
-  # less two minutes for a local clock running ahead of the GitHub one.
+  # less ten minutes for a local clock running ahead of the GitHub one.
   function earlier(t,  y, mo, d, h, mi) {
     if (t !~ /^[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]$/) return ""
     y = substr(t, 1, 4) + 0; mo = substr(t, 6, 2) + 0; d = substr(t, 9, 2) + 0
-    h = substr(t, 12, 2) + 0; mi = substr(t, 15, 2) - 2
+    h = substr(t, 12, 2) + 0; mi = substr(t, 15, 2) - 10
     if (mi < 0) { mi += 60; h-- }
     if (h < 0) { h += 24; d-- }
     if (d < 1) {
@@ -121,7 +121,8 @@ while read -r url since; do
     2>/dev/null) || continue
   created=${state##*$'\t'} state=${state%$'\t'*}
   author=${state##*$'\t'} state=${state%$'\t'*}
-  if [ "$author" != "$me" ] || [ -z "$since" ] || [[ "$created" < "$since" ]]; then
+  [ -n "$since" ] || continue # the create has no time: unknown, ask again next turn
+  if [ "$author" != "$me" ] || [[ "$created" < "$since" ]]; then
     echo "$url" >>"$settled"
     continue
   fi
