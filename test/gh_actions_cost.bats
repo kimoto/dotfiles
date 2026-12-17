@@ -104,6 +104,21 @@ EOF
     [[ "$output" == *$'2\t0\t91%\t2\tCI / lint'* ]]
 }
 
+@test "breakdown: a skipped job is not billed" {
+    cat >"$GH_ACTIONS_COST_JOBS_JSON" <<'EOF'
+[
+ {"workflow":"Pages","job":"rollback","conclusion":"skipped",
+  "started_at":"2030-04-01T00:00:00Z","completed_at":"2030-04-01T00:00:00Z"},
+ {"workflow":"CI","job":"test","conclusion":"success",
+  "started_at":"2030-04-01T00:00:00Z","completed_at":"2030-04-01T00:01:01Z"}
+]
+EOF
+    run "$SCRIPT" breakdown someone/app 2030-04-01
+    [ "$status" -eq 0 ]
+    [[ "$output" == *$'2\t1\t49%\t1\tCI / test'* ]]
+    [[ "$output" != *"rollback"* ]]
+}
+
 @test "no subcommand prints usage and exits 2" {
     run "$SCRIPT"
     [ "$status" -eq 2 ]

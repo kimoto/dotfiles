@@ -179,7 +179,7 @@ fetch_jobs() { # $1 owner/repo, $2 since → [{workflow, job, started_at, comple
     fetch_run_ids "$1" "$2" \
         | xargs -P 8 -I{} gh api "/repos/$1/actions/runs/{}/jobs?per_page=100" \
             --jq '.jobs[] | select(.started_at and .completed_at)
-                  | {workflow: .workflow_name, job: .name, started_at, completed_at}' \
+                  | {workflow: .workflow_name, job: .name, conclusion, started_at, completed_at}' \
         | jq -s .
 }
 
@@ -190,8 +190,10 @@ breakdown() {
     if [ -z "${GH_ACTIONS_COST_JOBS_JSON:-}" ]; then
         check_api_budget "$1" "$since"
     fi
+    # A skipped job gets timestamps but no runner, so it is not billed.
     fetch_jobs "$1" "$since" | jq -r '
-        map(((.completed_at | fromdate) - (.started_at | fromdate)) as $s
+        map(select(.conclusion != "skipped"))
+        | map(((.completed_at | fromdate) - (.started_at | fromdate)) as $s
             | {key: "\(.workflow) / \(.job)", s: $s,
                billed: ([1, (($s + 59) / 60 | floor)] | max)})
         | group_by(.key)
