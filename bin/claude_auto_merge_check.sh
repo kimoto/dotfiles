@@ -21,7 +21,7 @@ payload=$(cat)
 [ "$(jq -r '.stop_hook_active // false' <<<"$payload" 2>/dev/null)" = "true" ] && exit 0
 transcript=$(jq -r '.transcript_path // empty' <<<"$payload" 2>/dev/null)
 session=$(jq -r '.session_id // empty' <<<"$payload" 2>/dev/null | tr -cd 'A-Za-z0-9_-')
-state_dir="${XDG_STATE_HOME:-$HOME/.local/state}/claude-auto-merge"
+state_dir="${XDG_STATE_HOME:-${HOME:-/tmp}/.local/state}/claude-auto-merge"
 settled="$state_dir/$session"
 [ -n "$session" ] || settled=/dev/null # no id: nothing to share between sessions
 [ -n "$transcript" ] && [ -r "$transcript" ] || exit 0
