@@ -53,7 +53,7 @@ urls=$(jq -r '
   select(.type == "assistant" or .type == "user") | .message.content? // empty
   | if type == "array" then .[] else empty end
   | if .type == "tool_use" and creates then "use \(.id)"
-    elif .type == "tool_result" then "result \(.tool_use_id) \(.content | text | gsub("\n"; "\u001e"))"
+    elif .type == "tool_result" then "result \(.tool_use_id) \(.content | text | gsub("\r"; "") | gsub("\n"; "\u001e"))"
     else empty end
 ' "$transcript" 2>/dev/null | awk '
   $1 == "use" { want[$2] = 1; next }

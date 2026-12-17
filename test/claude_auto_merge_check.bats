@@ -436,3 +436,12 @@ $URL"
   run_hook
   [ -z "$output" ]
 }
+
+@test "a loop of creates with CRLF output still checks every PR" {
+  out=$(printf 'https://github.com/o/r/pull/8\r\n%s\r\n' "$URL")
+  call t1 "for b in a c; do gh pr create --head \$b --fill; done" "$out"
+  printf 'open\tfalse\tfalse\tfalse\tfalse\tme\n' >"$TMP/gh/repos_o_r_pulls_8"
+  github open false false false true
+  run_hook
+  [[ "$output" == *pull/8* && "$output" == *pull/7* ]]
+}
