@@ -290,12 +290,6 @@ $URL"
   [ -z "$output" ]
 }
 
-@test "a command that only echoes gh pr create is not a create" {
-  call t1 "echo 'run gh pr create next' && cat notes.md" "$URL"
-  github open false false false true
-  run_hook
-  [ -z "$output" ]
-}
 
 @test "two PRs in one repo ask for the repo once" {
   call t1 "gh pr create --fill" "https://github.com/o/r/pull/8"
@@ -323,7 +317,9 @@ $URL"
   for c in 'url=$(gh pr create --fill) && echo "$url"' 'if gh pr create --fill; then :; fi' \
     'timeout 60 gh pr create --fill' 'gh api -X post repos/o/r/pulls --input b.json' \
     $'git push -u origin HEAD\ngh pr create --fill' 'env GH_REPO=o/r /usr/bin/gh pr create --fill' \
-    'Q="mutation { createPullRequest(input: {}) { pullRequest { url } } }"; gh api graphql -f query="$Q"'; do
+    'Q="mutation { createPullRequest(input: {}) { pullRequest { url } } }"; gh api graphql -f query="$Q"' \
+    $'git commit -m "it\'s done" && gh pr create --fill --title \'x\'' \
+    "gh api 'repos/o/r/pulls' -f title=x -f head=b -f base=main"; do
     : >"$T"
     rm -rf "$XDG_STATE_HOME"
     call t1 "$c" "$URL"
@@ -333,10 +329,9 @@ $URL"
   done
 }
 
-@test "quoted mentions and a lowercase GET are not creates" {
-  call t1 "echo \"done; gh pr create later\"" "$URL"
-  call t2 "grep 'x|gh pr create' notes.md" "$URL"
-  call t3 "gh api repos/o/r/pulls -X get -f state=open" "$URL"
+@test "a lowercase or quoted GET is not a create" {
+  call t1 "gh api repos/o/r/pulls -X get -f state=open" "$URL"
+  call t2 "gh api -X 'GET' repos/o/r/pulls -f state=open" "$URL"
   github open false false false true
   run_hook
   [ -z "$output" ]
@@ -350,4 +345,25 @@ $URL"
   printf 'true\n' >"$TMP/gh/repos_o_r"
   run_hook
   [ "$(jq -r .decision <<<"$output")" = block ]
+}
+
+@test "a draft that became ready leaves the drafts list" {
+  mkdir -p "$XDG_STATE_HOME/claude-auto-merge"
+  echo "$URL" >"$XDG_STATE_HOME/claude-auto-merge/s1.drafts"
+  call t1 "gh pr create --draft --fill" "$URL"
+  github open false false false true
+  run_hook
+  [ "$(jq -r .decision <<<"$output")" = block ]
+  run grep -cxF "$URL" "$XDG_STATE_HOME/claude-auto-merge/s1.drafts"
+  [ "$output" = 0 ]
+}
+
+@test "an unreadable repo setting is asked once a run" {
+  call t1 "gh pr create --fill" "https://github.com/o/r/pull/8"
+  call t2 "gh pr create --fill" "$URL"
+  printf 'open\tfalse\tfalse\tfalse\tfalse\n' >"$TMP/gh/repos_o_r_pulls_8"
+  github open false false false null
+  run_hook
+  [ -z "$output" ]
+  [ "$(grep -cx repos/o/r "$TMP/calls")" = 1 ]
 }

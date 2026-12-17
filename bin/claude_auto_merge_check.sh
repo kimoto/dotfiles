@@ -37,15 +37,14 @@ urls=$(jq -r '
   def text: if type == "string" then . elif type == "array" then map(.text? // "") | join("\n") else tostring end;
   def creates:
     ((.name // "" | tostring) | test("create_pull_request"))
-    # Quoted text is blanked first, so `grep "gh pr create"` is not a create;
-    # a field keeps its `q=` shape. gh counts where a command can start it.
-    or ((.input.command? // "" | tostring) as $raw
-      | ($raw | gsub("\u0027[^\u0027]*\u0027"; "\u0027q=\u0027") | gsub("\"[^\"$`]*\""; "\"q=\"")) as $c
+    # gh counts where a command can start it. A mention in a grep or an echo
+    # counts too: one needless hold costs a sentence, a missed create the point.
+    or ((.input.command? // "" | tostring) as $c
       | ($c | test("(^|[ ({/`\n])gh +pr +create"))
-        or (($c | test("(^|[ ({/`\n])gh +api +graphql")) and ($raw | test("createPullRequest")))
+        or (($c | test("(^|[ ({/`\n])gh +api +graphql")) and ($c | test("createPullRequest")))
         # Each command of a pipe or chain alone, so `| cut -f1` is not a field.
         or any($c | splits("[|;&\n]+");
-          test("(^|[ ({/`\n])gh +api ") and test("repos/[^/ ]+/[^/ ]+/pulls([^/0-9]|$)")
+          test("(^|[ ({/`])gh +api ") and test("repos/[^/ ]+/[^/ ]+/pulls([^/0-9]|$)")
           and (test("(-X|--method)[ =]*[\"\u0027]?post"; "i")
             or test("(^| )-[fF] *[\"\u0027]?[A-Za-z_]+=|--raw-field|--field|--input"))
           and (test("(-X|--method)[ =]*[\"\u0027]?get"; "i") | not)));
@@ -90,8 +89,15 @@ while IFS= read -r url; do
   state=$(gh api "repos/$repo/pulls/$num" \
     --jq '[.state, .merged, (.auto_merge != null), .draft,
       ([.labels[].name] | index("review: required") != null)] | @tsv' 2>/dev/null) || continue
+  # No longer a draft: drop it from the drafts list so it is not put last.
+  if [ "$drafts" != /dev/null ] && [ "$(cut -f4 <<<"$state")" != true ]; then
+    { grep -vxF "$url" "$drafts" || :; } >"$drafts.tmp" && mv "$drafts.tmp" "$drafts"
+  fi 2>/dev/null
   case "$state" in
-    "$(printf 'open\tfalse\tfalse\ttrue\tfalse')") echo "$url" >>"$drafts"; continue ;; # may still become ready
+    "$(printf 'open\tfalse\tfalse\ttrue\tfalse')") # may still become ready
+      grep -qxF "$url" "$drafts" 2>/dev/null || echo "$url" >>"$drafts"
+      continue
+      ;;
     "$(printf 'open\tfalse\tfalse\tfalse\tfalse')") ;;
     # review: required (docs/routine-prs.md) waits for the owner by design.
     *) echo "$url" >>"$settled"; continue ;; # no notice due, so safe to keep at once
@@ -99,10 +105,15 @@ while IFS= read -r url; do
   case "$known" in
     *" $repo=true "*) allow=true ;;
     *" $repo=false "*) allow=false ;;
+    *" $repo=unknown "*) continue ;;
     *)
       allow=$(gh api "repos/$repo" --jq .allow_auto_merge 2>/dev/null) || continue # unknown: ask again next turn
       # null when the token cannot read the setting: unknown, not a no.
-      case "$allow" in true | false) ;; *) continue ;; esac
+      case "$allow" in true | false) ;; *)
+        known="$known$repo=unknown "
+        continue
+        ;;
+      esac
       known="$known$repo=$allow "
       ;;
   esac
