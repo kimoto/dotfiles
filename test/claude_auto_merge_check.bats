@@ -288,3 +288,22 @@ $URL"
   run_hook
   [ -z "$output" ]
 }
+
+@test "a command that only echoes gh pr create is not a create" {
+  call t1 "echo 'run gh pr create next' && cat notes.md" "$URL"
+  github open false false false true
+  run_hook
+  [ -z "$output" ]
+}
+
+@test "two PRs in one repo ask for the repo once" {
+  call t1 "gh pr create --fill" "https://github.com/o/r/pull/8"
+  call t2 "cd sub && gh pr create --fill" "$URL"
+  printf 'open\tfalse\tfalse\tfalse\tfalse\n' >"$TMP/gh/repos_o_r_pulls_8"
+  github open false false false true
+  printf '#!/bin/sh\necho "$2" >>"%s/calls"\n' "$TMP" >"$TMP/bin/log" && chmod +x "$TMP/bin/log"
+  sed -i "2i \"$TMP/bin/log\" \"\$@\"" "$TMP/bin/gh"
+  run_hook
+  [ "$(jq -r .decision <<<"$output")" = block ]
+  [ "$(grep -cx repos/o/r "$TMP/calls")" = 1 ]
+}

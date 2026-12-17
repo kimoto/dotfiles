@@ -37,14 +37,15 @@ urls=$(jq -r '
   def text: if type == "string" then . elif type == "array" then map(.text? // "") | join("\n") else tostring end;
   def creates:
     ((.name // "" | tostring) | test("create_pull_request"))
-    or ((.input.command? // "" | tostring) as $c
-      | ($c | test("gh +pr +create"))
-        # Each piece of a pipe or chain alone, so `| cut -f1` is not a field.
-        or any($c | splits("[|;&]+");
-          test("gh +api") and test("repos/[^/ ]+/[^/ ]+/pulls([^/0-9]|$)")
-          and test("(-X|--method)[ =]*POST|(^| )-[fF] *[\"'\'']?[A-Za-z_]+=|--raw-field|--field|--input")
-          and (test("(-X|--method)[ =]*GET") | not))
-        or any($c | splits("[|;&]+"); test("gh +api +graphql") and test("createPullRequest")));
+    # Each piece of a pipe or chain alone, and only one that runs gh, so a
+    # `| cut -f1` is not a field and `grep "gh pr create"` is not a create.
+    or any(.input.command? // "" | tostring | splits("[|;&]+")
+      | select(test("^[ (!{$]*((do|then|else|time|command|exec) +)*([A-Za-z_]+=[^ ]* +)*gh "));
+      test("gh +pr +create")
+      or (test("gh +api +graphql") and test("createPullRequest"))
+      or (test("gh +api") and test("repos/[^/ ]+/[^/ ]+/pulls([^/0-9]|$)")
+        and test("(-X|--method)[ =]*POST|(^| )-[fF] *[\"'\'']?[A-Za-z_]+=|--raw-field|--field|--input")
+        and (test("(-X|--method)[ =]*GET") | not)));
   select(.type == "assistant" or .type == "user") | .message.content? // empty
   | if type == "array" then .[] else empty end
   | if .type == "tool_use" and creates then "use \(.id)"
@@ -71,7 +72,7 @@ touch "$settled" 2>/dev/null || settled=/dev/null # unwritable: hold once a turn
 urls=$(grep -vxFf "$settled" <<<"$urls" 2>/dev/null)
 [ -n "$urls" ] || exit 0
 
-missing="" settle="" checked=0
+missing="" settle="" checked=0 known=" " # known: "o/r=true " per repo already asked
 while IFS= read -r url; do
   # Eight PR lookups, plus at most as many repo lookups, fit the 20 s timeout.
   [ "$checked" -lt 8 ] || break
@@ -87,7 +88,14 @@ while IFS= read -r url; do
     # review: required (docs/routine-prs.md) waits for the owner by design.
     *) echo "$url" >>"$settled"; continue ;; # no notice due, so safe to keep at once
   esac
-  allow=$(gh api "repos/$repo" --jq .allow_auto_merge 2>/dev/null) || continue # unknown: ask again next turn
+  case "$known" in
+    *" $repo=true "*) allow=true ;;
+    *" $repo=false "*) allow=false ;;
+    *)
+      allow=$(gh api "repos/$repo" --jq .allow_auto_merge 2>/dev/null) || continue # unknown: ask again next turn
+      known="$known$repo=$allow "
+      ;;
+  esac
   settle="$settle$url"$'\n'
   [ "$allow" = "true" ] || continue
   missing="${missing:+$missing }$url"
