@@ -140,3 +140,19 @@ teardown() {
   # Not t@t.test outright: a host's own [author] (a cloud container has one) still applies.
   [[ "$(git -C "$FIXTURE" log -1 --format='%ae %ce')" != *caller@example.com* ]]
 }
+
+@test "isolate_git_env keeps the hooks a fixture runs from reporting to the real receiver" {
+  # A cloud session holds the real ingest key, so a denial the review gate's
+  # tests provoke would be counted as a stop an agent hit.
+  mkdir -p "$TMP/bin"
+  printf '#!/bin/bash\ncat >/dev/null\necho sent >>"%s/sent"\n' "$TMP" >"$TMP/bin/curl"
+  chmod +x "$TMP/bin/curl"
+  export PATH="$TMP/bin:$PATH" TELEMETRY_INGEST_TOKEN=tok TELEMETRY_URL=https://receiver.example
+  isolate_git_env
+
+  # shellcheck source=/dev/null
+  . "$REPO_ROOT/bin/claude_telemetry_lib.sh"
+  telemetry_send hook_denied sess-1 hook.script review_gate hook.why push_unreviewed
+  wait
+  [ ! -e "$TMP/sent" ]
+}
