@@ -316,9 +316,9 @@ $URL"
 @test "common shapes of a create are caught" {
   for c in 'url=$(gh pr create --fill) && echo "$url"' 'if gh pr create --fill; then :; fi' \
     'timeout 60 gh pr create --fill' 'gh api -X post repos/o/r/pulls --input b.json' \
-    $'git push -u origin HEAD\ngh pr create --fill' 'env GH_REPO=o/r /usr/bin/gh pr create --fill' \
+    $'make push\ngh pr create --fill' 'env GH_REPO=o/r /usr/bin/gh pr create --fill' \
     'Q="mutation { createPullRequest(input: {}) { pullRequest { url } } }"; gh api graphql -f query="$Q"' \
-    $'git commit -m "it\'s done" && gh pr create --fill --title \'x\'' \
+    $'echo "it\'s done" && gh pr create --fill --title \'x\'' \
     "gh api 'repos/o/r/pulls' -f title=x -f head=b -f base=main" \
     "gh api repos/o/r/pulls --jq '.html_url // .message | tostring' --input body.json"; do
     : >"$T"
