@@ -38,7 +38,10 @@ teardown() {
 @test "report sums the window and lists tagged features never used" {
   printf '%s\tzoom\t2\n%s\tzoom\t3\n%s\thunk\t1\n2000-01-01\told\t9\n' "$TODAY" "$TODAY" "$TODAY" \
     >"$TMUX_USAGE_DIR/usage.tsv"
-  printf 'bind z use " zoom" \\; resize-pane -Z\nbind y use " extrakto" \\; run-shell x\n' >"$TMUX_USAGE_DIR/conf"
+  {
+    printf 'bind z set -sa @uses " zoom" \\; resize-pane -Z\n'
+    printf 'bind y set -sa @uses " extrakto" \\; run-shell x\n'
+  } >"$TMUX_USAGE_DIR/conf"
   run "$REPORT" --days 7 --conf "$TMUX_USAGE_DIR/conf"
   [ "$status" -eq 0 ]
   [ "$output" = "$(printf '5\tzoom\n1\thunk\n0\textrakto')" ]
@@ -51,7 +54,7 @@ teardown() {
 }
 
 @test "every tag in .tmux.conf is a name the flush keeps" {
-  tags="$(grep -oE 'use " [^"]*"' "$REPO_ROOT/.tmux.conf" | sed 's/^use " //; s/"$//')"
+  tags="$(grep -oE '@uses " [^"]*"' "$REPO_ROOT/.tmux.conf" | sed 's/^@uses " //; s/"$//')"
   [ -n "$tags" ]
   run grep -vE '^[a-z][a-z0-9-]{0,39}$' <<<"$tags"
   [ "$output" = "" ]

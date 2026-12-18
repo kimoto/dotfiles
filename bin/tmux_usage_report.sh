@@ -4,7 +4,7 @@
 #
 # Usage: tmux_usage_report.sh [--days N] [--conf FILE]
 #   --days N     window, counting today (default 7)
-#   --conf FILE  the tmux config whose `use " name"` tags list every counted
+#   --conf FILE  the tmux config whose `@uses " name"` tags list every counted
 #                feature (default ~/.tmux.conf)
 # Reads the file bin/tmux_usage_flush.sh writes ($TMUX_USAGE_DIR/usage.tsv).
 # Output: "<count>\t<name>" most used first, then "0\t<name>" for each tagged
@@ -26,7 +26,7 @@ file=${TMUX_USAGE_DIR:-${XDG_STATE_HOME:-$HOME/.local/state}/tmux-usage}/usage.t
 
 # The oldest day kept, as YYYY-MM-DD; BSD date (macOS) and GNU date spell it differently.
 since=$(date -v-"$((days - 1))"d +%F 2>/dev/null || date -d "-$((days - 1)) days" +%F)
-tagged=$(grep -oE 'use " [a-z][a-z0-9-]*"' "$conf" 2>/dev/null | sed 's/^use " //; s/"$//' | sort -u || true)
+tagged=$(grep -oE '@uses " [a-z][a-z0-9-]*"' "$conf" 2>/dev/null | sed 's/^@uses " //; s/"$//' | sort -u || true)
 
 tmp=$(mktemp "${TMPDIR:-/tmp}/tmux_usage.XXXXXX")
 trap 'rm -f "$tmp"' EXIT
