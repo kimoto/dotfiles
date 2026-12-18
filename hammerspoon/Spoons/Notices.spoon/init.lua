@@ -54,6 +54,10 @@ local EDGE_PULSE_SECONDS = 1.2
 local EDGE_RINGS = 20
 -- The band is 12% of the shorter screen side: the owner asked for a share, not pixels, so it fits any display.
 local EDGE_BAND_RATIO = 0.12
+-- The caption outlasts the glow: eight seconds of blinking is too short to read a title, and the
+-- event is still a half minute away when it fades.
+local CAPTION_SECONDS = 30
+local CAPTION_TEXT_SIZE = 30
 
 local function say(...) print("[Notices]", ...) end
 
@@ -147,9 +151,52 @@ function obj:showUrgent(ev)
    end
 end
 
--- A wide blue glow on the screen edges that breathes, so it catches the eye without taking clicks:
--- the work under it carries on.
-function obj:showEdge()
+-- Which events the glow is for, in a dark box at the top centre that does not blink, so it can be read.
+-- It takes no clicks either, like the glow. One caption at a time: a new glow redraws it with the
+-- events still ahead, so two boxes never stack on each other.
+local CAPTION_HEADING = 24
+local CAPTION_PAD = 14
+function obj:clearCaption()
+   if self.caption then deleteAll(self.caption, 0); self.caption = nil end
+   if self.captionTimer then self.captionTimer:stop(); self.captionTimer = nil end
+end
+
+function obj:showCaption(events)
+   local list = L.caption_events(self.captionEvents, events, os.time())
+   local text = L.edge_caption(list)
+   if not text then return end
+   self:clearCaption()
+   self.captionEvents = list
+   local _, breaks = text:gsub("\n", "")
+   -- 1.6, not the usual 1.2: Japanese falls back to Hiragino, whose lines run near 1.5 times the size.
+   local bodyHeight = math.floor(CAPTION_TEXT_SIZE * 1.6) * (breaks + 1) + 8
+   self.caption = overScreens(function(c, f)
+      local band = math.floor(math.min(f.w, f.h) * EDGE_BAND_RATIO)
+      local w = math.floor(f.w * 0.6)
+      local x, y = math.floor((f.w - w) / 2), band + 12
+      local bodyY = y + CAPTION_PAD + CAPTION_HEADING
+      c[#c + 1] = { type = "rectangle", action = "fill", fillColor = { white = 0.08, alpha = 0.88 },
+                    roundedRectRadii = { xRadius = 14, yRadius = 14 },
+                    frame = { x = x, y = y, w = w, h = bodyY - y + bodyHeight + CAPTION_PAD } }
+      c[#c + 1] = { type = "text", text = "まもなく始まる予定", textSize = 16,
+                    textColor = { red = EDGE_COLOR.red, green = EDGE_COLOR.green, blue = EDGE_COLOR.blue },
+                    textAlignment = "center", frame = { x = x, y = y + CAPTION_PAD, w = w, h = CAPTION_HEADING } }
+      c[#c + 1] = { type = "text", text = text, textSize = CAPTION_TEXT_SIZE, textColor = { white = 1 },
+                    textAlignment = "center", textLineBreak = "truncateTail",
+                    frame = { x = x + CAPTION_PAD, y = bodyY, w = w - CAPTION_PAD * 2, h = bodyHeight } }
+   end)
+   -- Kept on self, not in self.pending, so clearCaption() and stop() can stop it before it fires.
+   self.captionTimer = hs.timer.doAfter(CAPTION_SECONDS, function()
+      self.captionTimer = nil
+      if self.caption then deleteAll(self.caption, 1.0); self.caption = nil end
+      self.captionEvents = nil
+   end)
+end
+
+-- A wide orange glow on the screen edges that breathes, so it catches the eye without taking clicks:
+-- the work under it carries on. events are the ones it is for; the caption names them.
+function obj:showEdge(events)
+   self:showCaption(events)
    local canvases = overScreens(function(c, f)
       -- The band is a share of the shorter side, so it reads the same on any screen size.
       local width = math.floor(math.min(f.w, f.h) * EDGE_BAND_RATIO / EDGE_RINGS)
@@ -183,8 +230,7 @@ function obj:showEdge()
    end)
 end
 
-function obj:show(n)
-   if n.kind == "urgent" then self:showUrgent(n.event) else self:showEdge() end
+function obj:recordFired(n)
    self.fired[n.key] = os.time()
    if n.also then self.fired[n.also] = os.time() end
    say(n.kind, n.key)
@@ -194,13 +240,20 @@ function obj:handleEvents(events)
    local now = os.time()
    self.fired = L.prune(self.fired, now)
    local shown = false
-   -- One urgent cover at a time; the edge glow shows alongside it.
+   -- One urgent cover at a time; the edge glow shows alongside it, once for all events due together,
+   -- so they share one caption.
+   local edges = {}
    for _, n in ipairs(L.due(events, now, self.fired)) do
-      if n.kind == "edge" or not shown then
-         self:show(n)
-         shown = shown or n.kind == "urgent"
+      if n.kind == "edge" then
+         edges[#edges + 1] = n.event
+         self:recordFired(n)
+      elseif not shown then
+         self:showUrgent(n.event)
+         self:recordFired(n)
+         shown = true
       end
    end
+   if #edges > 0 then self:showEdge(edges) end
    self:saveFired()
 end
 
@@ -442,7 +495,9 @@ function obj:trialMenu()
       end
    end
    local items = {
-      { title = "縁の光（1分前の知らせ）", fn = function() self:showEdge() end },
+      { title = "縁の光（1分前の知らせ）", fn = function()
+         self:showEdge({ { title = "試し: 縁の光と予定の題", start = os.time() + 60 } })
+      end },
       { title = "赤い全画面（緊急の予定）", fn = function()
          -- A real cover stays: the trial must not replace it and its timer.
          if self.urgent then hs.alert.show("緊急の全画面が出ているので試しません") return end
@@ -487,6 +542,8 @@ function obj:stop()
    self:clearUrgent()
    for pulse, canvases in pairs(self.pulses or {}) do pulse:stop(); deleteAll(canvases, 0) end
    self.pulses = nil
+   self:clearCaption()
+   self.captionEvents = nil
    if self.bar then self.bar:delete(); self.bar = nil end
    self.badgeCount = nil
    if self.badge then self.badge:delete(); self.badge = nil end
