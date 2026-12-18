@@ -187,11 +187,34 @@ jobs:
       - name: Test the curtain under AutoHotkey
         shell: pwsh
         run: ./test/curtain_ahk.ps1
-      # Claude Code on Windows runs a hook's command in Git Bash, which is what
-      # `shell: bash` is on this runner. bats is not on the image; the commit
-      # is the v1.14.0 tag. autocrlf off, or bats' own scripts arrive with CRs.
+
+  # Claude Code on Windows runs a hook's command in Git Bash, which is what
+  # `shell: bash` is on this runner. Sharded across runners because the image
+  # has no GNU parallel, so bats runs one file at a time, and a fork under Git
+  # Bash costs several times what it does on Linux: in one job this suite was
+  # the slowest per-push job after the bare Ubuntu bootstrap.
+  windows_claude_hooks:
+    needs: scope
+    if: ${{ !cancelled() && github.event_name != 'schedule' && needs.scope.outputs.e2e != 'false' }}
+    runs-on: windows-2025
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        # Two shards keep each one under the bare Ubuntu bootstrap, which sets
+        # the run's length; a third would add a runner and shorten nothing.
+        shard: [0, 1]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      # bats is not on the image; the commit is the v1.14.0 tag. autocrlf off,
+      # or bats' own scripts arrive with CRs.
       - name: The Claude Code hooks pass their tests under Git Bash
         shell: bash
+        env:
+          SHARD: ${{ matrix.shard }}
+          SHARDS: 2
         run: |
           # RUNNER_TEMP is D:\a\_temp, and its colon would split PATH.
           bats_dir="$(cygpath -u "$RUNNER_TEMP")/bats"
@@ -199,7 +222,11 @@ jobs:
           git -C "$bats_dir" fetch --quiet --depth 1 \
             https://github.com/bats-core/bats-core eb7f42f8d608ac693d7a4b67474f6714ea68cfc5
           git -C "$bats_dir" -c core.autocrlf=false checkout --quiet FETCH_HEAD
-          PATH="$bats_dir/bin:$PATH" ./bin/run_tests.sh test/claude_*.bats
+          # Every file lands in exactly one shard by its place in the sorted
+          # list, so a new test file is picked up without editing this job.
+          mapfile -t files < <(printf '%s\n' test/claude_*.bats | awk -v n="$SHARDS" -v k="$SHARD" 'NR % n == k')
+          [ "${#files[@]}" -gt 0 ] || { echo "::error::shard $SHARD of $SHARDS got no test files"; exit 1; }
+          PATH="$bats_dir/bin:$PATH" ./bin/run_tests.sh "${files[@]}"
 
   # mise picks each tool's release asset for the host arch, and the Claude Code
   # web sandbox that runs bin/install_check_tools.sh via the SessionStart hook
