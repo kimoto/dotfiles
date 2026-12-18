@@ -164,5 +164,36 @@ eq("object card: nothing", L.card_from_object({ made_at = "x" }), nil)
 eq("object card: zero count", L.card_from_object({ made_at = "x", pending = 0 }), nil)
 eq("object card: not a table", L.card_from_object(nil), nil)
 
+-- Edge caption: why the glow came, in start order, private titles hidden, long ones cut.
+local function hm(offset) return os.date("%H:%M", NOW + offset) end
+eq("caption: one event", L.edge_caption({ ev("m", "定例", 30) }), hm(30) .. "  定例")
+eq("caption: soonest first", L.edge_caption({ ev("b", "後", 50), ev("a", "先", 20) }),
+   hm(20) .. "  先\n" .. hm(50) .. "  後")
+eq("caption: private title hidden", L.edge_caption({ ev("p", "秘密の件", 30) }), hm(30) .. "  " .. L.PRIVATE_NOTE)
+eq("caption: no title", L.edge_caption({ ev("n", "", 30) }), hm(30) .. "  （題なし）")
+eq("caption: newlines folded", L.edge_caption({ ev("n", " 一行目\n二行目 ", 30) }), hm(30) .. "  一行目 二行目")
+local long = string.rep("あ", 40)
+eq("caption: long title cut", L.edge_caption({ ev("l", long, 30) }), hm(30) .. "  " .. string.rep("あ", 20) .. "…")
+eq("caption: cut on a character boundary", L.cut("aあ", 2), "a…")
+eq("caption: title not a string", L.edge_caption({ ev("n", 42, 30) }), hm(30) .. "  （題なし）")
+eq("caption: title only spaces", L.edge_caption({ ev("n", "  \n ", 30) }), hm(30) .. "  （題なし）")
+eq("caption: one without a start is left out", L.edge_caption({ { title = "x", start = "soon" }, ev("m", "定例", 30) }),
+   hm(30) .. "  定例")
+local many = {}
+for i = 1, 5 do many[i] = ev("e" .. i, "件" .. i, 10 + i) end
+local cap = L.edge_caption(many)
+eq("caption: at most CAPTION_LINES and a count", select(2, cap:gsub("\n", "")) + 1, L.CAPTION_LINES + 1)
+eq("caption: count of the rest", cap:match("[^\n]*$"), "ほか 2 件")
+eq("caption: nothing to say", L.edge_caption({}), nil)
+eq("caption: no start", L.edge_caption({ { title = "x" } }), nil)
+
+-- A glow while the last caption is up: the events still ahead stay, each once, and the started ones go.
+local shownCap = { ev("a", "先", 20), ev("s", "始まった", -5) }
+local merged = L.caption_events(shownCap, { ev("b", "次", 40), ev("a", "先", 20) }, NOW)
+local ids = {}
+for _, e in ipairs(merged) do ids[#ids + 1] = e.id end
+eq("caption events: kept, deduped, started dropped", table.concat(ids, ","), "a,b")
+eq("caption events: nothing shown yet", #L.caption_events(nil, { ev("b", "次", 40) }, NOW), 1)
+
 if fails > 0 then os.exit(1) end
 print("ok")

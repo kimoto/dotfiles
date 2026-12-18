@@ -123,6 +123,17 @@ function M.is_private(text)
    return false
 end
 
+-- text cut to at most max bytes, with "…" when cut. Cuts on a character boundary: a UTF-8
+-- continuation byte is 10xxxxxx.
+function M.cut(text, max)
+   if #text <= max then return text end
+   local cut = max
+   while cut > 0 and text:byte(cut + 1) and text:byte(cut + 1) >= 0x80 and text:byte(cut + 1) < 0xC0 do
+      cut = cut - 1
+   end
+   return text:sub(1, cut) .. "…"
+end
+
 -- The next-step file: line 1 is the step in words; an optional line `app=NAME` names the app whose
 -- window the arrow points at. Returns { text, app } or nil when there is no step.
 function M.next_step(text)
@@ -130,14 +141,7 @@ function M.next_step(text)
    first = (first or ""):gsub("^%s+", ""):gsub("%s+$", "")
    if first == "" then return nil end
    if M.is_private(first) then first = M.PRIVATE_NOTE end
-   if #first > M.NEXT_MAX then
-      -- Cut on a character boundary: a UTF-8 continuation byte is 10xxxxxx.
-      local cut = M.NEXT_MAX
-      while cut > 0 and first:byte(cut + 1) and first:byte(cut + 1) >= 0x80 and first:byte(cut + 1) < 0xC0 do
-         cut = cut - 1
-      end
-      first = first:sub(1, cut) .. "…"
-   end
+   first = M.cut(first, M.NEXT_MAX)
    local app = (rest or ""):match("^app=([^\r\n]+)")
    if app then app = app:gsub("^%s+", ""):gsub("%s+$", "") end
    return { text = first, app = (app and app ~= "") and app or nil }
@@ -201,6 +205,60 @@ function M.pending_count(text, mtime, now)
    local n = tonumber(text:match("^%s*(%d+)%s*$") or text:match("^%s*(%d+)%s*\n"))
    if not n or n <= 0 then return nil end
    return math.min(n, 99)
+end
+
+-- ===== Edge glow caption =====
+
+-- More than this many lines would cover the work the glow is meant to leave alone.
+M.CAPTION_LINES = 3
+-- About 20 Japanese characters, which fit one line of the box on a laptop screen.
+M.CAPTION_TITLE_MAX = 60
+
+local function one_line(text)
+   if type(text) ~= "string" then return "" end
+   return (text:gsub("%s+", " "):gsub("^ ", ""):gsub(" $", ""))
+end
+
+-- The events a caption shows: those already on it that have not started yet, then the new ones, each
+-- event once. A glow that comes while the last caption is still up replaces it, so the two never overlap.
+function M.caption_events(shown, new, now)
+   local out, seen = {}, {}
+   local function add(ev)
+      if type(ev) ~= "table" or type(ev.start) ~= "number" then return end
+      local key = tostring(ev.id) .. "@" .. ev.start
+      if seen[key] then return end
+      seen[key] = true
+      out[#out + 1] = ev
+   end
+   for _, ev in ipairs(shown or {}) do
+      if type(ev) == "table" and type(ev.start) == "number" and ev.start > now then add(ev) end
+   end
+   for _, ev in ipairs(new or {}) do add(ev) end
+   return out
+end
+
+-- The caption for the events whose glow is due: one "HH:MM title" line each, soonest first, at most
+-- CAPTION_LINES (the rest as a count). Others can see the screen, so a private title shows only
+-- PRIVATE_NOTE, as next_step does. nil when no event has a start.
+function M.edge_caption(events)
+   local list = {}
+   for _, ev in ipairs(events or {}) do
+      if type(ev) == "table" and type(ev.start) == "number" then list[#list + 1] = ev end
+   end
+   if #list == 0 then return nil end
+   table.sort(list, function(a, b) return a.start < b.start end)
+   local lines = {}
+   for i, ev in ipairs(list) do
+      if i > M.CAPTION_LINES then
+         lines[#lines + 1] = "ほか " .. (#list - M.CAPTION_LINES) .. " 件"
+         break
+      end
+      local title = one_line(ev.title)
+      if title == "" then title = "（題なし）" end
+      if M.is_private(title) then title = M.PRIVATE_NOTE end
+      lines[#lines + 1] = os.date("%H:%M", ev.start) .. "  " .. M.cut(title, M.CAPTION_TITLE_MAX)
+   end
+   return table.concat(lines, "\n")
 end
 
 return M
