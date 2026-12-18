@@ -51,6 +51,8 @@ teardown() {
 }
 
 @test "every tag in .tmux.conf is a name the flush keeps" {
-  run bash -c "grep -oE 'use \" [^\"]*\"' '$REPO_ROOT/.tmux.conf' | sed 's/^use \" //; s/\"\$//' | grep -vE '^[a-z][a-z0-9-]{0,39}\$'"
+  tags="$(grep -oE 'use " [^"]*"' "$REPO_ROOT/.tmux.conf" | sed 's/^use " //; s/"$//')"
+  [ -n "$tags" ]
+  run grep -vE '^[a-z][a-z0-9-]{0,39}$' <<<"$tags"
   [ "$output" = "" ]
 }
