@@ -86,6 +86,9 @@ from the usage log the `.zshrc` preexec hook keeps on machines that set
 `DOTFILES_USAGE_LOG=1`. The log holds command names, and for a few tools the
 subcommand and option names, never a value. Neither output belongs in this
 public repo: it shows every tool a machine uses.
+How often each of this repo's own aliases, functions and `bin/` scripts is
+typed is counted on every machine, names only, and `bin/usage_tsv_report.sh zsh`
+lists them with the ones never typed (`tmux` does the same for tmux bindings).
 
 Where Claude itself gets stopped (a permission refused, a hook that blocked a
 call, a failed tool) is counted by `bin/claude_stumbles.sh`, from the local

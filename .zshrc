@@ -255,6 +255,9 @@ ll() {
     ls -lAtr "$@"
   fi
 }
+# Names present before the aliases below are not this repo's: the own-name
+# counts in the usage hook keep only aliases defined in this block.
+_usage_aliases_before=(${(k)aliases})
 alias mv='nocorrect mv'
 alias cp='nocorrect cp -v' # verbose
 alias mkdir='nocorrect mkdir'
@@ -278,6 +281,8 @@ alias grep='grep --color=auto'
 # egrep is obsolescent (grep >=3.8 warns): keep the muscle memory but route
 # through the grep alias above, so it gets color and skips the warning.
 alias egrep='grep -E'
+typeset -ga _usage_own_aliases=(${(k)aliases:|_usage_aliases_before})
+unset _usage_aliases_before
 
 #=====================
 # macOS parity shims
@@ -634,6 +639,13 @@ add-zsh-hook precmd _long_command_bell
 # The directory is 0700: every command typed passes through it. Off unless
 # DOTFILES_USAGE_LOG=1 (in ~/.zshrc.local): a machine that has not been asked
 # keeps nothing. DOTFILES_NO_USAGE_LOG=1 wins over it, for test shells.
+#
+# Own-name counts, on everywhere: how often each alias and function this repo
+# defines, and each of its bin/ scripts, is typed, so a weekly look can tell
+# which helpers earn their place (bin/usage_tsv_report.sh zsh). Only those
+# names, nothing else typed. They gather in memory and reach
+# $XDG_STATE_HOME/zsh-usage/usage.tsv as "<day>\t<name>\t<count>" lines in
+# batches (see _usage_own_flush), so a command costs no write and no fork.
 zmodload -F zsh/datetime +b:strftime +p:EPOCHSECONDS
 _usage_log_dir=${XDG_STATE_HOME:-$HOME/.local/state}/dotfiles/usage
 # Only tools whose first argument is always a subcommand, and only the
@@ -656,16 +668,47 @@ typeset -gA _usage_log_subcommands=(
   tmux 'attach kill-server kill-session ls new new-session source-file'
   uv 'add lock pip run sync tool venv'
 )
+typeset -gA _usage_own_counts _usage_own_known
+typeset -g _usage_own_day= _usage_own_pending=0 _usage_own_since=0
+# Uses held in memory before they are written, and how long the oldest may
+# wait: few enough that a shell killed without running zshexit loses little.
+_usage_own_batch=20 _usage_own_wait=600
+_usage_own_flush() {
+  (( $#_usage_own_counts )) || return 0
+  local dir=${XDG_STATE_HOME:-$HOME/.local/state}/zsh-usage name
+  local -a lines
+  for name in ${(ok)_usage_own_counts}; do
+    lines+=("$_usage_own_day"$'\t'"$name"$'\t'"$_usage_own_counts[$name]")
+  done
+  _usage_own_counts=() _usage_own_pending=0
+  [[ -d $dir ]] || mkdir -p -- "$dir" 2>/dev/null || return 0
+  print -rl -- $lines >>| "$dir/usage.tsv" 2>/dev/null
+  return 0
+}
+# Whether a command word that is not a path names one of this repo's own
+# helpers, in the order zsh resolves it: alias, function, builtin, command.
+_usage_is_own() {
+  if (( $+aliases[$1] )); then
+    (( ${_usage_own_aliases[(Ie)$1]} ))
+  elif (( $+functions[$1] )); then
+    # A function typed at the prompt has the relative source `zsh`.
+    [[ ${functions_source[$1]} == /* && ${functions_source[$1]:A} == $DOTFILES_ROOT/* ]]
+  elif (( $+builtins[$1] )); then
+    return 1
+  else
+    [[ -n ${commands[$1]} && ${commands[$1]:A:h} == $DOTFILES_ROOT/bin ]]
+  fi
+}
 _usage_log_record() {
-  [[ "${DOTFILES_USAGE_LOG:-}" == 1 && -z "${DOTFILES_NO_USAGE_LOG:-}" ]] || return 0
+  [[ -z "${DOTFILES_NO_USAGE_LOG:-}" ]] || return 0
   # First line only: preexec gets a heredoc's body too, and a pasted secret
   # often travels in one.
-  local -a words names
+  local -a words names own
   words=(${(z)${1%%$'\n'*}})
   # at_command: the next word is the command. skip_next: the next word is the
   # file of a redirection. detail: set after a subcommand tool, whose entry is
   # rebuilt from tool, sub (its listed subcommand) and opts (option names).
-  local word at_command=1 skip_next=0 detail=0 tool sub opts
+  local word at_command=1 skip_next=0 detail=0 tool sub opts dir
   for word in $words; do
     case $word in
       # `)` and `;;` end a case pattern and a case branch.
@@ -712,27 +755,48 @@ _usage_log_record() {
     # mistake, or a typo, is not a command, so it never reaches the file, and
     # neither does anything after it.
     [[ $word == '~/'* ]] && word=$HOME/${word#'~/'}
+    dir=
     if [[ $word == */* ]]; then
       [[ -f $word && -x $word ]] || continue
+      dir=${word:A:h}
       word=${word:t}
     elif ! (( $+commands[$word] || $+aliases[$word] || $+functions[$word] || $+builtins[$word] )); then
       continue
     fi
     [[ $word != *[^A-Za-z0-9_.+:@-]* && ${#word} -le 64 ]] || continue
     names+=($word)
+    if [[ -n $dir ]]; then
+      [[ $dir == $DOTFILES_ROOT/bin ]] && own+=($word)
+    else
+      (( $+_usage_own_known[$word] )) || { _usage_is_own $word; _usage_own_known[$word]=$(( ! $? )) }
+      (( _usage_own_known[$word] )) && own+=($word)
+    fi
     # An alias or function of the same name may take anything first.
     if (( $+_usage_log_subcommands[$word] && ! $+aliases[$word] && ! $+functions[$word] )); then
       detail=1 tool=$word sub= opts=
     fi
   done
   (( $#names )) || return 0
-  [[ -d $_usage_log_dir ]] || mkdir -m 700 -p -- "$_usage_log_dir" 2>/dev/null || return 0
   local day
   strftime -s day %Y-%m-%d $EPOCHSECONDS
+  if (( $#own )); then
+    # A batch holds one day's uses: the day goes on every line it writes.
+    [[ $day == $_usage_own_day ]] || _usage_own_flush
+    (( _usage_own_pending )) || _usage_own_since=$EPOCHSECONDS
+    _usage_own_day=$day
+    for word in $own; do
+      _usage_own_counts[$word]=$(( ${_usage_own_counts[$word]:-0} + 1 ))
+    done
+    (( (_usage_own_pending += $#own) >= _usage_own_batch || EPOCHSECONDS - _usage_own_since >= _usage_own_wait )) &&
+      _usage_own_flush
+  fi
+  [[ "${DOTFILES_USAGE_LOG:-}" == 1 ]] || return 0
+  [[ -d $_usage_log_dir ]] || mkdir -m 700 -p -- "$_usage_log_dir" 2>/dev/null || return 0
   print -rl -- $names >>| "$_usage_log_dir/$day.log" 2>/dev/null
   return 0
 }
 add-zsh-hook preexec _usage_log_record
+add-zsh-hook zshexit _usage_own_flush
 
 # Ship a dotfiles PR: push → create PR → auto-merge → wait for MERGED → switch to main.
 # Stays on the branch until the PR actually merges, so symlinked dotfiles never revert mid-flight.
