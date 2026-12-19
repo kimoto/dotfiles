@@ -413,6 +413,13 @@ exit 22
   done
 }
 
+@test "gh api: a method bundled into short flags is a write, not a read" {
+  mkrepo o/pub
+  visibility o pub public
+  bash_hook "gh api -iXPATCH repos/o/pub/issues/3 -H 'X-Note: secretword'"
+  [ -e "$ASKED" ]
+}
+
 @test "gh api: the repo its path names decides, not the checkout" {
   mkrepo o/pub
   visibility o pub public
