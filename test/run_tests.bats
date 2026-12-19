@@ -81,6 +81,15 @@ path_without_parallel() {
   rm -rf "$BIN"
 }
 
+@test "the whole suite runs two files per CPU" {
+  [ "$(getconf _NPROCESSORS_ONLN)" -gt 1 ] || skip "one CPU"
+  fake_tools parallel
+  RUN_TESTS_LIST= PATH="$BIN:$PATH" run "$SCRIPT"
+  [ "$status" -eq 0 ]
+  [[ "$(cat "$BIN/args")" == "--jobs $(($(getconf _NPROCESSORS_ONLN) * 2)) "* ]]
+  rm -rf "$BIN"
+}
+
 @test "without GNU parallel the suite runs one file at a time" {
   fake_tools
   RUN_TESTS_LIST= PATH="$BIN:$(path_without_parallel)" run "$SCRIPT"
