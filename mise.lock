@@ -314,24 +314,24 @@ uv = { path = ".mise/locks/pipx-yamllint/1.38.0~52732482", digest = "sha256:3111
 python = "3.14"
 
 [[tools.python]]
-version = "3.14.10"
+version = "3.14.11"
 backend = "core:python"
 specifiers = [
     "3.14",
-    "3.14.10",
+    "3.14.11",
 ]
 
 [tools.python."platforms.linux-arm64"]
-checksum = "sha256:38fd50f07170adc29d481913d1c30b17ecb538fbe290315fe1f83d84fdd5b694"
-url = "https://github.com/astral-sh/python-build-standalone/releases/download/20261110/cpython-3.14.10+20261110-aarch64-unknown-linux-gnu-install_only_stripped.tar.gz"
+checksum = "sha256:0d5e1d3b73331d78d11d2d8653f20fb6efb1ac2fac62845cd7fdd87dc2da2758"
+url = "https://github.com/astral-sh/python-build-standalone/releases/download/20261215/cpython-3.14.11+20261215-aarch64-unknown-linux-gnu-install_only_stripped.tar.gz"
 provenance = "github-attestations"
 
 [tools.python."platforms.linux-x64"]
-checksum = "sha256:c2ff2e97422f5d3896a16e0317fd212ba977bbf2688d93a6f7a03d817506bd30"
-url = "https://github.com/astral-sh/python-build-standalone/releases/download/20261110/cpython-3.14.10+20261110-x86_64-unknown-linux-gnu-install_only_stripped.tar.gz"
+checksum = "sha256:af8720bd1e0d71d84f3da6cbf0d8ac93fc1bc381e868f173c880a3f134bd0b19"
+url = "https://github.com/astral-sh/python-build-standalone/releases/download/20261215/cpython-3.14.11+20261215-x86_64-unknown-linux-gnu-install_only_stripped.tar.gz"
 provenance = "github-attestations"
 
 [tools.python."platforms.macos-arm64"]
-checksum = "sha256:f15ec3d15460dd66c2eb88639b152cd9040e7d1ece11e38bf89e8f53f0171e02"
-url = "https://github.com/astral-sh/python-build-standalone/releases/download/20261110/cpython-3.14.10+20261110-aarch64-apple-darwin-install_only_stripped.tar.gz"
+checksum = "sha256:31560ea435133f1f81691492e56a84471e618ce242a835eb87e24c79c57c993c"
+url = "https://github.com/astral-sh/python-build-standalone/releases/download/20261215/cpython-3.14.11+20261215-aarch64-apple-darwin-install_only_stripped.tar.gz"
 provenance = "github-attestations"
