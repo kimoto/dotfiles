@@ -34,28 +34,46 @@ function M.new(opts)
       return M.valid(name)
    end
 
+   -- Names already in the file stay: another process (an editor without LSP, a menu never opened) may not
+   -- have registered every name this one did.
+   local function writeNames()
+      local all, names = {}, {}
+      local old = io.open(self.dir .. "/names")
+      if old then
+         for line in old:lines() do if M.valid(line) then all[line] = true end end
+         old:close()
+      end
+      for _, name in ipairs(self.order) do all[name] = true end
+      for name in pairs(all) do names[#names + 1] = name end
+      table.sort(names)
+      local f = io.open(self.dir .. "/names", "w")
+      if f then f:write(table.concat(names, "\n"), "\n"); f:close() end
+   end
+
    function self.flush()
       if self.pending == 0 then return end
       if self.mkdir then pcall(self.mkdir, self.dir) end
-      local lines, names = {}, {}
+      -- Kept for the next flush when the file cannot be opened, rather than dropped.
+      local f = io.open(self.dir .. "/usage.tsv", "a")
+      if not f then return end
+      local lines = {}
       for name, n in pairs(self.counts) do lines[#lines + 1] = self.today .. "\t" .. name .. "\t" .. n end
       table.sort(lines)
       self.counts, self.pending = {}, 0
-      local f = io.open(self.dir .. "/usage.tsv", "a")
-      if not f then return end
       f:write(table.concat(lines, "\n"), "\n")
       f:close()
-      for _, name in ipairs(self.order) do names[#names + 1] = name end
-      table.sort(names)
-      local g = io.open(self.dir .. "/names", "w")
-      if g then g:write(table.concat(names, "\n"), "\n"); g:close() end
+      writeNames()
    end
 
    function self.hit(name)
       if not self.known[name] then return end
       local today = self.day()
-      -- A batch holds one day's uses: the day goes on every line it writes.
-      if today ~= self.today then self.flush() end
+      -- A batch holds one day's uses: the day goes on every line it writes. One that could not be written
+      -- is dated by its own day still, so it is never put on the next one.
+      if today ~= self.today then
+         self.flush()
+         if self.pending > 0 then return end
+      end
       self.today = today
       self.counts[name] = (self.counts[name] or 0) + 1
       self.pending = self.pending + 1

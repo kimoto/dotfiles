@@ -10,8 +10,9 @@
 #                      (hammerspoon/usage_tsv.lua) keeps beside the counts
 #   --days N     window, counting today (default 7)
 #   --conf FILE  where the counted names are read from: the tmux config
-#                (default ~/.tmux.conf), or for zsh a bin/ directory
-#                (default this repo's)
+#                (default ~/.tmux.conf), for zsh a bin/ directory
+#                (default this repo's), else a names file (default the one
+#                beside the counts)
 # Reads $XDG_STATE_HOME/<TOOL>-usage/usage.tsv (default state dir
 # ~/.local/state; USAGE_TSV_DIR overrides the directory, for tests): the
 # "<YYYY-MM-DD>\t<name>\t<count>" lines bin/tmux_usage_flush.sh, the .zshrc
@@ -54,7 +55,7 @@ counted() {
         [ -f "$f" ] && [ -x "$f" ] && basename "$f"
       done
       ;;
-    *) cat "$dir/names" 2>/dev/null || true ;;
+    *) cat "${conf:-$dir/names}" 2>/dev/null || true ;;
   esac
 }
 

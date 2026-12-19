@@ -115,24 +115,32 @@ grep -q "ESC_MAP=mapped"   "$msgs" || die "expected <Esc> to clear the search hi
 
 # 3) The map counter (lua/kimoto/usage.lua): a map from this config still does
 #    what it did and is counted by its desc; a map set from outside is not.
-ln -s "$REPO/config/nvim" "$XDG_CONFIG_HOME/nvim"
+# A copy, so a probe map can be set from a file inside the config.
+cp -RL "$REPO/config/nvim" "$XDG_CONFIG_HOME/nvim"
+cat >"$XDG_CONFIG_HOME/nvim/lua/probe.lua" <<'LUA'
+vim.keymap.set('n', '<Plug>(probe)', function() vim.g.probed = 1 end)
+vim.keymap.set('n', 'zp', '<Plug>(probe)', { desc = 'Probe plug' })
+LUA
 counted="$HOME_DIR/counted.lua"
 cat >"$counted" <<'LUA'
 vim.g.mapleader = ' '
 require('kimoto.usage')
 require('kimoto/keymaps')
+require('probe')
 vim.keymap.set('n', 'zq', function() end, { desc = 'Set outside the config' })
 vim.cmd('new | vnew')
+vim.cmd('normal zp')
 local before = vim.fn.winnr()
 vim.cmd('exe "normal \\<C-l>"')
-io.open(vim.env.HOME .. '/moved.txt', 'w'):write(before .. '>' .. vim.fn.winnr()):close()
+io.open(vim.env.HOME .. '/moved.txt', 'w'):write(before .. '>' .. vim.fn.winnr() .. ' ' .. (vim.g.probed or 0)):close()
 LUA
 HOME="$HOME_DIR" nvim --headless -u NONE --cmd "set rtp^=$XDG_CONFIG_HOME/nvim" -c "luafile $counted" -c 'qall!' \
   </dev/null >/dev/null 2>&1 || die "nvim exited non-zero with the map counter"
 moved=$(cat "$HOME_DIR/moved.txt")
-[ "$moved" = "1>2" ] || die "a counted map no longer moves the window: $moved"
+[ "$moved" = "1>2 1" ] || die "a counted map no longer does what it did (windows, <Plug>): $moved"
 grep -qxF "$(date +%F)	window-focus-right	1" "$XDG_STATE_HOME/nvim-usage/usage.tsv" ||
   die "the press was not counted: $(cat "$XDG_STATE_HOME/nvim-usage/usage.tsv" 2>&1)"
+grep -qxF "$(date +%F)	probe-plug	1" "$XDG_STATE_HOME/nvim-usage/usage.tsv" || die "the <Plug> map was not counted"
 grep -qx "clear-search-highlight" "$XDG_STATE_HOME/nvim-usage/names" || die "names lacks a map never pressed"
 ! grep -q "outside" "$XDG_STATE_HOME/nvim-usage/names" || die "a map set outside the config was counted"
 

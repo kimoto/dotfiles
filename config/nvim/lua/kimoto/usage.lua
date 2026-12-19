@@ -28,7 +28,8 @@ vim.keymap.set = function(mode, lhs, rhs, opts)
     if type(rhs) == 'function' then
       rhs = counter.wrap(name, rhs)
     elseif type(rhs) == 'string' and not opts.expr and counter.register(name) then
-      -- <Cmd> runs without leaving the mode, so the keys after it do what they did.
+      -- <Cmd> runs without leaving the mode, so the keys after it do what they did; a <Plug> after it is
+      -- still remapped, even in a noremap rhs (the e2e in test/e2e/nvim_guard_test.sh presses one).
       rhs = ('<Cmd>lua require("kimoto.usage").hit(%q)<CR>'):format(name) .. rhs
     end
   end

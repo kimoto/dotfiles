@@ -12,10 +12,14 @@ end
 
 -- Feature use counts: which hotkeys and features get used, by name only (hammerspoon/usage_tsv.lua).
 -- A global, so each module can count its own; written every 5 minutes and on reload or quit.
-local usageDir = os.getenv("HOME") .. "/.local/state/hammerspoon-usage"
+local usageDir = (os.getenv("XDG_STATE_HOME") or (os.getenv("HOME") .. "/.local/state")) .. "/hammerspoon-usage"
 featureUsage = require("usage_tsv").new({
    dir = usageDir,
-   mkdir = function(dir) hs.fs.mkdir(dir:match("^(.*)/[^/]+$")); hs.fs.mkdir(dir) end,
+   -- hs.fs.mkdir makes one level, so each parent first.
+   mkdir = function(dir)
+      local path = ""
+      for part in dir:gmatch("[^/]+") do path = path .. "/" .. part; hs.fs.mkdir(path) end
+   end,
 })
 featureUsageTimer = hs.timer.doEvery(300, featureUsage.flush)
 hs.shutdownCallback = featureUsage.flush
@@ -25,8 +29,8 @@ hs.shutdownCallback = featureUsage.flush
 local hotkeys = {}
 
 local function remapKey(modifiers, key, action, name)
-   action = featureUsage.wrap(name, action)
-   table.insert(hotkeys, hs.hotkey.bind(modifiers, key, action, nil, action))
+   -- A held key repeats action unwrapped: a hold is one use.
+   table.insert(hotkeys, hs.hotkey.bind(modifiers, key, featureUsage.wrap(name, action), nil, action))
 end
 
 local function setHotkeysEnabled(enabled)

@@ -47,5 +47,14 @@ eq("flush writes what is left", read(dir .. "/usage.tsv"),
 c.flush()
 eq("an empty flush writes nothing", select(2, read(dir .. "/usage.tsv"):gsub("\n", "")), 3)
 
+local other = U.new({ dir = dir, batch = 1, day = function() return today end })
+other.wrap("only-here", function() end)()
+eq("names keeps what another process registered", read(dir .. "/names"), "never-pressed\nonly-here\nundo\n")
+
+local lost = U.new({ dir = dir .. "/missing", batch = 1, day = function() return today end })
+local press = lost.wrap("press", function() end)
+press()
+eq("uses that cannot be written are kept", lost.pending, 1)
+
 if fails > 0 then os.exit(1) end
 print("ok")
