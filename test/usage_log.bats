@@ -179,6 +179,36 @@ logged() {
   [ "${lines[2]}" = "$(printf '%s\tll\t20' "$(date +%F)")" ]
 }
 
+# Runs the hook on a command line, then precmd as if the command took $2
+# seconds, by moving the recorded start back instead of sleeping.
+time_command() {
+  printf -v line "%q" "$1"
+  run zsh -f -c "
+    export ZDOTDIR='$REPO_ROOT' DOTFILES_NO_SYNC_CHECK=1 DOTFILES_NO_BREW_CHECK=1 DOTFILES_NO_MISE_CHECK=1
+    source '$REPO_ROOT/.zshrc' >/dev/null 2>&1
+    _usage_log_record $line
+    [[ -n \$_usage_wait_start ]] && _usage_wait_start=\$(( _usage_wait_start - $2 ))
+    _usage_wait_record
+  "
+}
+
+@test "a command that keeps the prompt a second or more is timed, by name only" {
+  time_command 'make -j8 build TOKEN=secret | tee /private/out' 3
+  [ "$status" -eq 0 ]
+  [ "$(cat "$LOG_DIR"/*.wait)" = "$(printf '3\tmake | tee')" ]
+  ! grep -rqE 'secret|private|build' "$LOG_DIR"/*.wait
+}
+
+@test "a quick command, an editor and a switched-off log leave no wait line" {
+  time_command 'ls' 0.2
+  time_command 'nvim notes.md' 60
+  time_command 'git log | less' 30
+  [ -z "$(cat "$LOG_DIR"/*.wait 2>/dev/null)" ]
+  unset DOTFILES_USAGE_LOG
+  time_command 'make' 9
+  [ -z "$(cat "$LOG_DIR"/*.wait 2>/dev/null)" ]
+}
+
 counts() {
   USAGE_COUNTS_TODAY=2026-11-28 run "$REPO_ROOT/bin/usage_counts.sh" "$@"
 }
@@ -266,4 +296,17 @@ write_day() {
   USAGE_REPORT_CONFIG="$WORK/zshrc" run "$REPO_ROOT/bin/usage_tsv_report.sh" zsh --conf "$WORK/bin"
   [ "$status" -eq 0 ]
   [ "$output" = "$(printf '3\tal\n1\tused.sh\n0\tfn\n0\tidle.sh')" ]
+}
+
+@test "--wait ranks command lines by the seconds waited on them" {
+  mkdir -p "$LOG_DIR"
+  printf '5\tmake\n2\tgit push\n' >"$LOG_DIR/2026-11-01.wait"
+  printf '4\tmake\n9\tgit push\nx\tjunk\n1\tawk\n' >"$LOG_DIR/2026-11-27.wait"
+  printf '3\tmake | tee\n1\tmake\n' >"$LOG_DIR/2026-11-28.wait"
+  counts --wait
+  [ "$status" -eq 0 ]
+  [ "${lines[0]}" = "# 2026-11-27 to 2026-11-28, 2 days logged" ]
+  [ "${output#*$'\n'}" = "$(printf '9\t1\tgit push\n5\t2\tmake\n3\t1\tmake | tee\n1\t1\tawk')" ]
+  counts --wait --names
+  [ "$status" -eq 2 ]
 }

@@ -84,8 +84,11 @@ How often a typed helper is used lives only on the owner's machines.
 so it gives the last use, not a count. `bin/usage_counts.sh` gives counts
 from the usage log the `.zshrc` preexec hook keeps on machines that set
 `DOTFILES_USAGE_LOG=1`. The log holds command names, and for a few tools the
-subcommand and option names, never a value. Neither output belongs in this
-public repo: it shows every tool a machine uses.
+subcommand and option names, never a value. The same hook keeps how long
+each command line held the prompt, and `usage_counts.sh --wait` ranks them by
+seconds waited: `bottleneck-sweep` starts from its top line when the owner
+hands it one. Neither output belongs in this public repo: it shows every tool a
+machine uses.
 How often each of this repo's own aliases, functions and `bin/` scripts is
 typed is counted on every machine, names only, and `bin/usage_tsv_report.sh zsh`
 lists them with the ones never typed (`tmux` does the same for tmux bindings,

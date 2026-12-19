@@ -646,7 +646,7 @@ add-zsh-hook precmd _long_command_bell
 # names, nothing else typed. They gather in memory and reach
 # $XDG_STATE_HOME/zsh-usage/usage.tsv as "<day>\t<name>\t<count>" lines in
 # batches (see _usage_own_flush), so a command costs no write and no fork.
-zmodload -F zsh/datetime +b:strftime +p:EPOCHSECONDS
+zmodload -F zsh/datetime +b:strftime +p:EPOCHSECONDS +p:EPOCHREALTIME
 _usage_log_dir=${XDG_STATE_HOME:-$HOME/.local/state}/dotfiles/usage
 # Only tools whose first argument is always a subcommand, and only the
 # subcommands listed: any other word (a git alias, a pasted secret) is not
@@ -795,9 +795,40 @@ _usage_log_record() {
   [[ "${DOTFILES_USAGE_LOG:-}" == 1 ]] || return 0
   [[ -d $_usage_log_dir ]] || mkdir -m 700 -p -- "$_usage_log_dir" 2>/dev/null || return 0
   print -rl -- $names >>| "$_usage_log_dir/$day.log" 2>/dev/null
+  local first
+  for first in ${names%% *}; do
+    (( $+_usage_wait_skip[$first] )) && return 0
+  done
+  _usage_wait_line=${(j: | :)names} _usage_wait_day=$day _usage_wait_start=$EPOCHREALTIME
+  return 0
+}
+# Wait log: how long each logged command kept the prompt away, so the commands
+# that make a person wait most (uses × seconds) can be found and sped up
+# (bin/usage_counts.sh --wait). Same switch, same names, same directory as the
+# usage log; "<seconds>\t<commands>" lines in <day>.wait, only for a wait that
+# rounds to a second or more, so a quick command costs nothing but two assignments.
+# Tools that wait on the person rather than the other way round are not timed:
+# editors, pagers, remote and nested shells, REPLs and agents.
+typeset -gA _usage_wait_skip
+for _w in vi vim nvim nano emacs less more man bat ssh mosh tmux screen zsh bash sh \
+    python python3 node irb ghci psql sqlite3 mysql top htop btop watch fzf lazygit tig \
+    claude codex gemini; do
+  _usage_wait_skip[$_w]=1
+done
+unset _w
+typeset -g _usage_wait_line= _usage_wait_day= _usage_wait_start=
+_usage_wait_record() {
+  [[ -n $_usage_wait_start ]] || return 0
+  # Rounded to whole seconds: an integer assignment truncates, so add a half.
+  local -i waited=$(( EPOCHREALTIME - _usage_wait_start + 0.5 ))
+  local line=$_usage_wait_line day=$_usage_wait_day
+  _usage_wait_start=
+  (( waited >= 1 )) || return 0
+  print -r -- "$waited"$'\t'"$line" >>| "$_usage_log_dir/$day.wait" 2>/dev/null
   return 0
 }
 add-zsh-hook preexec _usage_log_record
+add-zsh-hook precmd _usage_wait_record
 add-zsh-hook zshexit _usage_own_flush
 
 # Ship a dotfiles PR: push → create PR → auto-merge → wait for MERGED → switch to main.
