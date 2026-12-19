@@ -24,15 +24,22 @@ setup() {
   [ -n "$PIN" ]
 }
 
-# Each run leaves a detached job that writes a temp file and renames it into
-# the cache after the test has returned; removing $TMP under it fails with
-# "Directory not empty". The temp file exists from before mise runs until the
-# rename, so its absence means the job has nothing left to write.
-teardown() {
+# Each run leaves a detached job that writes into the cache after the test
+# has returned. Removing $TMP under it fails with "Directory not empty", and
+# two jobs left running can finish in either order. The job is a fork of the
+# script, so its command line still names the script while it runs. Waiting
+# for a temp file instead missed a job that had not yet made one.
+wait_for_jobs() {
   for _ in $(seq 1 50); do
-    compgen -G "$CACHE/mise_missing.tmp.*" >/dev/null || break
+    pgrep -f -- "$SCRIPT" >/dev/null || return 0
     sleep 0.1
   done
+  echo "timed out waiting for the background runs of $SCRIPT" >&2
+  return 1
+}
+
+teardown() {
+  wait_for_jobs || true
   rm -rf "$TMP"
 }
 
@@ -98,6 +105,9 @@ node  26.8.2 (missing)  ~/.config/mise/config.toml  latest'
   stub_mise 'go 1.27.1 (missing) config latest'
   run "$SCRIPT"; wait_for '[ -s "$CACHE/mise_missing" ]'
   run "$SCRIPT"; [[ "$output" == *"[mise]"* ]]
+  # The run above still has its own job going; finishing after the next one,
+  # it would put the warning back.
+  wait_for_jobs
 
   stub_mise ''
   run "$SCRIPT"; wait_for '[ ! -s "$CACHE/mise_missing" ]'
