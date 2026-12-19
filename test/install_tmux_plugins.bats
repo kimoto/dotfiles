@@ -138,3 +138,18 @@ teardown() {
   [ "$status" -ne 0 ]
   [[ "$output" == *"CI error: @tpm_plugins is empty"* ]]
 }
+
+@test "starts no tmux server when every plugin is already at its pin" {
+  plugin_home
+  # A tmux that fails the run if called: the pins alone must answer.
+  stub="$BATS_TEST_TMPDIR/stub"
+  mkdir -p "$stub"
+  printf '#!/bin/sh\necho "tmux was called" >&2\nexit 1\n' >"$stub/tmux"
+  chmod +x "$stub/tmux"
+
+  run install_in_plugin_home PATH="$stub:$PATH"
+
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"nothing to do"* ]]
+  [[ "$output" != *"tmux was called"* ]]
+}

@@ -112,8 +112,12 @@ climb() {
     # standard: Homebrew and Brewfile.standard.
     # SKIP_BREW=1 means the caller already installed them; that is checked
     # below like any other install.
+    load_brew
+    local current=0
     if [ "${SKIP_BREW:-0}" = "0" ]; then
-        if ! SKIP_BREWFILE_EXTRA=1 "$BASE_DIR/bin/setup_homebrew.sh"; then
+        if command -v brew >/dev/null 2>&1 && bundle_current Brewfile.standard; then
+            current=1
+        elif ! SKIP_BREWFILE_EXTRA=1 "$BASE_DIR/bin/setup_homebrew.sh"; then
             stop "Homebrew or Brewfile.standard failed to install"; return
         fi
     fi
@@ -126,7 +130,7 @@ climb() {
     # and `brew bundle` updates Homebrew first, so CI's cached install stops
     # satisfying the same Brewfile the moment upstream publishes a release.
     # Outdated tools are brew_bundle_check.sh's job at shell startup.
-    if ! brew bundle check --no-upgrade --file="$BASE_DIR/Brewfile.standard"; then
+    if [ "$current" = 0 ] && ! brew bundle check --no-upgrade --file="$BASE_DIR/Brewfile.standard"; then
         stop "Brewfile.standard not satisfied"; return
     fi
     reached=standard
@@ -155,9 +159,21 @@ climb() {
     reached=platform
 }
 
+# Everything installed and nothing outdated, so `brew bundle install` would
+# change nothing and only print "Using" per line. Skipping it, and the
+# --no-upgrade check after it, halves the brew calls of a run with nothing to do.
+bundle_current() {
+    if brew bundle check --file="$BASE_DIR/$1" >/dev/null 2>&1; then
+        echo "mkworld: $1 installed and current"
+    else
+        return 1
+    fi
+}
+
 # Install (unless the caller did) and check one Brewfile; a miss ends the climb.
 bundle_phase() {
     if [ "${SKIP_BREW:-0}" = "0" ] && [ "${SKIP_BREWFILE_EXTRA:-0}" != "1" ]; then
+        bundle_current "$1" && return 0
         if ! brew bundle install --file="$BASE_DIR/$1"; then
             stop "$1 failed to install"; return 1
         fi

@@ -282,6 +282,9 @@ code_lines() {
       # Runs mkworld.sh only as MKWORLD_CHECK=1, which exits before the tmux
       # plugin install.
       test/mkworld_check.bats) continue ;;
+      # Runs a real mkworld.sh, but with tmux left off PATH, so the plugin
+      # install is skipped before any server could start.
+      test/mkworld_brew_skip.bats) continue ;;
     esac
     first="$(server_start_lines "$f" | sort -n | head -n1)"
     [ -n "$first" ] || continue
