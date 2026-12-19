@@ -79,10 +79,12 @@ ignore rule would apply in every repo on the machine.
   an hour ahead from a long session, whose wake would rewrite the whole
   context into the expired prompt cache, and points at a one-shot task in a
   fresh session instead (`bin/claude_send_later_gate.sh`).
-  Its `env` sets idle compaction to 4 minutes there (`CLAUDE_CODE_IDLE_THRESHOLD_MINUTES`):
+  Its `env` sets idle compaction to 3 minutes there (`CLAUDE_CODE_IDLE_THRESHOLD_MINUTES`):
   the cloud host ends an idle session's process after about 5, so the stock
   wait of nearly an hour never arrives, and the next wake rewrites the whole
-  context into the cache instead. A week of sessions over the 200K minimum
-  came out ahead by about $160 at this setting; below about 150K it loses.
+  context into the cache instead. Compacting 300K takes about a minute, so 3
+  leaves room to finish. A week of sessions came out ahead by about $100 at
+  this setting with the 200K minimum (`CLAUDE_CODE_IDLE_COMPACT_MIN_TOKENS`);
+  below a minimum of about 150K it loses, so the two move together.
 - `claude-hud/config.json` — claude-hud's look. `/claude-hud:configure` edits
   this file, not a copy.

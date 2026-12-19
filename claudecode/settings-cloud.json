@@ -4,7 +4,7 @@
   "outputStyle": "Concise",
   "env": {
     "CLAUDE_CODE_IDLE_COMPACT_MIN_TOKENS": "200000",
-    "CLAUDE_CODE_IDLE_THRESHOLD_MINUTES": "4"
+    "CLAUDE_CODE_IDLE_THRESHOLD_MINUTES": "3"
   },
   "attribution": {
     "pr": ""
