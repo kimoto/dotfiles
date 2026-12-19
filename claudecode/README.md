@@ -27,6 +27,8 @@ ignore rule would apply in every repo on the machine.
   A name starts with the environment it needs when it works nowhere else
   (`project-` for a Claude Projects chat), so the slash menu says where it
   can run before its description is read; the rest carry no prefix.
+  A skill holds steps, not the story of how they came about, and names no
+  person, repo or tool: a repo's `## Scouts` section supplies those.
 - `agents/` — subagents, linked one by one as `~/.claude/agents/<name>.md`
   by the same rule as skills. One earns a file here when a separate context
   buys something a skill cannot: a narrower tool set. `untrusted-reader`
@@ -34,6 +36,12 @@ ignore rule would apply in every repo on the machine.
   with Read/Grep/Glob only, so text planted in it can sway the answer that
   comes back but cannot write or run anything. ⚠️ Adding a write, network or
   shell tool to such an agent undoes the point.
+  ⚠️ In a cloud session a subagent has no Agent tool, so one subagent cannot
+  start the reviewers; the main session starts them all.
+- Hooks — the text a hook injects names the rule it enforces rather than
+  restating it, so the wording lives only in `rules/`. A global hook is
+  registered twice: by a `bin/install_claude_*.sh` installer on a workstation,
+  and in `settings-cloud.json` for a container.
 - `rules-workstation/` — linked as `~/.claude/rules/dotfiles-workstation` only
   by `mklink.sh`: the quirks mklink itself creates (shadowed commands, zsh
   options that change redirects). A container never runs mklink, so it never
@@ -51,6 +59,8 @@ ignore rule would apply in every repo on the machine.
   from a cache and would otherwise read stale rules and never see a skill added
   since. ⚠️ The cache holds the hook text too, so the hook only names that
   script; a change to the hook text itself waits for the cache to be rebuilt.
+  ⚠️ `claude plugin` and `/config` write through the link and reorder this
+  tracked file; `git checkout` it afterwards.
   The `cloud-refresh` skill runs the same script mid-session and re-reads the
   rules it reports changed since the session started (Claude Code reloads
   settings on its own). Its
