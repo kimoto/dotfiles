@@ -63,7 +63,7 @@ counted() {
 since=$(date -v-"$((days - 1))"d +%F 2>/dev/null || date -d "-$((days - 1)) days" +%F)
 counted | sort -u | awk -F '\t' -v since="$since" '
   # A line a failed write cut short is skipped, not read as a name.
-  FNR == NR { if (NF == 3 && $3 ~ /^[0-9]+$/ && $1 >= since) n[$2] += $3; next }
+  FILENAME != "-" { if (NF == 3 && $3 ~ /^[0-9]+$/ && $1 >= since) n[$2] += $3; next }
   !($1 in n) { zero[++z] = $1 }
   END {
     for (k in n) printf "%d\t%s\n", n[k], k | "sort -k1,1nr -k2,2"
