@@ -23,7 +23,7 @@ set -u
 MAX_MINUTES="${CLAUDE_SEND_LATER_MAX_MINUTES:-60}"
 MIN_TOKENS="${CLAUDE_SEND_LATER_MIN_TOKENS:-150000}"
 # Sibling scripts sit next to the real file, not next to a link to it.
-here=$(dirname "$(readlink -f "$0")")
+here=$(dirname "$(readlink -f "$0" 2>/dev/null || printf %s "$0")")
 
 command -v jq >/dev/null 2>&1 || exit 0
 payload=$(cat 2>/dev/null) || exit 0
@@ -72,7 +72,8 @@ used=$("$here/claude_context_used.sh" "$transcript")
 case "$used" in ''|*[!0-9]*) exit 0 ;; esac
 [ "$used" -ge "$MIN_TOKENS" ] || exit 0
 
-"$here/claude_hook_report.sh" send_later_gate cold_wake "$session" >/dev/null 2>&1 || true
+# In the background: a slow report must not run the hook past its timeout and lose the decision.
+("$here/claude_hook_report.sh" send_later_gate cold_wake "$session" >/dev/null 2>&1 &)
 reason=$(printf '%s' \
   "このセッションの文脈は $(( used / 1000 ))k トークンあり、${minutes} 分後に起こすとキャッシュが切れていて" \
   "文脈を丸ごと書き直す（1回 約\$1〜）。send_later ではなく、create_trigger の一回きり" \
