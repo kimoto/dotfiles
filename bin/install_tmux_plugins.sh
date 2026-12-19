@@ -12,7 +12,6 @@ die() { echo "CI error: $*" >&2; exit 1; }
 . "$(dirname "$(readlink -f "$0")")/brew_lib.sh"
 load_brew
 
-command -v tmux >/dev/null 2>&1 || die "tmux not installed"
 command -v git >/dev/null 2>&1 || die "git not installed"
 
 CONF="${TMUX_CONF:-$HOME/.tmux.conf}"
@@ -21,6 +20,30 @@ CONF="${TMUX_CONF:-$HOME/.tmux.conf}"
 
 BASE_DIR=$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)
 LOCK="$BASE_DIR/tmux-plugins.lock"
+PLUGIN_DIR="$HOME/.tmux/plugins"
+
+# Every plugin the config declares already sits at its pinned commit, so tpm
+# would clone nothing and every checkout below would be a no-op. Starting the
+# throwaway server and tpm to find that out costs ~3 s of each mkworld.sh run.
+# The list is read from the file, as test/plugin_pins.bats reads it, because
+# asking a server is the cost being avoided.
+all_pinned() {
+  local declared locked repo sha
+  declared=$(sed -n "/^set -g @tpm_plugins '/,/^'/p" "$CONF" \
+    | grep -oE '[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+' | sort) || return 1
+  locked=$(awk '!/^#/ && NF == 3 { print $1 }' "$LOCK" | sort)
+  [ -n "$declared" ] && [ "$declared" = "$locked" ] || return 1
+  while read -r repo _ sha; do
+    case "$repo" in ''|'#'*) continue ;; esac
+    [ "$(git -C "$PLUGIN_DIR/${repo##*/}" rev-parse -q --verify HEAD 2>/dev/null)" = "$sha" ] || return 1
+  done <"$LOCK"
+}
+if all_pinned; then
+  echo "tmux plugins already at $LOCK; nothing to do"
+  exit 0
+fi
+
+command -v tmux >/dev/null 2>&1 || die "tmux not installed"
 
 # Check out a clone at the commit tmux-plugins.lock pins it to. tpm clones the
 # branch head, which is whatever upstream pushed last; the pin is what makes a
@@ -36,7 +59,6 @@ pin() {
   git -C "$dir" checkout -q --detach "$sha"
 }
 
-PLUGIN_DIR="$HOME/.tmux/plugins"
 TPM="$PLUGIN_DIR/tpm"
 if [ ! -d "$TPM" ]; then
   echo "== cloning tpm =="
