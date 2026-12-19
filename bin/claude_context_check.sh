@@ -39,13 +39,7 @@ case "$session_id" in
 esac
 [ -r "$transcript" ] || exit 0
 
-# fromjson? skips a line that does not parse (a write in flight) instead of
-# ending the stream there.
-used=$(tail -n 100 "$transcript" 2>/dev/null | jq -Rr '
-  fromjson? | select(.type == "assistant" and (.isSidechain | not))
-  | .message.usage // empty
-  | (.input_tokens // 0) + (.cache_creation_input_tokens // 0)
-    + (.cache_read_input_tokens // 0)' 2>/dev/null | tail -n 1)
+used=$("${0%/*}/claude_context_used.sh" "$transcript")
 case "$used" in ''|*[!0-9]*) exit 0 ;; esac
 
 level=0

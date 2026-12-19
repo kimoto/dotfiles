@@ -75,5 +75,9 @@ ignore rule would apply in every repo on the machine.
   holds back a push once the changes no review has seen pass a line budget —
   on a feature branch or straight to main — and the first PR create on a
   branch, whose text no push carries.
+  A cloud-only `PreToolUse` hook stops a `send_later` check-in set more than
+  an hour ahead from a long session, whose wake would rewrite the whole
+  context into the expired prompt cache, and points at a one-shot task in a
+  fresh session instead (`bin/claude_send_later_gate.sh`).
 - `claude-hud/config.json` — claude-hud's look. `/claude-hud:configure` edits
   this file, not a copy.
