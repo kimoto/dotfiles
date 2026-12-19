@@ -1,6 +1,6 @@
 -- Counts each map this config defines, by its desc, so a weekly look can tell which ones get pressed
 -- (bin/usage_tsv_report.sh nvim). Wraps vim.keymap.set before any map is set: a map from a file under
--- this config is counted, one from a plugin's own code is not. A press costs a table update, no write.
+-- this config is counted, one from a plugin's own code is not. A press costs a table update; a write waits for a batch.
 local U = require('kimoto.usage_tsv')
 local counter = U.new({
   dir = (vim.env.XDG_STATE_HOME or (vim.env.HOME .. '/.local/state')) .. '/nvim-usage',
