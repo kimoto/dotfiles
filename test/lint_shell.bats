@@ -59,7 +59,20 @@ teardown() {
   [ "$status" -eq 0 ]
 }
 
-@test "no arguments and a clean repo exits 0 (repo's own scripts pass)" {
-  run "$SCRIPT"
+# No arguments lints the tracked scripts of the checkout the script sits in.
+# A copy in a fixture repo, not this one: CI's "Lint shell scripts" step and
+# the pre-commit hook already lint this repo, and doing it again here took
+# about 14 s a suite run.
+@test "no arguments lints every tracked script and nothing untracked" {
+  mkdir "$TMP/bin"
+  cp "$SCRIPT" "$REPO_ROOT/bin/lint_lib.sh" "$TMP/bin/"
+  printf '#!/bin/bash\necho "hello"\n' >"$TMP/good.sh"
+  printf '#!/bin/bash\ncase $x in\n' >"$TMP/broken.sh"   # missing patterns/esac
+  git -C "$TMP" init -q
+  git -C "$TMP" add bin good.sh
+  run "$TMP/bin/lint_shell.sh"
   [ "$status" -eq 0 ]
+  git -C "$TMP" add broken.sh
+  run "$TMP/bin/lint_shell.sh"
+  [ "$status" -ne 0 ]
 }
