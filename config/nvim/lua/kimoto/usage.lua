@@ -28,14 +28,21 @@ vim.keymap.set = function(mode, lhs, rhs, opts)
     if type(rhs) == 'function' then
       rhs = counter.wrap(name, rhs)
     elseif type(rhs) == 'string' and not opts.expr and counter.register(name) then
-      -- <Cmd> runs without leaving the mode, so the keys after it do what they did; a <Plug> after it is
-      -- still remapped, even in a noremap rhs (the e2e in test/e2e/nvim_guard_test.sh presses one).
-      rhs = ('<Cmd>lua require("kimoto.usage").hit(%q)<CR>'):format(name) .. rhs
+      -- An expr map that counts and returns the same keys: a count or a register typed before the map
+      -- still reaches them, and so does a <Plug> (the e2e in test/e2e/nvim_guard_test.sh presses both).
+      local keys = rhs
+      opts = vim.tbl_extend('force', opts, { expr = true, replace_keycodes = false })
+      rhs = function()
+        counter.hit(name)
+        return vim.api.nvim_replace_termcodes(keys, true, true, true)
+      end
     end
   end
   return set(mode, lhs, rhs, opts)
 end
 
 vim.api.nvim_create_autocmd({ 'FocusLost', 'VimLeavePre' }, { callback = function() counter.flush() end })
+-- Also every 5 minutes, for an editor killed without VimLeavePre (a closed tmux pane).
+vim.fn.timer_start(300000, function() counter.flush() end, { ['repeat'] = -1 })
 
 return { hit = counter.hit, flush = counter.flush }

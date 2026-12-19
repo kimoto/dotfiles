@@ -130,14 +130,15 @@ require('probe')
 vim.keymap.set('n', 'zq', function() end, { desc = 'Set outside the config' })
 vim.cmd('new | vnew')
 vim.cmd('normal zp')
+vim.cmd('vnew')
 local before = vim.fn.winnr()
-vim.cmd('exe "normal \\<C-l>"')
+vim.cmd('exe "normal 2\\<C-l>"')
 io.open(vim.env.HOME .. '/moved.txt', 'w'):write(before .. '>' .. vim.fn.winnr() .. ' ' .. (vim.g.probed or 0)):close()
 LUA
 HOME="$HOME_DIR" nvim --headless -u NONE --cmd "set rtp^=$XDG_CONFIG_HOME/nvim" -c "luafile $counted" -c 'qall!' \
   </dev/null >/dev/null 2>&1 || die "nvim exited non-zero with the map counter"
 moved=$(cat "$HOME_DIR/moved.txt")
-[ "$moved" = "1>2 1" ] || die "a counted map no longer does what it did (windows, <Plug>): $moved"
+[ "$moved" = "1>3 1" ] || die "a counted map no longer does what it did (a count, a <Plug>): $moved"
 grep -qxF "$(date +%F)	window-focus-right	1" "$XDG_STATE_HOME/nvim-usage/usage.tsv" ||
   die "the press was not counted: $(cat "$XDG_STATE_HOME/nvim-usage/usage.tsv" 2>&1)"
 grep -qxF "$(date +%F)	probe-plug	1" "$XDG_STATE_HOME/nvim-usage/usage.tsv" || die "the <Plug> map was not counted"

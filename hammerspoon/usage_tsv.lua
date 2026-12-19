@@ -12,8 +12,9 @@ end
 -- A description such as "Window: focus right" as a name, "window-focus-right"; nil when nothing is left.
 function M.slug(text)
    if type(text) ~= "string" then return nil end
-   local name = text:lower():gsub("[^a-z0-9]+", "-"):gsub("^-+", ""):gsub("-+$", ""):sub(1, 40):gsub("-+$", "")
+   local name = text:lower():gsub("[^a-z0-9]+", "-"):gsub("^-+", "")
    if name:match("^[0-9]") then name = "n" .. name end
+   name = name:sub(1, 40):gsub("-+$", "")
    return M.valid(name) and name or nil
 end
 
@@ -46,8 +47,13 @@ function M.new(opts)
       for _, name in ipairs(self.order) do all[name] = true end
       for name in pairs(all) do names[#names + 1] = name end
       table.sort(names)
-      local f = io.open(self.dir .. "/names", "w")
-      if f then f:write(table.concat(names, "\n"), "\n"); f:close() end
+      -- Written aside and renamed, so another process reading it never sees half a file.
+      local tmp = self.dir .. "/names." .. tostring(os.time()) .. "." .. tostring(math.random(1e9))
+      local f = io.open(tmp, "w")
+      if not f then return end
+      f:write(table.concat(names, "\n"), "\n")
+      f:close()
+      if not os.rename(tmp, self.dir .. "/names") then os.remove(tmp) end
    end
 
    function self.flush()
