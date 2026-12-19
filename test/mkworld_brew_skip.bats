@@ -84,3 +84,22 @@ run_mkworld() {
   [[ "${lines[${#lines[@]}-1]}" == "mkworld: reached platform" ]]
   ! grep -q '^bundle' "$BREW_LOG"
 }
+
+@test "--upgrade installs every Brewfile even when all are current and the cache trusts them" {
+  mkdir -p "$HOME/.cache/dotfiles"
+  : >"$HOME/.cache/dotfiles/brew_missing"
+  date +%s >"$HOME/.cache/dotfiles/last_brew_check"
+  run env -u CI PATH="$STUB:$BIN" CURRENT=0 "$REPO_ROOT/bin/mkworld.sh" --upgrade
+  [ "$status" -eq 0 ]
+  [[ "${lines[${#lines[@]}-1]}" == "mkworld: reached platform" ]]
+  grep -q 'bundle install --file=Brewfile.standard' "$BREW_LOG"
+  grep -q "bundle install --file=$REPO_ROOT/Brewfile.extra" "$BREW_LOG"
+  grep -q "bundle install --file=$REPO_ROOT/Brewfile.linux" "$BREW_LOG"
+}
+
+@test "an unknown argument is a usage error before anything runs" {
+  run env -u CI PATH="$STUB:$BIN" CURRENT=0 "$REPO_ROOT/bin/mkworld.sh" --no-such-flag
+  [ "$status" -eq 2 ]
+  [[ "$output" == *"usage: mkworld.sh [--upgrade]"* ]]
+  [ ! -e "$HOME/.bashrc" ]
+}
