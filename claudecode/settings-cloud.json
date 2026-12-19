@@ -67,6 +67,16 @@
         ]
       },
       {
+        "matcher": "^mcp__.*__send_later$",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "d=$(dirname \"$(dirname \"$(readlink -f ~/.claude/settings.json)\")\"); [ ! -x \"$d/bin/claude_send_later_gate.sh\" ] || \"$d/bin/claude_send_later_gate.sh\"; exit 0",
+            "timeout": 5
+          }
+        ]
+      },
+      {
         "matcher": "Bash|PowerShell|mcp__.*__create_pull_request",
         "hooks": [
           {
