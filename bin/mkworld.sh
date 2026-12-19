@@ -12,8 +12,22 @@
 # MKWORLD_CHECK=1 climbs without installing, linking or changing anything, and
 # names the phase this machine is already at: the question to ask of a machine
 # in use, where a real run would upgrade tools and ask for sudo.
+#
+# A run skips `brew bundle install` for a Brewfile that is already installed
+# and current, and trusts the shell startup check for that when it can. That
+# check leaves outdated homebrew/core formulae to the daily auto-upgrade agent,
+# so `--upgrade` is the way to bring everything up to date now: it runs
+# `brew bundle install` on every Brewfile, as every run once did.
 
 set -euo pipefail
+
+upgrade=0
+case "${1:-}" in
+    '') ;;
+    --upgrade) upgrade=1 ;;
+    *) echo "usage: mkworld.sh [--upgrade]" >&2; exit 2 ;;
+esac
+
 # Traced in CI, where the log is all anyone sees afterwards; on a person's
 # terminal the trace buries the one line that matters. MKWORLD_TRACE=1 opts in.
 if [ -n "${CI:-}" ] || [ "${MKWORLD_TRACE:-0}" = 1 ]; then
@@ -114,7 +128,7 @@ climb() {
     # below like any other install.
     load_brew
     local current=0
-    if [ "${SKIP_BREW:-0}" = "0" ] && command -v brew >/dev/null 2>&1 \
+    if [ "${SKIP_BREW:-0}" = "0" ] && [ "$upgrade" = 0 ] && command -v brew >/dev/null 2>&1 \
         && "$BASE_DIR/bin/brew_bundle_check.sh" --trusted; then
         brewfiles_trusted=1
         echo "mkworld: Brewfiles unchanged since the shell startup check found them satisfied"
@@ -122,7 +136,7 @@ climb() {
     if [ "${SKIP_BREW:-0}" = "0" ]; then
         if [ "$brewfiles_trusted" = 1 ]; then
             current=1
-        elif command -v brew >/dev/null 2>&1 && bundle_current Brewfile.standard; then
+        elif [ "$upgrade" = 0 ] && command -v brew >/dev/null 2>&1 && bundle_current Brewfile.standard; then
             current=1
         elif ! SKIP_BREWFILE_EXTRA=1 "$BASE_DIR/bin/setup_homebrew.sh"; then
             stop "Homebrew or Brewfile.standard failed to install"; return
@@ -187,7 +201,7 @@ brewfiles_trusted=0
 bundle_phase() {
     if [ "${SKIP_BREW:-0}" = "0" ] && [ "${SKIP_BREWFILE_EXTRA:-0}" != "1" ]; then
         [ "$brewfiles_trusted" = 0 ] || return 0
-        bundle_current "$1" && return 0
+        [ "$upgrade" = 1 ] || ! bundle_current "$1" || return 0
         if ! brew bundle install --file="$BASE_DIR/$1"; then
             stop "$1 failed to install"; return 1
         fi
