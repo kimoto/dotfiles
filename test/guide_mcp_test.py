@@ -55,7 +55,8 @@ class GuideMcpTest(unittest.TestCase):
     def setUp(self):
         Spoon.seen, Spoon.polls = [], 0
         self.http = HTTPServer(("127.0.0.1", 0), Spoon)
-        threading.Thread(target=self.http.serve_forever, daemon=True).start()
+        # shutdown() in tearDown waits out one poll; the default 0.5 s was most of this file's run time.
+        threading.Thread(target=self.http.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True).start()
         self.dir = tempfile.TemporaryDirectory()
         self.endpoint = os.path.join(self.dir.name, "endpoint")
         with open(self.endpoint, "w") as f:
