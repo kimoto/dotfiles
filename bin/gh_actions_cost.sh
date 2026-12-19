@@ -196,8 +196,9 @@ merge_jobs() {
     jobs=$(fetch_jobs "$1" "$since") || die "could not fetch jobs"
     jq -e 'type == "array" and all(.[]; has("run_id") and .run_id != null)' <<<"$jobs" >/dev/null ||
         die "job input must include run_id for every job"
-    jq -rn --argjson all "$jobs" '
-        [$all[].workflow] | unique as $workflows
+    # On stdin, not --argjson: a month of jobs passes the 128 KiB cap on one argument.
+    jq -r '. as $all
+        | [$all[].workflow] | unique as $workflows
         | [$workflows[] as $workflow
             | ([$all[] | select(.workflow == $workflow) | .run_id] | unique | length) as $runs
             | ([$all[] | select(.workflow == $workflow and .conclusion != "skipped")
@@ -211,7 +212,7 @@ merge_jobs() {
                merged: $merged, saved: ($now - $merged)}]
         | sort_by(-.saved)
         | ( ["runs", "billed now", "merged", "saved", "workflow"] | @tsv),
-          (.[] | [.runs, .now, .merged, .saved, .workflow] | @tsv)'
+          (.[] | [.runs, .now, .merged, .saved, .workflow] | @tsv)' <<<"$jobs"
 }
 
 breakdown() {

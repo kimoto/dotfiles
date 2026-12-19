@@ -157,6 +157,27 @@ EOF
     [[ "$output" == *$'2\t2\t2\t0\tCI'* ]]
 }
 
+@test "merge: a job that ran 0 seconds still bills a minute" {
+    cat >"$GH_ACTIONS_COST_JOBS_JSON" <<'EOF'
+[
+ {"run_id":1,"workflow":"CI","job":"one","started_at":"2030-04-01T00:00:00Z","completed_at":"2030-04-01T00:00:00Z"},
+ {"run_id":1,"workflow":"CI","job":"two","started_at":"2030-04-01T00:00:00Z","completed_at":"2030-04-01T00:00:00Z"}
+]
+EOF
+    run "$SCRIPT" merge someone/secret-app 2030-04-01
+    [ "$status" -eq 0 ]
+    [[ "$output" == *$'1\t2\t1\t1\tCI'* ]]
+}
+
+@test "merge: a month of jobs larger than one argument still prints a table" {
+    jq -cn '[range(1500) | {run_id: ., workflow: "CI", job: "test",
+        started_at: "2030-04-01T00:00:00Z", completed_at: "2030-04-01T00:00:30Z"}]' \
+        >"$GH_ACTIONS_COST_JOBS_JSON"
+    run "$SCRIPT" merge someone/secret-app 2030-04-01
+    [ "$status" -eq 0 ]
+    [[ "$output" == *$'1500\t1500\t1500\t0\tCI'* ]]
+}
+
 @test "merge: missing run_id exits 2" {
     echo '[{"workflow":"CI","job":"test","started_at":"2030-04-01T00:00:00Z","completed_at":"2030-04-01T00:00:30Z"}]' \
         >"$GH_ACTIONS_COST_JOBS_JSON"
