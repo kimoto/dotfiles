@@ -28,7 +28,7 @@ ignore rule would apply in every repo on the machine.
   (`project-` for a Claude Projects chat), so the slash menu says where it
   can run before its description is read; the rest carry no prefix.
   A skill holds steps, not the story of how they came about, and names no
-  person, repo or tool: a repo's `## Scouts` section supplies those.
+  particular person or repo: a repo's `## Scouts` section supplies those.
 - `agents/` — subagents, linked one by one as `~/.claude/agents/<name>.md`
   by the same rule as skills. One earns a file here when a separate context
   buys something a skill cannot: a narrower tool set. `untrusted-reader`
