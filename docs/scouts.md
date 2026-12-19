@@ -15,6 +15,15 @@ container that has not run `mise install` lacks `typos` and the schema
 checker; that red is the environment's, so note it on the default branch and
 compare.
 
+In a cloud container the system `ruff` can be older than the one `mise.toml`
+pins and flag imports the pinned one accepts; put `mise which ruff`'s directory
+first on `PATH` before calling that red the change's. Git 2.48 and later (CI)
+set `origin/HEAD` on fetch; the older git of a cloud container does not. A
+fixture that needs it absent must run `git remote set-head origin --delete`,
+or it passes there and fails in CI. A container has no
+Homebrew: build tmux from its release tarball (`libevent-dev`, `bison`) and
+pass it as `TMUX_BIN`.
+
 ## Proof that nothing changed
 
 `bin/behavior_snapshot.sh compare origin/main` prints every option, alias, key,
@@ -68,6 +77,9 @@ In a cloud container:
   socket name per run.
 - Never pass extra arguments to an `ln -sf` that names `/dev/null`: it once
   replaced `/dev/null`.
+- A local red/green must use CI's layout: CI's checkout is under `$HOME`, so
+  mise reads `~/.config/mise/config.toml` as a parent config.
+  `MISE_IGNORED_CONFIG_PATHS` hides it; `MISE_GLOBAL_CONFIG_FILE` does not.
 
 Per-test times for the inventory: `bats --timing test/`. Never run to time
 them: the bootstrap and install scripts (`mkworld.sh`, `mklink.sh`,
@@ -158,6 +170,9 @@ advancing when it does.
   Brewfiles are chosen, so the change could not be shown to be a no-op.
 - `setopt` and completion `zstyle` comments are rewritten to say the effect at
   the prompt, never deleted.
+- `[[ ]]` for `[ ]`: `[ ]` is the style of this repo.
+- A shared helper for `as_root` or for the e2e wait loops: a few lines each,
+  and each loop prints its own diagnosis on failure.
 
 ## Decided against: prune
 
@@ -167,6 +182,10 @@ advancing when it does.
   check it is them; nothing in the repo reads it, by design (#559).
 - Pending the owner: unused `Brewfile.extra` tools (#458). The toys (cowsay,
   figlet, fortune, lolcat) are gone; the rest wait on the shell history check.
+- Kept: the GNU coreutils (scripts call `timeout` and `sha256sum` unprefixed),
+  `.irbrc`, and DeepL on Windows (only the macOS cask went, #621).
+- The old hook name `install_claude_tmux_hooks.sh` strips is a migration step:
+  it goes only once every machine has rerun the installer.
 
 ## Decided against: features
 
@@ -180,6 +199,20 @@ advancing when it does.
 - A macOS CI e2e that drives the Hammerspoon popup with real keys (2026-10-28): the
   owner deferred it; whether the runner can grant Accessibility is untried, and
   `test/translate_menu.bats` covers the wiring.
+- Restoring monitor layouts keyed by monitor model (#399, reverted in #423):
+  desks with the same model take each other's layout.
+- A `fix` command that hands the last failed shell command to Claude: commands
+  are rarely typed by hand any more.
+- Switching from tmux and tpm to an agent multiplexer (herdr, tuios, cmux,
+  ccmux, dmux, claude-squad, taw, tmux-agent-sidebar, harp, coucou, Corgi,
+  ccfleet), or from sheldon to zflash.
+- Free LLM relays (freellmapi, free-claude-code and the like): third parties in
+  the path of every prompt.
+- Skill and subagent collections (mattpocock/skills, VoltAgent,
+  wshobson/agents, Superpowers, addyosmani/agent-skills and the like): the
+  rules here already say what they add, and they are not pinned.
+- The starship `claude_model` statusline: claude-hud already shows it.
+- Searching past sessions by content to resume one (#615).
 
 ## Decided against: tools
 
@@ -196,3 +229,11 @@ out until the reason changes.
 - betterleaks: secret scanning is settled on gitleaks.
 - rtk: no third-party tool goes in the path of agent commands.
 - mergiraf: see `Decided against: features` (#478).
+- git-cliff, dua-cli, tealdeer, yazi, proxelar, worktrunk, trivy: proposed and
+  closed; a tool that is only a Brewfile line or a standalone TUI stays out.
+- Editor-only language servers (bash-language-server, #585 reverted in #591):
+  shell is no longer written by hand, and lint already runs in lefthook and CI.
+- ty: its hits on the Python here were all type inference, no bug; ruff lints.
+- tombi, pinact, prek, semgrep, harper, dprint, vale, dysk, sesh, television:
+  taplo, ratchet, lefthook, ast-grep and typos already cover them, or they
+  overlap a tool here.
