@@ -53,33 +53,34 @@ function M.new(opts)
       local tmp = self.dir .. "/names." .. self.id
       local f = io.open(tmp, "w")
       if not f then return end
-      local wrote = f:write(table.concat(names, "\n"), "\n") and f:close()
+      local wrote = f:write(table.concat(names, "\n"), "\n")
+      wrote = f:close() and wrote
       if not (wrote and os.rename(tmp, self.dir .. "/names")) then os.remove(tmp) end
    end
 
    function self.flush()
       if self.pending == 0 then return end
       if self.mkdir then pcall(self.mkdir, self.dir) end
-      -- Kept for the next flush when the file cannot be opened, rather than dropped.
+      -- Kept for the next flush when the file cannot be opened. Once a write has begun they are dropped
+      -- whatever it did: written again, a part that did land would be counted twice.
       local f = io.open(self.dir .. "/usage.tsv", "a")
       if not f then return end
       local lines = {}
       for name, n in pairs(self.counts) do lines[#lines + 1] = self.today .. "\t" .. name .. "\t" .. n end
       table.sort(lines)
-      local wrote = f:write(table.concat(lines, "\n"), "\n") and f:close()
-      if not wrote then return end
       self.counts, self.pending = {}, 0
-      writeNames()
+      local wrote = f:write(table.concat(lines, "\n"), "\n")
+      if f:close() and wrote then writeNames() end
    end
 
    function self.hit(name)
       if not self.known[name] then return end
       local today = self.day()
-      -- A batch holds one day's uses: the day goes on every line it writes. One that could not be written
-      -- is dated by its own day still, so it is never put on the next one.
+      -- A batch holds one day's uses: the day goes on every line it writes. Uses of a day that could not
+      -- be written are dropped, never put on the next day.
       if today ~= self.today then
          self.flush()
-         if self.pending > 0 then return end
+         self.counts, self.pending = {}, 0
       end
       self.today = today
       self.counts[name] = (self.counts[name] or 0) + 1

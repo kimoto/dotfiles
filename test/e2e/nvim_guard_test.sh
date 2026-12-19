@@ -136,14 +136,16 @@ local before = vim.fn.winnr()
 vim.cmd('exe "normal 2\\<C-l>"')
 vim.api.nvim_buf_set_lines(0, 0, -1, false, { 'hello world' })
 vim.api.nvim_feedkeys(vim.api.nvim_replace_termcodes(' yiw', true, true, true), 'mx', false)
-vim.wait(50) -- the counts land on the next ticks of the event loop
-local seen = before .. '>' .. vim.fn.winnr() .. ' ' .. (vim.g.probed or 0) .. ' ' .. vim.fn.getreg('a')
+local esc = vim.fn.maparg('<Esc>', 'n', false, true).callback()
+local seen = before .. '>' .. vim.fn.winnr() .. ' ' .. (vim.g.probed or 0)
+seen = seen .. ' ' .. vim.fn.getreg('a') .. ' ' .. esc
 io.open(vim.env.HOME .. '/moved.txt', 'w'):write(seen):close()
 LUA
 HOME="$HOME_DIR" nvim --headless -u NONE --cmd "set rtp^=$XDG_CONFIG_HOME/nvim" -c "luafile $counted" -c 'qall!' \
   </dev/null >/dev/null 2>&1 || die "nvim exited non-zero with the map counter"
 moved=$(cat "$HOME_DIR/moved.txt")
-[ "$moved" = "1>3 1 hello" ] || die "a counted map no longer does what it did (a count, a <Plug>, an operator): $moved"
+[ "$moved" = "1>3 1 hello <Cmd>nohlsearch<CR>" ] ||
+  die "a counted map no longer does what it did (a count, a <Plug>, an operator, Esc's keys): $moved"
 grep -qxF "$(date +%F)	window-focus-right	1" "$XDG_STATE_HOME/nvim-usage/usage.tsv" ||
   die "the press was not counted: $(cat "$XDG_STATE_HOME/nvim-usage/usage.tsv" 2>&1)"
 grep -qxF "$(date +%F)	probe-plug	1" "$XDG_STATE_HOME/nvim-usage/usage.tsv" || die "the <Plug> map was not counted"

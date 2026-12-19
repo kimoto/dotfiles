@@ -56,6 +56,9 @@ local lost = U.new({ dir = dir .. "/missing", batch = 1, day = function() return
 local press = lost.wrap("press", function() end)
 press()
 eq("uses that cannot be written are kept", lost.pending, 1)
+today = "2026-12-21"
+press()
+eq("a new day drops the day that could not be written", lost.today .. " " .. lost.counts.press, "2026-12-21 1")
 
 if fails > 0 then os.exit(1) end
 print("ok")
