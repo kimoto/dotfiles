@@ -1,5 +1,5 @@
 #!/bin/sh
-# Claude Code PreToolUse hook (cloud sessions, matcher *__send_later): stops a
+# Claude Code PreToolUse hook (cloud sessions, matcher ^mcp__.*__send_later$): stops a
 # check-in scheduled more than an hour ahead from a session whose context is
 # already long, and points at a fresh session instead.
 #
@@ -22,6 +22,8 @@ set -u
 # below this a fresh session saves little.
 MAX_MINUTES="${CLAUDE_SEND_LATER_MAX_MINUTES:-60}"
 MIN_TOKENS="${CLAUDE_SEND_LATER_MIN_TOKENS:-150000}"
+# Sibling scripts sit next to the real file, not next to a link to it.
+here=$(dirname "$(readlink -f "$0")")
 
 command -v jq >/dev/null 2>&1 || exit 0
 payload=$(cat 2>/dev/null) || exit 0
@@ -46,7 +48,7 @@ case "$initiation" in own_followup|own_initiative) ;; *) exit 0 ;; esac
 # nothing when it cannot tell; part of a minute counts as a whole one. `at` is RFC 3339 or a local time with its zone in
 # brackets (2026-04-20T09:00:00[Asia/Tokyo]). A zone date does not know, or a
 # time with no zone or offset at all, would be read in this container's zone,
-# so it counts as unreadable. A time already past prints a negative
+# so it counts as unreadable. A time already past prints zero or a negative
 # number, which the caller's digits-only check lets through.
 minutes_ahead() {
   case "$delay" in ''|*[!0-9]*) ;; *) printf '%s\n' "$delay"; return ;; esac
@@ -66,11 +68,11 @@ minutes=$(minutes_ahead)
 case "$minutes" in ''|*[!0-9]*) exit 0 ;; esac
 [ "$minutes" -gt "$MAX_MINUTES" ] || exit 0
 
-used=$("$(dirname "$0")/claude_context_used.sh" "$transcript")
+used=$("$here/claude_context_used.sh" "$transcript")
 case "$used" in ''|*[!0-9]*) exit 0 ;; esac
 [ "$used" -ge "$MIN_TOKENS" ] || exit 0
 
-"$(dirname "$0")/claude_hook_report.sh" send_later_gate cold_wake "$session" >/dev/null 2>&1 || true
+"$here/claude_hook_report.sh" send_later_gate cold_wake "$session" >/dev/null 2>&1 || true
 reason=$(printf '%s' \
   "このセッションの文脈は $(( used / 1000 ))k トークンあり、${minutes} 分後に起こすとキャッシュが切れていて" \
   "文脈を丸ごと書き直す（1回 約\$1〜）。send_later ではなく、create_trigger の一回きり" \

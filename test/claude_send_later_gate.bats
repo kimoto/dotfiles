@@ -45,6 +45,11 @@ tzdata() {
   [ -f /usr/share/zoneinfo/Asia/Tokyo ] || skip "needs tzdata"
 }
 
+# Let through untouched: no decision printed, and no crash either.
+passed() {
+  [ "$status" -eq 0 ] && [ -z "$output" ]
+}
+
 denied() {
   [ "$status" -eq 0 ]
   printf '%s' "$output" | jq -e '.hookSpecificOutput.permissionDecision == "deny"' >/dev/null
@@ -62,29 +67,29 @@ denied() {
   turn 240000
   gate '{"delay_minutes":45,"initiation":"own_followup","message":"x"}'
   [ "$status" -eq 0 ]
-  [ -z "$output" ]
+  passed
 }
 
 @test "a short session passes" {
   turn 120000
   gate '{"delay_minutes":480,"initiation":"own_followup","message":"x"}'
   [ "$status" -eq 0 ]
-  [ -z "$output" ]
+  passed
 }
 
 @test "a check-in with no initiation passes" {
   turn 240000
   gate '{"delay_minutes":480,"message":"x"}'
   [ "$status" -eq 0 ]
-  [ -z "$output" ]
+  passed
 }
 
 @test "a check-in the person asked for passes" {
   turn 240000
   gate '{"delay_minutes":480,"initiation":"human_request","message":"x"}'
-  [ -z "$output" ]
+  passed
   gate '{"delay_minutes":480,"initiation":"human_schedule","message":"x"}'
-  [ -z "$output" ]
+  passed
 }
 
 @test "an at with a bracketed zone counts its distance" {
@@ -96,7 +101,7 @@ denied() {
   denied
   near=$(TZ=Asia/Tokyo date -d '+20 minutes' +%Y-%m-%dT%H:%M:00)
   gate "{\"at\":\"$near[Asia/Tokyo]\",\"initiation\":\"own_followup\",\"message\":\"x\"}"
-  [ -z "$output" ]
+  passed
 }
 
 @test "an RFC 3339 at counts its distance" {
@@ -116,7 +121,7 @@ denied() {
   denied
   bare=$(date -d '+3 hours' +%Y-%m-%dT%H:%M:00)
   gate "{\"at\":\"$bare\",\"initiation\":\"own_followup\",\"message\":\"x\"}"
-  [ -z "$output" ]
+  passed
 }
 
 @test "part of a minute past the hour counts as past it" {
@@ -130,10 +135,10 @@ denied() {
 @test "what it cannot read lets the call through" {
   turn 240000
   gate '{"at":"next tuesday-ish","initiation":"own_followup","message":"x"}'
-  [ -z "$output" ]
+  passed
   : >"$TRANSCRIPT"
   gate '{"delay_minutes":480,"initiation":"own_followup","message":"x"}'
-  [ -z "$output" ]
+  passed
 }
 
 @test "the cloud settings run it before send_later, under any server name" {
@@ -145,7 +150,7 @@ denied() {
 @test "exactly an hour ahead still passes; exactly 150K is long enough to stop" {
   turn 240000
   gate '{"delay_minutes":60,"initiation":"own_followup","message":"x"}'
-  [ -z "$output" ]
+  passed
   turn 150000
   gate '{"delay_minutes":61,"initiation":"own_followup","message":"x"}'
   denied
@@ -154,9 +159,9 @@ denied() {
 @test "the limits are configurable" {
   turn 240000
   CLAUDE_SEND_LATER_MAX_MINUTES=600 gate '{"delay_minutes":480,"initiation":"own_followup","message":"x"}'
-  [ -z "$output" ]
+  passed
   CLAUDE_SEND_LATER_MIN_TOKENS=300000 gate '{"delay_minutes":480,"initiation":"own_followup","message":"x"}'
-  [ -z "$output" ]
+  passed
 }
 
 @test "delay_minutes wins over at, and a time already past passes" {
@@ -164,10 +169,10 @@ denied() {
   turn 240000
   far=$(date -u -d '+5 hours' +%Y-%m-%dT%H:%M:00Z)
   gate "{\"delay_minutes\":10,\"at\":\"$far\",\"initiation\":\"own_followup\",\"message\":\"x\"}"
-  [ -z "$output" ]
+  passed
   past=$(date -u -d '-5 hours' +%Y-%m-%dT%H:%M:00Z)
   gate "{\"at\":\"$past\",\"initiation\":\"own_followup\",\"message\":\"x\"}"
-  [ -z "$output" ]
+  passed
 }
 
 @test "a zone date does not know is not read as UTC" {
@@ -175,7 +180,7 @@ denied() {
   turn 240000
   at=$(date -u -d '+3 hours' +%Y-%m-%dT%H:%M:00)
   gate "{\"at\":\"$at[Asia/Tokio]\",\"initiation\":\"own_followup\",\"message\":\"x\"}"
-  [ -z "$output" ]
+  passed
 }
 
 @test "only PreToolUse is judged" {
@@ -183,5 +188,5 @@ denied() {
   jq -cn --arg t "$TRANSCRIPT" '{hook_event_name:"PostToolUse", session_id:"s-1", transcript_path:$t,
     tool_input:{delay_minutes:480, initiation:"own_followup", message:"x"}}' >"$TMP/p.json"
   run sh -c "'$HANDLER' <'$TMP/p.json'"
-  [ -z "$output" ]
+  passed
 }
