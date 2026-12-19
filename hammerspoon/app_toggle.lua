@@ -48,11 +48,13 @@ end
 
 function M.setup()
    local nudge = require("nudge")
+   local track = require("usage_tsv").track
+   local hintShown = track("nudge-hint", function() end)
    local byBundle = {}
    for _, app in ipairs(M.APPS) do
       byBundle[app.bundleID] = app
       -- hs.hotkey.bind, not a remap that is switched off in the terminal, so it works from Ghostty too.
-      hs.hotkey.bind({ "ctrl" }, app.key, function()
+      hs.hotkey.bind({ "ctrl" }, app.key, track("app-toggle-" .. app.key, function()
          local front = hs.application.frontmostApplication()
          local frontID = front and front:bundleID()
          if M.action(frontID, front and front:mainWindow() ~= nil, app.bundleID) == "hide" then
@@ -64,7 +66,7 @@ function M.setup()
          if not hs.application.launchOrFocusByBundleID(app.bundleID) then
             hs.alert.show("App not found: " .. app.bundleID)
          end
-      end)
+      end))
    end
    -- A global: a local watcher would be garbage-collected and silently stop.
    appToggleWatcher = hs.application.watcher.new(function(_, event, appObj)
@@ -73,6 +75,7 @@ function M.setup()
       if not app or M.by_key(app.bundleID, appToggleHotkey, hs.timer.secondsSinceEpoch()) then return end
       if M.should_hint(app, nudge.count(M.nudge_id(app))) and nudge.slow(M.nudge_id(app), app.label) then
          logHint(app)
+         hintShown()
       end
    end)
    appToggleWatcher:start()

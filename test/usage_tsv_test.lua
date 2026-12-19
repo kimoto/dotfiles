@@ -1,0 +1,51 @@
+-- The counter in hammerspoon/usage_tsv.lua in plain Lua, no Hammerspoon or Neovim.
+-- Run from the repo root: luajit test/usage_tsv_test.lua DIR (test/usage_tsv.bats does).
+local U = dofile("hammerspoon/usage_tsv.lua")
+local dir = assert(arg[1], "usage: usage_tsv_test.lua DIR")
+local fails = 0
+local function eq(name, got, want)
+   if got ~= want then
+      fails = fails + 1
+      print("FAIL " .. name .. ": got " .. tostring(got) .. ", want " .. tostring(want))
+   end
+end
+local function read(path)
+   local f = io.open(path)
+   if not f then return nil end
+   local s = f:read("*a"); f:close(); return s
+end
+
+eq("slug: a description", U.slug("Window: focus right"), "window-focus-right")
+eq("slug: digits first", U.slug("1st buffer"), "n1st-buffer")
+eq("slug: nothing left", U.slug("!!"), nil)
+eq("slug: not text", U.slug(nil), nil)
+eq("slug: capped at 40", #U.slug(string.rep("ab ", 30)), 40)
+eq("valid: a plain name", U.valid("word-back"), true)
+eq("valid: a path", U.valid("/etc/passwd"), false)
+eq("valid: text with spaces", U.valid("rm -rf"), false)
+eq("valid: upper case", U.valid("Undo"), false)
+
+local today = "2026-12-19"
+local c = U.new({ dir = dir, batch = 3, day = function() return today end })
+local undo = c.wrap("undo", function(x) return x * 2 end)
+eq("wrap: returns what the function does", undo(21), 42)
+eq("wrap: a bad name is not counted", c.wrap("Bad Name", print), print)
+c.register("never-pressed")
+c.hit("not-registered")
+eq("below the batch nothing is written", read(dir .. "/usage.tsv"), nil)
+undo(1); undo(1)
+eq("the batch is written", read(dir .. "/usage.tsv"), "2026-12-19\tundo\t3\n")
+eq("names lists every counted name", read(dir .. "/names"), "never-pressed\nundo\n")
+undo(1)
+today = "2026-12-20"
+undo(1)
+eq("a new day writes the old day's uses first", read(dir .. "/usage.tsv"),
+   "2026-12-19\tundo\t3\n2026-12-19\tundo\t1\n")
+c.flush()
+eq("flush writes what is left", read(dir .. "/usage.tsv"),
+   "2026-12-19\tundo\t3\n2026-12-19\tundo\t1\n2026-12-20\tundo\t1\n")
+c.flush()
+eq("an empty flush writes nothing", select(2, read(dir .. "/usage.tsv"):gsub("\n", "")), 3)
+
+if fails > 0 then os.exit(1) end
+print("ok")

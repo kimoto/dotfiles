@@ -10,11 +10,22 @@ local function keyCode(key, modifiers)
    end
 end
 
+-- Feature use counts: which hotkeys and features get used, by name only (hammerspoon/usage_tsv.lua).
+-- A global, so each module can count its own; written every 5 minutes and on reload or quit.
+local usageDir = os.getenv("HOME") .. "/.local/state/hammerspoon-usage"
+featureUsage = require("usage_tsv").new({
+   dir = usageDir,
+   mkdir = function(dir) hs.fs.mkdir(dir:match("^(.*)/[^/]+$")); hs.fs.mkdir(dir) end,
+})
+featureUsageTimer = hs.timer.doEvery(300, featureUsage.flush)
+hs.shutdownCallback = featureUsage.flush
+
 -- Own registry of created hotkeys, so enable/disable doesn't rely on the
 -- undocumented internals of hs.hotkey.getHotkeys().
 local hotkeys = {}
 
-local function remapKey(modifiers, key, action)
+local function remapKey(modifiers, key, action, name)
+   action = featureUsage.wrap(name, action)
    table.insert(hotkeys, hs.hotkey.bind(modifiers, key, action, nil, action))
 end
 
@@ -33,10 +44,10 @@ end
 -- ===== Global Emacs-style remaps =====
 -- NOTE: keybindings below are documented in KEYBINDINGS.md (repo root) —
 -- update it when they change.
-remapKey({"alt"}, "b", keyCode("left", {"alt"}))
-remapKey({"alt"}, "f", keyCode("right", {"alt"}))
-remapKey({"ctrl"}, "w", keyCode("delete", {"alt"}))
-remapKey({"ctrl"}, "/", keyCode("z", {"cmd"}))
+remapKey({"alt"}, "b", keyCode("left", {"alt"}), "word-back")
+remapKey({"alt"}, "f", keyCode("right", {"alt"}), "word-forward")
+remapKey({"ctrl"}, "w", keyCode("delete", {"alt"}), "delete-word")
+remapKey({"ctrl"}, "/", keyCode("z", {"cmd"}), "undo")
 
 -- ===== App watcher =====
 local function handleGlobalAppEvent(name, event, _)

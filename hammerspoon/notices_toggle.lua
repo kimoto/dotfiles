@@ -32,6 +32,7 @@ local function setFlag(notices, on)
 end
 
 function M.setup()
+   local track = require("usage_tsv").track
    local notices = hs.loadSpoon("Notices")
    local plan = M.plan(hs.fs.attributes(flagPath(notices)) ~= nil, notices.bar ~= nil)
    if plan == "start" then
@@ -39,7 +40,8 @@ function M.setup()
       notices.menu = function(self)
          local items = menu(self)
          items[#items + 1] = { title = "-" }
-         items[#items + 1] = { title = "Notices を無効にする", fn = function() setFlag(self, false) end }
+         local off = track("notices-off", function() setFlag(self, false) end)
+         items[#items + 1] = { title = "Notices を無効にする", fn = off }
          return items
       end
       notices:start()
@@ -48,7 +50,7 @@ function M.setup()
       noticesOffBar = hs.menubar.new()
       noticesOffBar:setTitle("📅 off")
       noticesOffBar:setMenu({
-         { title = "Notices を有効にする（カレンダーの許可を聞きます）", fn = function() setFlag(notices, true) end },
+         { title = "Notices を有効にする（カレンダーの許可を聞きます）", fn = track("notices-on", function() setFlag(notices, true) end) },
       })
    end
 end

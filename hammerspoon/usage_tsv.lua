@@ -1,0 +1,84 @@
+-- Counts uses of named features in memory and appends them to a per-day count file in batches, the shape
+-- bin/tmux_usage_flush.sh writes ("<YYYY-MM-DD>\t<name>\t<count>"), so bin/usage_tsv_report.sh reads them all.
+-- Plain Lua for Hammerspoon and Neovim alike (config/nvim links here); a use costs no write and no process.
+-- Next to the counts goes `names`, every name that could have been counted, so the report can list the unused.
+local M = {}
+
+-- Names only, as tmux's: never a key's text, a path or anything typed.
+function M.valid(name)
+   return type(name) == "string" and #name <= 40 and name:match("^[a-z][a-z0-9-]*$") ~= nil
+end
+
+-- A description such as "Window: focus right" as a name, "window-focus-right"; nil when nothing is left.
+function M.slug(text)
+   if type(text) ~= "string" then return nil end
+   local name = text:lower():gsub("[^a-z0-9]+", "-"):gsub("^-+", ""):gsub("-+$", ""):sub(1, 40):gsub("-+$", "")
+   if name:match("^[0-9]") then name = "n" .. name end
+   return M.valid(name) and name or nil
+end
+
+-- opts.dir: where usage.tsv and names go. opts.mkdir(dir): makes it (vim.fn.mkdir, hs.fs.mkdir).
+-- opts.batch: uses held before a write (default 20). opts.day(): today as YYYY-MM-DD (tests).
+function M.new(opts)
+   local self = {
+      dir = opts.dir, mkdir = opts.mkdir, batch = opts.batch or 20,
+      day = opts.day or function() return os.date("%Y-%m-%d") end,
+      counts = {}, pending = 0, known = {}, order = {}, today = nil,
+   }
+
+   function self.register(name)
+      if M.valid(name) and not self.known[name] then
+         self.known[name] = true
+         self.order[#self.order + 1] = name
+      end
+      return M.valid(name)
+   end
+
+   function self.flush()
+      if self.pending == 0 then return end
+      if self.mkdir then pcall(self.mkdir, self.dir) end
+      local lines, names = {}, {}
+      for name, n in pairs(self.counts) do lines[#lines + 1] = self.today .. "\t" .. name .. "\t" .. n end
+      table.sort(lines)
+      self.counts, self.pending = {}, 0
+      local f = io.open(self.dir .. "/usage.tsv", "a")
+      if not f then return end
+      f:write(table.concat(lines, "\n"), "\n")
+      f:close()
+      for _, name in ipairs(self.order) do names[#names + 1] = name end
+      table.sort(names)
+      local g = io.open(self.dir .. "/names", "w")
+      if g then g:write(table.concat(names, "\n"), "\n"); g:close() end
+   end
+
+   function self.hit(name)
+      if not self.known[name] then return end
+      local today = self.day()
+      -- A batch holds one day's uses: the day goes on every line it writes.
+      if today ~= self.today then self.flush() end
+      self.today = today
+      self.counts[name] = (self.counts[name] or 0) + 1
+      self.pending = self.pending + 1
+      if self.pending >= self.batch then self.flush() end
+   end
+
+   -- fn, counted under name each time it runs; fn itself when the name is not one the file may hold.
+   function self.wrap(name, fn)
+      if not self.register(name) or type(fn) ~= "function" then return fn end
+      return function(...)
+         self.hit(name)
+         return fn(...)
+      end
+   end
+
+   return self
+end
+
+-- fn counted under name by the counter init.lua keeps in the global featureUsage; fn as it is where there
+-- is none (a test that loads one module alone).
+function M.track(name, fn)
+   local counter = rawget(_G, "featureUsage")
+   return counter and counter.wrap(name, fn) or fn
+end
+
+return M

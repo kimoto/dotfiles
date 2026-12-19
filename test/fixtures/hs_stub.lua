@@ -4,6 +4,9 @@
 -- it, and its message handler) are recorded in `stub`, and timers run when the
 -- test says. Everything else answers with an object that accepts any call.
 
+-- Hammerspoon puts its config dir on the module path; so does the stub.
+package.path = debug.getinfo(1, "S").source:match("^@(.*)/test/fixtures/") .. "/hammerspoon/?.lua;" .. package.path
+
 stub = { hotkeys = {}, tasks = {}, keystrokes = {}, choosers = {}, timers = {}, taps = {}, changeCount = 0,
          mouse = { x = 100, y = 100 }, leftDown = true, screen = { x = 0, y = 0, w = 1440, h = 900 },
          popups = {}, pasted = {}, written = {}, clipboard = "the copied text",

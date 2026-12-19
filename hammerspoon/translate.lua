@@ -903,26 +903,27 @@ local function whereSelected()
 end
 
 -- On release, not press, so the ⌘C sent does not land while D is still down.
-hs.hotkey.bind({ "ctrl", "cmd", "shift" }, "d", nil, translateSelection)
+local track = require("usage_tsv").track
+hs.hotkey.bind({ "ctrl", "cmd", "shift" }, "d", nil, track("translate", translateSelection))
 -- 清書 and 返信案 write in the user's voice from the style file; 清書 falls back
 -- to a plain one without it (translate.py's header).
-hs.hotkey.bind({ "ctrl", "cmd", "shift" }, "w", nil, function()
+hs.hotkey.bind({ "ctrl", "cmd", "shift" }, "w", nil, track("rewrite", function()
    local ready = prepare()
    local bundleID, role = whereSelected()
    copySelectionThen(function()
       local job = guessJob(bundleID, role, hs.pasteboard.getContents())
       run({ "--" .. job, "--clipboard" }, MODES[job], ready)
    end, ready)
-end)
+end))
 -- A summary only when asked for: a short text never gets one it did not want,
 -- and ⌃⌘⇧D stays as fast as a plain translation.
-hs.hotkey.bind({ "ctrl", "cmd", "shift" }, "s", nil, function()
+hs.hotkey.bind({ "ctrl", "cmd", "shift" }, "s", nil, track("summarize", function()
    local ready = prepare()
    copySelectionThen(function() run({ "--summarize", "--clipboard" }, MODES.summarize, ready) end, ready)
-end)
+end))
 -- screencapture runs as Hammerspoon's child and needs its permission; say so
 -- up front rather than after a selection that cannot come back with anything.
-hs.hotkey.bind({ "ctrl", "cmd", "shift" }, "l", function()
+hs.hotkey.bind({ "ctrl", "cmd", "shift" }, "l", track("translate-screen", function()
    if not hs.screenRecordingState() then
       openPopup(MODES.translate)
       setPopup("Hammerspoon に「画面収録」の許可がありません。\n"
@@ -931,4 +932,4 @@ hs.hotkey.bind({ "ctrl", "cmd", "shift" }, "l", function()
       return
    end
    run({ "--screen" })
-end)
+end))
