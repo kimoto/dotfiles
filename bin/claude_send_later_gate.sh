@@ -43,7 +43,7 @@ event=${1:-} session=${2:-} transcript=${3:-} initiation=${4:-} delay=${5:-} at=
 case "$initiation" in own_followup|own_initiative) ;; *) exit 0 ;; esac
 
 # minutes_ahead: prints how far ahead the check-in fires, in whole minutes, or
-# nothing when it cannot tell. `at` is RFC 3339 or a local time with its zone in
+# nothing when it cannot tell; part of a minute counts as a whole one. `at` is RFC 3339 or a local time with its zone in
 # brackets (2026-04-20T09:00:00[Asia/Tokyo]). A zone date does not know, or a
 # time with no zone or offset at all, would be read in this container's zone,
 # so it counts as unreadable. A time already past prints a negative
@@ -60,17 +60,17 @@ minutes_ahead() {
     *) return ;;
   esac
   case "${fire:-}" in ''|*[!0-9]*) return ;; esac
-  printf '%s\n' "$(( (fire - $(date +%s)) / 60 ))"
+  printf '%s\n' "$(( (fire - $(date +%s) + 59) / 60 ))"
 }
 minutes=$(minutes_ahead)
 case "$minutes" in ''|*[!0-9]*) exit 0 ;; esac
 [ "$minutes" -gt "$MAX_MINUTES" ] || exit 0
 
-used=$("${0%/*}/claude_context_used.sh" "$transcript")
+used=$("$(dirname "$0")/claude_context_used.sh" "$transcript")
 case "$used" in ''|*[!0-9]*) exit 0 ;; esac
 [ "$used" -ge "$MIN_TOKENS" ] || exit 0
 
-"${0%/*}/claude_hook_report.sh" send_later_gate cold_wake "$session" >/dev/null 2>&1 || true
+"$(dirname "$0")/claude_hook_report.sh" send_later_gate cold_wake "$session" >/dev/null 2>&1 || true
 reason=$(printf '%s' \
   "このセッションの文脈は $(( used / 1000 ))k トークンあり、${minutes} 分後に起こすとキャッシュが切れていて" \
   "文脈を丸ごと書き直す（1回 約\$1〜）。send_later ではなく、create_trigger の一回きり" \

@@ -39,7 +39,7 @@ case "$session_id" in
 esac
 [ -r "$transcript" ] || exit 0
 
-used=$("${0%/*}/claude_context_used.sh" "$transcript")
+used=$("$(dirname "$0")/claude_context_used.sh" "$transcript")
 case "$used" in ''|*[!0-9]*) exit 0 ;; esac
 
 level=0

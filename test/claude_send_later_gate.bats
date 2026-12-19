@@ -40,6 +40,11 @@ gnu_date() {
   date -d @0 +%s >/dev/null 2>&1 || skip "needs GNU date"
 }
 
+# A bracketed zone is read from tzdata, which the cloud image has; skip elsewhere.
+tzdata() {
+  [ -f /usr/share/zoneinfo/Asia/Tokyo ] || skip "needs tzdata"
+}
+
 denied() {
   [ "$status" -eq 0 ]
   printf '%s' "$output" | jq -e '.hookSpecificOutput.permissionDecision == "deny"' >/dev/null
@@ -83,6 +88,7 @@ denied() {
 }
 
 @test "an at with a bracketed zone counts its distance" {
+  tzdata
   gnu_date
   turn 240000
   at=$(TZ=Asia/Tokyo date -d '+1 day' +%Y-%m-%dT%H:%M:00)
@@ -103,6 +109,7 @@ denied() {
 
 @test "an at with a numeric offset counts; one with no zone at all passes" {
   gnu_date
+  tzdata
   turn 240000
   at=$(TZ=Asia/Tokyo date -d '+3 hours' +%Y-%m-%dT%H:%M:00+09:00)
   gate "{\"at\":\"$at\",\"initiation\":\"own_followup\",\"message\":\"x\"}"
@@ -110,6 +117,14 @@ denied() {
   bare=$(date -d '+3 hours' +%Y-%m-%dT%H:%M:00)
   gate "{\"at\":\"$bare\",\"initiation\":\"own_followup\",\"message\":\"x\"}"
   [ -z "$output" ]
+}
+
+@test "part of a minute past the hour counts as past it" {
+  gnu_date
+  turn 240000
+  at=$(date -u -d '+60 minutes 30 seconds' +%Y-%m-%dT%H:%M:%SZ)
+  gate "{\"at\":\"$at\",\"initiation\":\"own_followup\",\"message\":\"x\"}"
+  denied
 }
 
 @test "what it cannot read lets the call through" {
@@ -122,7 +137,7 @@ denied() {
 }
 
 @test "the cloud settings run it before send_later, under any server name" {
-  jq -e '.hooks.PreToolUse[] | select(.matcher == "mcp__.*__send_later")
+  jq -e '.hooks.PreToolUse[] | select(.matcher == "^mcp__.*__send_later$")
     | .hooks[].command | select(contains("claude_send_later_gate.sh"))' \
     "$REPO_ROOT/claudecode/settings-cloud.json" >/dev/null
 }

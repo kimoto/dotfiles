@@ -67,7 +67,7 @@
         ]
       },
       {
-        "matcher": "mcp__.*__send_later",
+        "matcher": "^mcp__.*__send_later$",
         "hooks": [
           {
             "type": "command",
