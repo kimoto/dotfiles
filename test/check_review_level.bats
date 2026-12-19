@@ -39,6 +39,19 @@ optional_body() {
   done
 }
 
+@test "a script an agent hook runs or sources is held like the hook" {
+  # A hook that hands its verdict to another script (the secret scan to the gitleaks hook, the
+  # privacy check to its commit-time verdict) is only as strict as that script.
+  optional_body
+  callees=$(grep -hoE '"\$(HERE|HOME/bin)/[a-z_]+\.sh"' "$REPO_ROOT"/bin/claude_*.sh |
+    grep -oE '[a-z_]+\.sh' | sort -u)
+  [[ "$callees" == *git_hook_gitleaks.sh* ]]
+  for f in $callees; do
+    run "$SCRIPT" "$BODY" <<<"bin/$f"
+    [ "$status" -eq 1 ] || { echo "not held: bin/$f"; false; }
+  done
+}
+
 @test "lists only the sensitive paths" {
   optional_body
   run "$SCRIPT" "$BODY" <<<$'README.md\nlefthook.yml'
