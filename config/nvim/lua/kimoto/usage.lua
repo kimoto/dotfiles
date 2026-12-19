@@ -5,6 +5,7 @@ local U = require('kimoto.usage_tsv')
 local counter = U.new({
   dir = (vim.env.XDG_STATE_HOME or (vim.env.HOME .. '/.local/state')) .. '/nvim-usage',
   mkdir = function(dir) vim.fn.mkdir(dir, 'p') end,
+  id = vim.fn.getpid(),
 })
 local config_dir = vim.fn.resolve(vim.fn.stdpath('config'))
 local set = vim.keymap.set
@@ -28,14 +29,10 @@ vim.keymap.set = function(mode, lhs, rhs, opts)
     if type(rhs) == 'function' then
       rhs = counter.wrap(name, rhs)
     elseif type(rhs) == 'string' and not opts.expr and counter.register(name) then
-      -- An expr map that counts and returns the same keys: a count or a register typed before the map
-      -- still reaches them, and so does a <Plug> (the e2e in test/e2e/nvim_guard_test.sh presses both).
-      local keys = rhs
-      opts = vim.tbl_extend('force', opts, { expr = true, replace_keycodes = false })
-      rhs = function()
-        counter.hit(name)
-        return vim.api.nvim_replace_termcodes(keys, true, true, true)
-      end
+      -- Counted after the keys, so a count or a register typed before the map still reaches them, and
+      -- :map still shows what the map does (the e2e in test/e2e/nvim_guard_test.sh presses a count and
+      -- a <Plug>). <Cmd> runs in any mode without leaving it.
+      rhs = rhs .. ('<Cmd>lua require("kimoto.usage").hit(%q)<CR>'):format(name)
     end
   end
   return set(mode, lhs, rhs, opts)

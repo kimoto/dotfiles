@@ -20,9 +20,10 @@ end
 
 -- opts.dir: where usage.tsv and names go. opts.mkdir(dir): makes it (vim.fn.mkdir, hs.fs.mkdir).
 -- opts.batch: uses held before a write (default 20). opts.day(): today as YYYY-MM-DD (tests).
+-- opts.id: this process's id, so two processes never write the same temporary file.
 function M.new(opts)
    local self = {
-      dir = opts.dir, mkdir = opts.mkdir, batch = opts.batch or 20,
+      dir = opts.dir, mkdir = opts.mkdir, batch = opts.batch or 20, id = tostring(opts.id or os.time()),
       day = opts.day or function() return os.date("%Y-%m-%d") end,
       counts = {}, pending = 0, known = {}, order = {}, today = nil,
    }
@@ -48,12 +49,12 @@ function M.new(opts)
       for name in pairs(all) do names[#names + 1] = name end
       table.sort(names)
       -- Written aside and renamed, so another process reading it never sees half a file.
-      local tmp = self.dir .. "/names." .. tostring(os.time()) .. "." .. tostring(math.random(1e9))
+      local tmp = self.dir .. "/names." .. self.id
       local f = io.open(tmp, "w")
       if not f then return end
-      f:write(table.concat(names, "\n"), "\n")
+      local wrote = f:write(table.concat(names, "\n"), "\n")
       f:close()
-      if not os.rename(tmp, self.dir .. "/names") then os.remove(tmp) end
+      if not (wrote and os.rename(tmp, self.dir .. "/names")) then os.remove(tmp) end
    end
 
    function self.flush()

@@ -15,6 +15,7 @@ end
 local usageDir = (os.getenv("XDG_STATE_HOME") or (os.getenv("HOME") .. "/.local/state")) .. "/hammerspoon-usage"
 featureUsage = require("usage_tsv").new({
    dir = usageDir,
+   id = hs.processInfo.processID,
    -- hs.fs.mkdir makes one level, so each parent first.
    mkdir = function(dir)
       local path = ""
