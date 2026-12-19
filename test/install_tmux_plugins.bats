@@ -83,7 +83,10 @@ setup() {
 }
 
 # A throwaway home holding the plugins. Copies this machine's installed
-# plugins when there are any, so the usual run clones nothing.
+# plugins when there are any, so the usual run clones nothing. Without them
+# (CI's pristine HOME) the first test clones once and keeps a copy for the
+# file: each clone is seconds of network, and the tests in a file run in
+# order, so the later ones find the copy.
 plugin_home() {
   command -v tmux >/dev/null 2>&1 || skip "tmux not installed"
   command -v git >/dev/null 2>&1 || skip "git not installed"
@@ -91,10 +94,14 @@ plugin_home() {
   mkdir -p "$home/.tmux"
   ln -s "$REPO_ROOT/.tmux.conf" "$home/.tmux.conf"
   ln -s "$REPO_ROOT/bin" "$home/bin"
+  cloned="$BATS_FILE_TMPDIR/plugins"
   if [ -d "$HOME/.tmux/plugins/tpm" ]; then
     cp -R "$HOME/.tmux/plugins" "$home/.tmux/plugins"
+  elif [ -d "$cloned/tpm" ]; then
+    cp -R "$cloned" "$home/.tmux/plugins"
   else
     install_in_plugin_home || skip "no installed plugins to copy, and cloning them failed"
+    cp -R "$home/.tmux/plugins" "$cloned"
   fi
 }
 
