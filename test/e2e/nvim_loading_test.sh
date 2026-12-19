@@ -157,7 +157,9 @@ silent echo "LSP_TS=".(luaeval("vim.lsp.config['ts_ls'] ~= nil")?"configured":"m
 silent echo "LSP_TS_ENABLED=".(luaeval("vim.lsp.is_enabled('ts_ls')")?"yes":"no")
 silent echo "COLORSCHEME=".(exists("g:colors_name")?g:colors_name:"none")
 silent echo "LUALINE=".(luaeval("package.loaded['lualine'] ~= nil")?"loaded":"missing")
-silent echo "YANKY_P=".(maparg("p","n")=~#"Yanky"?"mapped":"missing")
+" p is counted through a Lua callback (lua/kimoto/usage.lua), so its desc names it, not its rhs.
+silent echo "YANKY_P=".(!empty(maparg("<Plug>(YankyPutAfter)","n"))
+      \ && get(maparg("p","n",0,1),"desc","")=~#"yank ring"?"mapped":"missing")
 silent echo "WHICHKEY=".(exists(":WhichKey")?"loaded":"missing")
 silent echo "WHICHKEY_CFG=".(luaeval("package.loaded['kimoto/plugins/which_key'] ~= nil")?"loaded":"missing")
 silent echo "DESC_FF=".(get(maparg("<leader>ff","n",0,1),"desc","none"))

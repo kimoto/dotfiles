@@ -29,10 +29,16 @@ vim.keymap.set = function(mode, lhs, rhs, opts)
     if type(rhs) == 'function' then
       rhs = counter.wrap(name, rhs)
     elseif type(rhs) == 'string' and not opts.expr and counter.register(name) then
-      -- Counted after the keys, so a count or a register typed before the map still reaches them, and
-      -- :map still shows what the map does (the e2e in test/e2e/nvim_guard_test.sh presses a count and
-      -- a <Plug>). <Cmd> runs in any mode without leaving it.
-      rhs = rhs .. ('<Cmd>lua require("kimoto.usage").hit(%q)<CR>'):format(name)
+      -- An expr map that counts and returns the same keys: a count or a register typed before it, an
+      -- operator waiting for its motion and a <Plug> all work as before (the e2e in
+      -- test/e2e/nvim_guard_test.sh presses a count and a <Plug>). The count waits for the next tick, as
+      -- an expr map may not write files. :map shows a Lua callback; the desc still says what it does.
+      local keys = rhs:lower() == '<nop>' and '' or rhs
+      opts = vim.tbl_extend('force', opts, { expr = true })
+      rhs = function()
+        vim.schedule(function() counter.hit(name) end)
+        return keys
+      end
     end
   end
   return set(mode, lhs, rhs, opts)

@@ -23,7 +23,8 @@ end
 -- opts.id: this process's id, so two processes never write the same temporary file.
 function M.new(opts)
    local self = {
-      dir = opts.dir, mkdir = opts.mkdir, batch = opts.batch or 20, id = tostring(opts.id or os.time()),
+      dir = opts.dir, mkdir = opts.mkdir, batch = opts.batch or 20,
+      id = tostring(opts.id or tostring({}):match("0x%x+") or os.time()),
       day = opts.day or function() return os.date("%Y-%m-%d") end,
       counts = {}, pending = 0, known = {}, order = {}, today = nil,
    }
@@ -52,8 +53,7 @@ function M.new(opts)
       local tmp = self.dir .. "/names." .. self.id
       local f = io.open(tmp, "w")
       if not f then return end
-      local wrote = f:write(table.concat(names, "\n"), "\n")
-      f:close()
+      local wrote = f:write(table.concat(names, "\n"), "\n") and f:close()
       if not (wrote and os.rename(tmp, self.dir .. "/names")) then os.remove(tmp) end
    end
 
@@ -66,9 +66,9 @@ function M.new(opts)
       local lines = {}
       for name, n in pairs(self.counts) do lines[#lines + 1] = self.today .. "\t" .. name .. "\t" .. n end
       table.sort(lines)
+      local wrote = f:write(table.concat(lines, "\n"), "\n") and f:close()
+      if not wrote then return end
       self.counts, self.pending = {}, 0
-      f:write(table.concat(lines, "\n"), "\n")
-      f:close()
       writeNames()
    end
 
