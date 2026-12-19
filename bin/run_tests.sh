@@ -62,15 +62,17 @@ if [ -n "${RUN_TESTS_LIST:-}" ]; then
 fi
 
 # Files in parallel when there is more than one and GNU parallel is there for
-# bats to use: the whole suite drops from about a minute and a half to about
-# half a minute on four cores. Tests within one file stay in order; several
-# share a fixture across a file, and running them apart was slower anyway.
+# bats to use. Tests within one file stay in order; several share a fixture
+# across a file, and running them apart was slower anyway.
+# Two files per CPU: a test spends much of its time waiting on the git, jq
+# and fake tools it forks, so one per CPU left the cores about a quarter idle;
+# on four cores the whole suite went from about 96 s to about 80 s.
 # One file, or no GNU parallel (bats needs it for --jobs): one at a time.
 jobs=()
 if { [ "${#targets[@]}" -gt 1 ] || [ -d "${targets[0]}" ]; } &&
     command -v parallel >/dev/null 2>&1; then
     cpus=$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 1)
-    [ "$cpus" -gt 1 ] && jobs=(--jobs "$cpus" --no-parallelize-within-files)
+    [ "$cpus" -gt 1 ] && jobs=(--jobs "$((cpus * 2))" --no-parallelize-within-files)
 fi
 
 # ${jobs[@]+...}: macOS's bash 3.2 calls an empty array unbound under set -u.
