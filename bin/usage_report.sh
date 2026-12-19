@@ -12,9 +12,12 @@
 # at startup. Abbreviations are left out too: the history keeps what they
 # expand to, so `di` and a typed `git diff` look the same.
 #
-# Usage: usage_report.sh [--days N | --all]
-#   --days N  names last typed N or more days ago, or never (default 90)
-#   --all     every name with its last use
+# Usage: usage_report.sh [--days N | --all | --defined]
+#   --days N   names last typed N or more days ago, or never (default 90)
+#   --all      every name with its last use
+#   --defined  <alias|function>\t<name> for every name it would list, without
+#              reading the history (bin/usage_tsv_report.sh zsh lists the
+#              unused ones from it)
 # Output: <YYYY-MM-DD|never>\t<alias|function>\t<name>, oldest first, after a
 # line saying how far back the history goes — "never" means nothing before
 # that date.
@@ -30,14 +33,18 @@ read -r -a CONFIG <<<"${USAGE_REPORT_CONFIG:-$BASE_DIR/.zshrc $BASE_DIR/config/z
 NOW="${USAGE_REPORT_NOW:-$(date +%s)}"
 
 days=90
+defined=0
 case "${1:-}" in
     --all) days=-1 ;;
-    --days) days="${2:?usage: usage_report.sh [--days N | --all]}" ;;
+    --days) days="${2:?usage: usage_report.sh [--days N | --all | --defined]}" ;;
+    --defined) defined=1 ;;
     "") ;;
-    *) echo "usage: usage_report.sh [--days N | --all]" >&2; exit 2 ;;
+    *) echo "usage: usage_report.sh [--days N | --all | --defined]" >&2; exit 2 ;;
 esac
+inputs=("${CONFIG[@]}")
+[ "$defined" -eq 1 ] || inputs+=("$HISTORY")
 
-if [ ! -r "$HISTORY" ]; then
+if [ "$defined" -eq 0 ] && [ ! -r "$HISTORY" ]; then
     echo "usage_report: cannot read history: $HISTORY" >&2
     exit 1
 fi
@@ -47,7 +54,7 @@ export LC_ALL=C
 
 # macOS awk has no strftime, so dates are worked out from the epoch by hand.
 # They are UTC days: a use just after local midnight can land on the day before.
-awk -v now="$NOW" -v days="$days" '
+awk -v now="$NOW" -v days="$days" -v defined="$defined" '
     function ymd(ts,   z, era, doe, yoe, y, doy, mp, d, m) {
         z = int(ts / 86400) + 719468
         era = int(z / 146097); doe = z - era * 146097
@@ -102,16 +109,24 @@ awk -v now="$NOW" -v days="$days" '
         }
     }
 
+    function typed(name) {
+        if (name ~ /^(_|TRAP)/ || name in skip || name in startup) return 0
+        return name !~ /^(chpwd|precmd|preexec|periodic|zshaddhistory|zshexit)$/
+    }
+
     END {
+        if (defined) {
+            for (name in kind) if (typed(name)) print kind[name] "\t" name
+            exit
+        }
         if (oldest == "") { print "usage_report: no stamped entries (is extended_history on?)" > "/dev/stderr"; exit 1 }
         print "# history since " ymd(oldest)
         for (name in kind) {
-            if (name ~ /^(_|TRAP)/ || name in skip || name in startup) continue
-            if (name ~ /^(chpwd|precmd|preexec|periodic|zshaddhistory|zshexit)$/) continue
+            if (!typed(name)) continue
             if (name in last) {
                 if (days >= 0 && now - last[name] < days * 86400) continue
                 print ymd(last[name]) "\t" kind[name] "\t" name
             } else print "never\t" kind[name] "\t" name
         }
     }
-' ncfg="$((${#CONFIG[@]} + 1))" "${CONFIG[@]}" "$HISTORY" | sort -t "$(printf '\t')" -k1,1 -k3,3
+' ncfg="$((${#CONFIG[@]} + 1))" "${inputs[@]}" | sort -t "$(printf '\t')" -k1,1 -k3,3

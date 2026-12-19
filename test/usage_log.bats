@@ -18,6 +18,7 @@ setup() {
   export HOME="$WORK/home"
   mkdir -p "$HOME"
   LOG_DIR="$XDG_STATE_HOME/dotfiles/usage"
+  OWN_TSV="$XDG_STATE_HOME/zsh-usage/usage.tsv"
 }
 
 teardown() {
@@ -144,6 +145,38 @@ logged() {
   type_commands 'ls'
   [ "$status" -eq 0 ]
   [ ! -e "$LOG_DIR" ]
+  [ ! -e "$OWN_TSV" ]
+}
+
+@test "own-name counts keep only this repo's aliases, functions and bin scripts" {
+  unset DOTFILES_USAGE_LOG
+  printf 'mine() { :; }\n' >"$HOME/.zshrc.local"
+  type_commands 'll' 'echo hi | ll -a' 'mine' "$REPO_ROOT/bin/usage_counts.sh --days 3" \
+    'git status' 'mv secretfile b' 'nosuchcmd ll'
+  [ "$status" -eq 0 ]
+  local today
+  today=$(date +%F)
+  [ "$(sort "$OWN_TSV")" = "$(printf '%s\tll\t2\n%s\tmv\t1\n%s\tusage_counts.sh\t1' "$today" "$today" "$today")" ]
+  ! grep -qE 'echo|mine|git|secret|days|nosuchcmd' "$OWN_TSV"
+  [ ! -e "$LOG_DIR" ]
+}
+
+@test "own-name counts are written in batches, one day per batch" {
+  run zsh -f -c "
+    export ZDOTDIR='$REPO_ROOT' DOTFILES_NO_SYNC_CHECK=1 DOTFILES_NO_BREW_CHECK=1 DOTFILES_NO_MISE_CHECK=1
+    source '$REPO_ROOT/.zshrc' >/dev/null 2>&1
+    _usage_own_day=2000-01-01 _usage_own_counts=(ll 3) _usage_own_pending=3 _usage_own_since=\$EPOCHSECONDS
+    _usage_log_record ll
+    cat '$OWN_TSV'
+    for i in {1..18}; do _usage_log_record ll; done
+    [[ -e '$OWN_TSV' ]] && wc -l <'$OWN_TSV'
+    _usage_log_record ll
+    tail -n 1 '$OWN_TSV'
+  "
+  [ "$status" -eq 0 ]
+  [ "${lines[0]}" = "$(printf '2000-01-01\tll\t3')" ]
+  [ "${lines[1]// /}" = 1 ]
+  [ "${lines[2]}" = "$(printf '%s\tll\t20' "$(date +%F)")" ]
 }
 
 counts() {
@@ -218,4 +251,19 @@ write_day() {
   counts
   [ "$status" -eq 0 ]
   [ "$output" = "# no days logged since 2026-11-22" ]
+}
+
+@test "the zsh report sums own names and lists the ones never typed" {
+  mkdir -p "$WORK/bin" "$XDG_STATE_HOME/zsh-usage"
+  printf '#!/bin/sh\n' >"$WORK/bin/used.sh"
+  printf '#!/bin/sh\n' >"$WORK/bin/idle.sh"
+  printf 'data\n' >"$WORK/bin/lib.txt"
+  chmod +x "$WORK/bin/used.sh" "$WORK/bin/idle.sh"
+  printf "alias al='ls'\nfn() { :; }\n_hidden() { :; }\n" >"$WORK/zshrc"
+  local today
+  today=$(date +%F)
+  printf '%s\tal\t2\n%s\tused.sh\t1\n%s\tal\t1\n2000-01-01\tfn\t9\n' "$today" "$today" "$today" >"$OWN_TSV"
+  USAGE_REPORT_CONFIG="$WORK/zshrc" run "$REPO_ROOT/bin/usage_tsv_report.sh" zsh --conf "$WORK/bin"
+  [ "$status" -eq 0 ]
+  [ "$output" = "$(printf '3\tal\n1\tused.sh\n0\tfn\n0\tidle.sh')" ]
 }

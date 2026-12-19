@@ -1,13 +1,13 @@
 #!/usr/bin/env bats
 
-# Tests for bin/tmux_usage_flush.sh and bin/tmux_usage_report.sh, the counts
+# Tests for bin/tmux_usage_flush.sh and bin/usage_tsv_report.sh tmux, the counts
 # that tell which tmux features are used. If the flush drops or doubles names,
 # or the report hides unused ones, the weekly look improves the wrong thing.
 
 setup() {
   REPO_ROOT="$(cd "$BATS_TEST_DIRNAME/.." && pwd)"
   FLUSH="$REPO_ROOT/bin/tmux_usage_flush.sh"
-  REPORT="$REPO_ROOT/bin/tmux_usage_report.sh"
+  REPORT="$REPO_ROOT/bin/usage_tsv_report.sh"
   TMUX_USAGE_DIR="$(mktemp -d "${TMPDIR:-/tmp}/tmux_usage.XXXXXXXX")"
   export TMUX_USAGE_DIR
   TODAY="$(date +%F)"
@@ -42,13 +42,13 @@ teardown() {
     printf 'bind z set -sa @uses " zoom" \\; resize-pane -Z\n'
     printf 'bind y set -sa @uses " extrakto" \\; run-shell x\n'
   } >"$TMUX_USAGE_DIR/conf"
-  run "$REPORT" --days 7 --conf "$TMUX_USAGE_DIR/conf"
+  run "$REPORT" tmux --days 7 --conf "$TMUX_USAGE_DIR/conf"
   [ "$status" -eq 0 ]
   [ "$output" = "$(printf '5\tzoom\n1\thunk\n0\textrakto')" ]
 }
 
 @test "report says so when nothing has been recorded" {
-  run "$REPORT"
+  run "$REPORT" tmux
   [ "$status" -eq 1 ]
   [[ "$output" == *"no counts yet"* ]]
 }

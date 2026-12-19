@@ -1,0 +1,68 @@
+#!/bin/sh
+# Which counted features of a tool were used over the last days, and which were
+# never used: the input for deciding what to improve, move or drop.
+#
+# Usage: usage_tsv_report.sh TOOL [--days N] [--conf FILE]
+#   TOOL         tmux: bindings tagged `@uses " name"` in .tmux.conf
+#                zsh:  this repo's aliases and functions (usage_report.sh
+#                      --defined) and its bin/ scripts
+#   --days N     window, counting today (default 7)
+#   --conf FILE  where the counted names are read from: the tmux config
+#                (default ~/.tmux.conf), or for zsh a bin/ directory
+#                (default this repo's)
+# Reads $XDG_STATE_HOME/<TOOL>-usage/usage.tsv (default state dir
+# ~/.local/state; USAGE_TSV_DIR overrides the directory, for tests): the
+# "<YYYY-MM-DD>\t<name>\t<count>" lines bin/tmux_usage_flush.sh and the .zshrc
+# usage hook append.
+# Output: "<count>\t<name>" most used first, then "0\t<name>" for each counted
+# name with no use in the window. No file yet exits 1 with a message, so
+# "nothing recorded" is never read as "nothing used".
+set -eu
+export LC_ALL=C
+usage="usage: usage_tsv_report.sh tmux|zsh [--days N] [--conf FILE]"
+base_dir=$(cd "$(dirname "$0")/.." && pwd)
+tool=${1:-}
+case $tool in tmux | zsh) shift ;; *) echo "$usage" >&2; exit 2 ;; esac
+days=7
+conf=
+while [ "$#" -gt 0 ]; do
+  case $1 in --days | --conf) [ "$#" -ge 2 ] || { echo "$usage" >&2; exit 2; } ;; esac
+  case $1 in
+    --days) days=$2; shift 2 ;;
+    --conf) conf=$2; shift 2 ;;
+    *) echo "$usage" >&2; exit 2 ;;
+  esac
+done
+case $days in '' | *[!0-9]* | 0) echo "usage_tsv_report.sh: --days takes a number, 1 or more" >&2; exit 2 ;; esac
+env_dir=
+[ "$tool" = tmux ] && env_dir=${TMUX_USAGE_DIR:-}
+dir=${USAGE_TSV_DIR:-${env_dir:-${XDG_STATE_HOME:-$HOME/.local/state}/$tool-usage}}
+file=$dir/usage.tsv
+[ -f "$file" ] || { echo "usage_tsv_report.sh: no counts yet ($file)" >&2; exit 1; }
+
+# The names a use could have been counted under, one per line.
+counted() {
+  case $tool in
+    tmux)
+      grep -oE '@uses " [a-z][a-z0-9-]*"' "${conf:-$HOME/.tmux.conf}" 2>/dev/null | sed 's/^@uses " //; s/"$//' || true
+      ;;
+    zsh)
+      "$base_dir/bin/usage_report.sh" --defined | cut -f2
+      for f in "${conf:-$base_dir/bin}"/*; do
+        [ -f "$f" ] && [ -x "$f" ] && basename "$f"
+      done
+      ;;
+  esac
+}
+
+# The oldest day kept, as YYYY-MM-DD; BSD date (macOS) and GNU date spell it differently.
+since=$(date -v-"$((days - 1))"d +%F 2>/dev/null || date -d "-$((days - 1)) days" +%F)
+counted | sort -u | awk -F '\t' -v since="$since" '
+  FNR == NR { if ($1 >= since) n[$2] += $3; next }
+  !($1 in n) { zero[++z] = $1 }
+  END {
+    for (k in n) printf "%d\t%s\n", n[k], k | "sort -k1,1nr -k2,2"
+    close("sort -k1,1nr -k2,2")
+    for (i = 1; i <= z; i++) printf "0\t%s\n", zero[i]
+  }
+' "$file" -
