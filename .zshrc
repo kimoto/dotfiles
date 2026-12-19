@@ -768,7 +768,9 @@ _usage_log_record() {
     if [[ -n $dir ]]; then
       [[ $dir == $DOTFILES_ROOT/bin ]] && own+=($word)
     else
-      (( $+_usage_own_known[$word] )) || { _usage_is_own $word; _usage_own_known[$word]=$(( ! $? )) }
+      if (( ! $+_usage_own_known[$word] )); then
+        if _usage_is_own $word; then _usage_own_known[$word]=1; else _usage_own_known[$word]=0; fi
+      fi
       (( _usage_own_known[$word] )) && own+=($word)
     fi
     # An alias or function of the same name may take anything first.
