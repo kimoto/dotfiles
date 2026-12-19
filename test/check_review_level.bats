@@ -43,9 +43,15 @@ optional_body() {
   # A hook that hands its verdict to another script (the secret scan to the gitleaks hook, the
   # privacy check to its commit-time verdict) is only as strict as that script.
   optional_body
-  callees=$(grep -hoE '"\$(HERE|HOME/bin)/[a-z_]+\.sh"' "$REPO_ROOT"/bin/claude_*.sh |
-    grep -oE '[a-z_]+\.sh' | sort -u)
+  # Every call form the hooks use: "$HERE/x.sh", "${HERE}/x.sh", "${0%/*}/x.sh",
+  # "$HOME/bin/x.sh", and the name handed to git_config_hook_runs.
+  callees=$( {
+    grep -hoE '"\$(\{?HERE\}?|HOME/bin|\{0%/\*\})/[A-Za-z0-9_-]+\.sh"' "$REPO_ROOT"/bin/claude_*.sh
+    grep -hoE 'git_config_hook_runs [^ ]+ [A-Za-z0-9_-]+\.sh' "$REPO_ROOT"/bin/claude_*.sh
+  } | grep -oE '[A-Za-z0-9_-]+\.sh' | sort -u)
+  # Both hand-offs must be found, so a call form the grep misses fails here instead of passing.
   [[ "$callees" == *git_hook_gitleaks.sh* ]]
+  [[ "$callees" == *git_hook_claude_privacy.sh* ]]
   for f in $callees; do
     run "$SCRIPT" "$BODY" <<<"bin/$f"
     [ "$status" -eq 1 ] || { echo "not held: bin/$f"; false; }
