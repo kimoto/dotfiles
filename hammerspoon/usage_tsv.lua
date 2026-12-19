@@ -61,8 +61,8 @@ function M.new(opts)
    function self.flush()
       if next(self.counts) == nil then return end
       if self.mkdir then pcall(self.mkdir, self.dir) end
-      -- Kept when the file cannot be opened, and tried again after another batch rather than on every
-      -- use. Once a write has begun they are dropped whatever it did: written again, a part that did land
+      -- Kept when the file cannot be opened, and tried again at the next flush: after another batch, not
+      -- on every use. Once a write has begun they are dropped whatever it did: written again, a part that did land
       -- would be counted twice.
       local f = io.open(self.dir .. "/usage.tsv", "a")
       if not f then
@@ -73,10 +73,15 @@ function M.new(opts)
       for name, n in pairs(self.counts) do lines[#lines + 1] = self.today .. "\t" .. name .. "\t" .. n end
       table.sort(lines)
       self.counts, self.pending = {}, 0
-      -- After a write that failed, the file may end in half a line: start on a fresh one.
-      local wrote = f:write(self.torn and "\n" or "", table.concat(lines, "\n"), "\n")
+      -- A write that failed, in any process, may have left half a line: start on a fresh one.
+      local tail = io.open(self.dir .. "/usage.tsv", "r")
+      local fresh = ""
+      if tail then
+         if tail:seek("end", -1) and tail:read(1) ~= "\n" then fresh = "\n" end
+         tail:close()
+      end
+      local wrote = f:write(fresh, table.concat(lines, "\n"), "\n")
       wrote = f:close() and wrote
-      self.torn = not wrote
       if wrote then writeNames() end
    end
 

@@ -21,7 +21,7 @@ teardown() {
 
 @test "the report lists a counter's names never pressed" {
     mkdir -p "$WORK/nvim-usage"
-    printf '%s\twindow-focus-right\t2\n' "$(date +%F)" >"$WORK/nvim-usage/usage.tsv"
+    printf '%s\twindow-focus-right\t2\n%s\twindow-fo\n' "$(date +%F)" "$(date +%F)" >"$WORK/nvim-usage/usage.tsv"
     printf 'clear-search-highlight\nwindow-focus-right\n' >"$WORK/nvim-usage/names"
     XDG_STATE_HOME="$WORK" run bin/usage_tsv_report.sh nvim
     [ "$status" -eq 0 ]

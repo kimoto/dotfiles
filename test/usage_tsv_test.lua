@@ -56,9 +56,16 @@ local lost = U.new({ dir = dir .. "/missing", batch = 1, day = function() return
 local press = lost.wrap("press", function() end)
 press()
 eq("uses that cannot be written are kept", lost.counts.press, 1)
+eq("and are not tried again on the next use", lost.pending, 0)
 today = "2026-12-21"
 press()
 eq("a new day drops the day that could not be written", lost.today .. " " .. lost.counts.press, "2026-12-21 1")
+
+local torn = io.open(dir .. "/usage.tsv", "a"); torn:write("2026-12-21\tun"); torn:close()
+local after = U.new({ dir = dir, batch = 1, day = function() return "2026-12-21" end })
+after.wrap("undo", function() end)()
+eq("a line a failed write cut short does not swallow the next", read(dir .. "/usage.tsv"):sub(-32),
+   "2026-12-21\tun\n2026-12-21\tundo\t1\n")
 
 if fails > 0 then os.exit(1) end
 print("ok")
