@@ -74,3 +74,13 @@ run_mkworld() {
   grep -q 'bundle install --file=Brewfile.standard' "$BREW_LOG"
   grep -q "bundle install --file=$REPO_ROOT/Brewfile.extra" "$BREW_LOG"
 }
+
+@test "calls no brew bundle at all when the shell startup check already found every Brewfile satisfied" {
+  mkdir -p "$HOME/.cache/dotfiles"
+  : >"$HOME/.cache/dotfiles/brew_missing"
+  date +%s >"$HOME/.cache/dotfiles/last_brew_check"
+  run_mkworld 1
+  [ "$status" -eq 0 ]
+  [[ "${lines[${#lines[@]}-1]}" == "mkworld: reached platform" ]]
+  ! grep -q '^bundle' "$BREW_LOG"
+}

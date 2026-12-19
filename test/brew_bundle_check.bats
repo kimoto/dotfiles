@@ -274,3 +274,55 @@ STUBEOF
   [[ "$output" == *"missing or outdated packages in Brewfile.standard"* ]]
   [[ "$output" != *"auto-upgrade"* ]]
 }
+
+# A satisfied cache, checked just now.
+seed_satisfied_cache() {
+  mkdir -p "$CACHE"
+  : >"$CACHE/brew_missing"
+  date +%s >"$CACHE/last_brew_check"
+  # The Brewfiles were written before the check.
+  touch -d '1 hour ago' "$REPO"/Brewfile.* 2>/dev/null || touch -t "$(date -v-1H +%Y%m%d%H%M)" "$REPO"/Brewfile.*
+}
+
+@test "--trusted accepts a fresh satisfied cache, even with the reminder turned off" {
+  seed_satisfied_cache
+  DOTFILES_NO_BREW_CHECK=1 run "$SCRIPT" --trusted
+  [ "$status" -eq 0 ]
+  [ -z "$output" ]
+}
+
+@test "--trusted refuses a cache that names a bundle" {
+  seed_satisfied_cache
+  echo Brewfile.extra >"$CACHE/brew_missing"
+  run "$SCRIPT" --trusted
+  [ "$status" -eq 1 ]
+}
+
+@test "--trusted refuses a cache older than 24h" {
+  seed_satisfied_cache
+  echo "$(( $(date +%s) - 90000 ))" >"$CACHE/last_brew_check"
+  run "$SCRIPT" --trusted
+  [ "$status" -eq 1 ]
+}
+
+@test "--trusted refuses a cache older than a Brewfile" {
+  seed_satisfied_cache
+  echo "$(( $(date +%s) - 60 ))" >"$CACHE/last_brew_check"
+  touch "$REPO/Brewfile.extra"
+  run "$SCRIPT" --trusted
+  [ "$status" -eq 1 ]
+}
+
+@test "--trusted refuses when there is no brew" {
+  seed_satisfied_cache
+  PATH="/nonexistent" run "$SCRIPT" --trusted
+  [ "$status" -eq 1 ]
+}
+
+@test "--trusted refreshes nothing" {
+  seed_satisfied_cache
+  echo Brewfile.extra >"$CACHE/brew_missing"
+  BREW_CHECK_RC=0 run "$SCRIPT" --trusted
+  sleep 1
+  [ "$(cat "$CACHE/brew_missing")" = Brewfile.extra ]
+}

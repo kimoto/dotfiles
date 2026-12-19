@@ -114,8 +114,15 @@ climb() {
     # below like any other install.
     load_brew
     local current=0
+    if [ "${SKIP_BREW:-0}" = "0" ] && command -v brew >/dev/null 2>&1 \
+        && "$BASE_DIR/bin/brew_bundle_check.sh" --trusted; then
+        brewfiles_trusted=1
+        echo "mkworld: Brewfiles unchanged since the shell startup check found them satisfied"
+    fi
     if [ "${SKIP_BREW:-0}" = "0" ]; then
-        if command -v brew >/dev/null 2>&1 && bundle_current Brewfile.standard; then
+        if [ "$brewfiles_trusted" = 1 ]; then
+            current=1
+        elif command -v brew >/dev/null 2>&1 && bundle_current Brewfile.standard; then
             current=1
         elif ! SKIP_BREWFILE_EXTRA=1 "$BASE_DIR/bin/setup_homebrew.sh"; then
             stop "Homebrew or Brewfile.standard failed to install"; return
@@ -170,9 +177,16 @@ bundle_current() {
     fi
 }
 
+# Set when brew_bundle_check.sh's cached result says every Brewfile is
+# satisfied and nothing has changed since: no brew call can then find more.
+# That cache lets the daily auto-upgrade agent own outdated core formulae, so
+# such a formula waits for the agent instead of being upgraded here.
+brewfiles_trusted=0
+
 # Install (unless the caller did) and check one Brewfile; a miss ends the climb.
 bundle_phase() {
     if [ "${SKIP_BREW:-0}" = "0" ] && [ "${SKIP_BREWFILE_EXTRA:-0}" != "1" ]; then
+        [ "$brewfiles_trusted" = 0 ] || return 0
         bundle_current "$1" && return 0
         if ! brew bundle install --file="$BASE_DIR/$1"; then
             stop "$1 failed to install"; return 1
