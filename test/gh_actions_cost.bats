@@ -92,9 +92,9 @@ usage_items() {
 @test "breakdown: each job is billed rounded up to a whole minute" {
     cat >"$GH_ACTIONS_COST_JOBS_JSON" <<'EOF'
 [
- {"workflow":"CI","job":"lint","started_at":"2030-04-01T00:00:00Z","completed_at":"2030-04-01T00:00:05Z"},
- {"workflow":"CI","job":"lint","started_at":"2030-04-02T00:00:00Z","completed_at":"2030-04-02T00:00:05Z"},
- {"workflow":"CI","job":"test","started_at":"2030-04-01T00:00:00Z","completed_at":"2030-04-01T00:01:01Z"}
+ {"run_id":1,"workflow":"CI","job":"lint","started_at":"2030-04-01T00:00:00Z","completed_at":"2030-04-01T00:00:05Z"},
+ {"run_id":2,"workflow":"CI","job":"lint","started_at":"2030-04-02T00:00:00Z","completed_at":"2030-04-02T00:00:05Z"},
+ {"run_id":1,"workflow":"CI","job":"test","started_at":"2030-04-01T00:00:00Z","completed_at":"2030-04-01T00:01:01Z"}
 ]
 EOF
     run "$SCRIPT" breakdown someone/secret-app 2030-04-01
@@ -107,9 +107,9 @@ EOF
 @test "breakdown: a skipped job is not billed" {
     cat >"$GH_ACTIONS_COST_JOBS_JSON" <<'EOF'
 [
- {"workflow":"Pages","job":"rollback","conclusion":"skipped",
+ {"run_id":1,"workflow":"Pages","job":"rollback","conclusion":"skipped",
   "started_at":"2030-04-01T00:00:00Z","completed_at":"2030-04-01T00:00:00Z"},
- {"workflow":"CI","job":"test","conclusion":"success",
+ {"run_id":1,"workflow":"CI","job":"test","conclusion":"success",
   "started_at":"2030-04-01T00:00:00Z","completed_at":"2030-04-01T00:01:01Z"}
 ]
 EOF
@@ -117,6 +117,52 @@ EOF
     [ "$status" -eq 0 ]
     [[ "$output" == *$'2\t1\t49%\t1\tCI / test'* ]]
     [[ "$output" != *"rollback"* ]]
+}
+
+@test "merge: six 30-second jobs in one run bill as three serial minutes" {
+    local jobs=() i
+    for i in {1..6}; do
+        jobs+=("$(jq -cn --argjson i "$i" '{run_id:1,workflow:"CI",job:("job" + ($i|tostring)),
+            started_at:"2030-04-01T00:00:00Z",completed_at:"2030-04-01T00:00:30Z"}')")
+    done
+    printf '[%s]\n' "$(IFS=,; echo "${jobs[*]}")" >"$GH_ACTIONS_COST_JOBS_JSON"
+    run "$SCRIPT" merge someone/secret-app 2030-04-01
+    [ "$status" -eq 0 ]
+    [[ "$output" == *$'1\t6\t3\t3\tCI'* ]]
+}
+
+@test "merge: skipped jobs are excluded from both totals" {
+    cat >"$GH_ACTIONS_COST_JOBS_JSON" <<'EOF'
+[
+ {"run_id":1,"workflow":"CI","job":"run","conclusion":"success",
+  "started_at":"2030-04-01T00:00:00Z","completed_at":"2030-04-01T00:00:30Z"},
+ {"run_id":1,"workflow":"CI","job":"skip","conclusion":"skipped",
+  "started_at":"2030-04-01T00:00:00Z","completed_at":"2030-04-01T00:10:00Z"}
+]
+EOF
+    run "$SCRIPT" merge someone/secret-app 2030-04-01
+    [ "$status" -eq 0 ]
+    [[ "$output" == *$'1\t1\t1\t0\tCI'* ]]
+}
+
+@test "merge: distinct runs are rounded separately" {
+    cat >"$GH_ACTIONS_COST_JOBS_JSON" <<'EOF'
+[
+ {"run_id":1,"workflow":"CI","job":"one","started_at":"2030-04-01T00:00:00Z","completed_at":"2030-04-01T00:00:30Z"},
+ {"run_id":2,"workflow":"CI","job":"two","started_at":"2030-04-01T00:00:00Z","completed_at":"2030-04-01T00:00:30Z"}
+]
+EOF
+    run "$SCRIPT" merge someone/secret-app 2030-04-01
+    [ "$status" -eq 0 ]
+    [[ "$output" == *$'2\t2\t2\t0\tCI'* ]]
+}
+
+@test "merge: missing run_id exits 2" {
+    echo '[{"workflow":"CI","job":"test","started_at":"2030-04-01T00:00:00Z","completed_at":"2030-04-01T00:00:30Z"}]' \
+        >"$GH_ACTIONS_COST_JOBS_JSON"
+    run "$SCRIPT" merge someone/secret-app 2030-04-01
+    [ "$status" -eq 2 ]
+    [[ "$output" == *"must include run_id"* ]]
 }
 
 @test "no subcommand prints usage and exits 2" {

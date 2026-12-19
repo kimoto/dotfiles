@@ -5,6 +5,8 @@
 #   gh_actions_cost.sh forecast [OWNER]        month-end projection; exit 1 = warn
 #   gh_actions_cost.sh breakdown OWNER/REPO [SINCE]
 #                                              billed vs actual per workflow/job
+#   gh_actions_cost.sh merge OWNER/REPO [SINCE]
+#                                              billed minutes saved by merging jobs
 #
 # Public repos are free, so only private ones count. Private-repo jobs are
 # billed per job, each rounded UP to a whole minute: a 5-second job costs 1
@@ -171,7 +173,7 @@ check_api_budget() { # $1 owner/repo, $2 since
 
 # One API call per run, 8 at a time, after one list call per day. The
 # wait is the fetch itself; billing usage has no per-job breakdown to use instead.
-fetch_jobs() { # $1 owner/repo, $2 since → [{workflow, job, started_at, completed_at}]
+fetch_jobs() { # $1 owner/repo, $2 since → [{run_id, workflow, job, started_at, completed_at}]
     if [ -n "${GH_ACTIONS_COST_JOBS_JSON:-}" ]; then
         cat "$GH_ACTIONS_COST_JOBS_JSON"
         return
@@ -179,8 +181,37 @@ fetch_jobs() { # $1 owner/repo, $2 since → [{workflow, job, started_at, comple
     fetch_run_ids "$1" "$2" \
         | xargs -P 8 -I{} gh api "/repos/$1/actions/runs/{}/jobs?per_page=100" \
             --jq '.jobs[] | select(.started_at and .completed_at)
-                  | {workflow: .workflow_name, job: .name, conclusion, started_at, completed_at}' \
+                  | {run_id: .run_id, workflow: .workflow_name, job: .name,
+                     conclusion, started_at, completed_at}' \
         | jq -s .
+}
+
+merge_jobs() {
+    [ $# -ge 1 ] || usage
+    local since=${2:-$(today | cut -c1-8)01} jobs
+    [[ "$since" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]] || die "SINCE must be YYYY-MM-DD, got $since"
+    if [ -z "${GH_ACTIONS_COST_JOBS_JSON:-}" ]; then
+        check_api_budget "$1" "$since"
+    fi
+    jobs=$(fetch_jobs "$1" "$since") || die "could not fetch jobs"
+    jq -e 'type == "array" and all(.[]; has("run_id") and .run_id != null)' <<<"$jobs" >/dev/null ||
+        die "job input must include run_id for every job"
+    jq -rn --argjson all "$jobs" '
+        [$all[].workflow] | unique as $workflows
+        | [$workflows[] as $workflow
+            | ([$all[] | select(.workflow == $workflow) | .run_id] | unique | length) as $runs
+            | ([$all[] | select(.workflow == $workflow and .conclusion != "skipped")
+                | {run_id, s: ((.completed_at | fromdate) - (.started_at | fromdate))}]
+                | group_by(.run_id)
+                | map({seconds: ([.[].s] | add),
+                       billed: ([.[].s | ([1, ((. + 59) / 60 | floor)] | max)] | add)})) as $groups
+            | ([ $groups[].billed ] | add // 0) as $now
+            | ([ $groups[].seconds | ([1, ((. + 59) / 60 | floor)] | max) ] | add // 0) as $merged
+            | {workflow: $workflow, runs: $runs, now: $now,
+               merged: $merged, saved: ($now - $merged)}]
+        | sort_by(-.saved)
+        | ( ["runs", "billed now", "merged", "saved", "workflow"] | @tsv),
+          (.[] | [.runs, .now, .merged, .saved, .workflow] | @tsv)'
 }
 
 breakdown() {
@@ -207,5 +238,6 @@ breakdown() {
 case "${1:-}" in
     forecast) shift; forecast "$@" ;;
     breakdown) shift; breakdown "$@" ;;
+    merge) shift; merge_jobs "$@" ;;
     *) usage ;;
 esac
