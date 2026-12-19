@@ -6,23 +6,26 @@
 #   TOOL         tmux: bindings tagged `@uses " name"` in .tmux.conf
 #                zsh:  this repo's aliases and functions (usage_report.sh
 #                      --defined) and its bin/ scripts
+#                nvim, hammerspoon: the `names` file their counter
+#                      (hammerspoon/usage_tsv.lua) keeps beside the counts
 #   --days N     window, counting today (default 7)
 #   --conf FILE  where the counted names are read from: the tmux config
-#                (default ~/.tmux.conf), or for zsh a bin/ directory
-#                (default this repo's)
+#                (default ~/.tmux.conf), for zsh a bin/ directory
+#                (default this repo's), else a names file (default the one
+#                beside the counts)
 # Reads $XDG_STATE_HOME/<TOOL>-usage/usage.tsv (default state dir
 # ~/.local/state; USAGE_TSV_DIR overrides the directory, for tests): the
-# "<YYYY-MM-DD>\t<name>\t<count>" lines bin/tmux_usage_flush.sh and the .zshrc
-# usage hook append.
+# "<YYYY-MM-DD>\t<name>\t<count>" lines bin/tmux_usage_flush.sh, the .zshrc
+# usage hook and hammerspoon/usage_tsv.lua append.
 # Output: "<count>\t<name>" most used first, then "0\t<name>" for each counted
 # name with no use in the window. No file yet exits 1 with a message, so
 # "nothing recorded" is never read as "nothing used".
 set -eu
 export LC_ALL=C
-usage="usage: usage_tsv_report.sh tmux|zsh [--days N] [--conf FILE]"
+usage="usage: usage_tsv_report.sh tmux|zsh|nvim|hammerspoon [--days N] [--conf FILE]"
 base_dir=$(cd "$(dirname "$0")/.." && pwd)
 tool=${1:-}
-case $tool in tmux | zsh) shift ;; *) echo "$usage" >&2; exit 2 ;; esac
+case $tool in tmux | zsh | nvim | hammerspoon) shift ;; *) echo "$usage" >&2; exit 2 ;; esac
 days=7
 conf=
 while [ "$#" -gt 0 ]; do
@@ -52,13 +55,15 @@ counted() {
         [ -f "$f" ] && [ -x "$f" ] && basename "$f"
       done
       ;;
+    *) cat "${conf:-$dir/names}" 2>/dev/null || true ;;
   esac
 }
 
 # The oldest day kept, as YYYY-MM-DD; BSD date (macOS) and GNU date spell it differently.
 since=$(date -v-"$((days - 1))"d +%F 2>/dev/null || date -d "-$((days - 1)) days" +%F)
 counted | sort -u | awk -F '\t' -v since="$since" '
-  FNR == NR { if ($1 >= since) n[$2] += $3; next }
+  # A line a failed write cut short is skipped, not read as a name.
+  FILENAME != "-" { if (NF == 3 && $3 ~ /^[0-9]+$/ && $1 >= since) n[$2] += $3; next }
   !($1 in n) { zero[++z] = $1 }
   END {
     for (k in n) printf "%d\t%s\n", n[k], k | "sort -k1,1nr -k2,2"

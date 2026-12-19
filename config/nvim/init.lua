@@ -9,6 +9,9 @@ vim.g.mapleader = ' '
 -- slower (146ms against 106ms, median of 12).
 vim.loader.enable()
 
+-- Before any map: counts the maps set below (lua/kimoto/usage.lua).
+require('kimoto.usage')
+
 require('kimoto/basic_config')
 require('kimoto/setup_plugin')
 -- Dotted name: 'complete' calls back into it as require'kimoto.completion',

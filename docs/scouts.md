@@ -88,7 +88,10 @@ subcommand and option names, never a value. Neither output belongs in this
 public repo: it shows every tool a machine uses.
 How often each of this repo's own aliases, functions and `bin/` scripts is
 typed is counted on every machine, names only, and `bin/usage_tsv_report.sh zsh`
-lists them with the ones never typed (`tmux` does the same for tmux bindings).
+lists them with the ones never typed (`tmux` does the same for tmux bindings,
+`nvim` for Neovim maps by their `desc`, `hammerspoon` for its hotkeys and
+features). AeroSpace bindings are not counted: AeroSpace runs a binding with no
+hook of its own, so counting one would start a process on every press.
 
 Where Claude itself gets stopped (a permission refused, a hook that blocked a
 call, a failed tool) is counted by `bin/claude_stumbles.sh`, from the local

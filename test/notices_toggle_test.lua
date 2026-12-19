@@ -1,5 +1,7 @@
 -- The decision in hammerspoon/notices_toggle.lua in plain Lua, no Hammerspoon.
 -- Run from the repo root: luajit test/notices_toggle_test.lua (test/notices.bats does).
+-- Hammerspoon puts its config dir on the module path.
+package.path = "hammerspoon/?.lua;" .. package.path
 local O = dofile("hammerspoon/notices_toggle.lua")
 local fails = 0
 local function eq(name, got, want)
