@@ -83,8 +83,10 @@ ignore rule would apply in every repo on the machine.
   the cloud host ends an idle session's process after about 5, so the stock
   wait of nearly an hour never arrives, and the next wake rewrites the whole
   context into the cache instead. Compacting 300K takes about a minute, so 3
-  leaves room to finish. A week of sessions came out ahead by about $100 at
-  this setting with the 200K minimum (`CLAUDE_CODE_IDLE_COMPACT_MIN_TOKENS`);
-  below a minimum of about 150K it loses, so the two move together.
+  leaves room to finish. Priced against a week of sessions, this should come
+  out ahead by about $100 with the 200K minimum
+  (`CLAUDE_CODE_IDLE_COMPACT_MIN_TOKENS`), and lose below a minimum of about
+  150K, so the two move together. The variable name comes from the binary, not
+  the docs: no idle compactions in the transcripts means it does nothing.
 - `claude-hud/config.json` — claude-hud's look. `/claude-hud:configure` edits
   this file, not a copy.
