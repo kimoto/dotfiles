@@ -76,6 +76,15 @@ wait_for() {
   return 1
 }
 
+# A background job is forked before the script returns, so right after a run
+# it is either still running or has written its result. Run on a
+# fake_checkout copy, whose path no other test's script shares.
+spawned_nothing() {
+  # Not `! pgrep`: bash does not stop on a negated command that is not the last.
+  if pgrep -f -- "$SCRIPT" >/dev/null; then echo "a background job is running" >&2; false; fi
+  [ ! -f "$CACHE/mise_missing" ]
+}
+
 @test "warns once the background run has seen missing tools" {
   stub_mise 'go    1.27.1 (missing)  ~/.config/mise/config.toml  latest
 node  26.8.2 (missing)  ~/.config/mise/config.toml  latest'
@@ -182,19 +191,19 @@ EOF
 }
 
 @test "no mise on PATH is silent and spawns nothing" {
+  fake_checkout
   # Set on the run only: clobbering PATH takes rm away from teardown too.
   run env PATH="$STUB_DIR:/usr/bin:/bin" "$SCRIPT"
   [ "$status" -eq 0 ]
   [ -z "$output" ]
-  sleep 1
-  [ ! -f "$CACHE/mise_missing" ]
+  spawned_nothing
 }
 
 @test "DOTFILES_NO_MISE_CHECK short-circuits with no output" {
+  fake_checkout
   stub_mise 'go 1.27.1 (missing) config latest'
   DOTFILES_NO_MISE_CHECK=1 run "$SCRIPT"
   [ "$status" -eq 0 ]
   [ -z "$output" ]
-  sleep 1
-  [ ! -f "$CACHE/mise_missing" ]
+  spawned_nothing
 }
