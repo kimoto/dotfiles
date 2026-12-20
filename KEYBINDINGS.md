@@ -159,7 +159,7 @@ Mac: Ghostty. Windows: Windows Terminal. Same keys on both.
 ## Launcher
 
 Source:
-- Mac: Raycast, in-app; `hammerspoon/app_toggle.lua` for Ctrl+1..3 (give Raycast no Ctrl+1..3 hotkey, or it takes the key first and the key is not counted)
+- Mac: Raycast, in-app; `hammerspoon/quick_term.lua` for Caps Lock+X; `hammerspoon/app_toggle.lua` for Ctrl+1..3 (give Raycast no Ctrl+1..3 hotkey, or it takes the key first and the key is not counted)
 - Windows: PowerToys Command Palette and Advanced Paste, AutoHotkey (`windows/autohotkey/mac-keys.ahk`) for Ctrl+1..3, in-app
 
 | Key | Action |
@@ -174,6 +174,7 @@ Source:
 | Ctrl+. | Toggle Raycast Notes (Mac only) |
 | ⌃⌘+H | Search Chrome history (Mac only) |
 | Caps Lock | Hyper Key: ⌃⌥⇧⌘ (Mac only) |
+| Caps Lock+X | Open a small shell window right by the pointer, kept above other apps, with the clipboard typed in but not run when it is one line of up to 300 characters (Mac only); exit or ⌘W closes it |
 
 ---
 
