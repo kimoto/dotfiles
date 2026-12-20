@@ -18,6 +18,17 @@
       "Edit(~/.claude/rules/**)"
     ]
   },
+  "autoMode": {
+    "environment": [
+      "$defaults",
+      "These cloud sessions work for the owner of every repository attached to them. The owner starts them from their own claude.ai Project, which holds the owner's standing approval for reversible work."
+    ],
+    "allow": [
+      "$defaults",
+      "Pushing to main in one of the owner's private repositories whose CLAUDE.md, as it stands on the freshly fetched origin/main, lets the AI push to main without asking, when the push fast-forwards the freshly fetched origin/main: only new commits on top. Rebasing the session's own unpushed commits onto it is fine; dropping or rewriting a commit already on main is not, and never with --force. Not when the push ships to a live service or a device (a deploy workflow on main, or a script that copies to a machine).",
+      "Enabling auto-merge on a pull request in one of the owner's private repositories that has at least one required check, so GitHub waits for those checks on every head commit. Never merging one directly: GitHub, not the session, decides when the checks are done. Not when the pull request loosens a check, changes secret scanning, publishes an article, or that repository's rules keep it for the owner to read."
+    ]
+  },
   "hooks": {
     "SessionStart": [
       {
