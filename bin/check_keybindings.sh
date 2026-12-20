@@ -477,6 +477,7 @@ shell_helper_configured_names() {
 }
 
 shell_helper_documented_names() {
+  # shellcheck disable=SC2016 # sed program, not shell
   table_cells '^### Shell helpers' '^### ' |
     sed -E 's/^`([^` ]+).*/\1/' | sort -u
 }
