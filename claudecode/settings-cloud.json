@@ -86,6 +86,16 @@
             "timeout": 10
           }
         ]
+      },
+      {
+        "matcher": "mcp__hearthbot__post_message|mcp__hearthbot__request_decision|mcp__hearthbot__post_widget",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "d=$(dirname \"$(dirname \"$(readlink -f ~/.claude/settings.json)\")\"); [ ! -x \"$d/bin/claude_hand_ask.sh\" ] || \"$d/bin/claude_hand_ask.sh\"; exit 0",
+            "timeout": 5
+          }
+        ]
       }
     ],
     "PostToolUse": [
