@@ -18,6 +18,17 @@
       "Edit(~/.claude/rules/**)"
     ]
   },
+  "autoMode": {
+    "environment": [
+      "$defaults",
+      "These cloud sessions work for the owner of every repository attached to them. The owner starts them from their own claude.ai Project, which holds the owner's standing approval for reversible work."
+    ],
+    "allow": [
+      "$defaults",
+      "Pushing to main in one of the owner's private repositories whose own CLAUDE.md lets the AI push to main without asking, after git fetch shows the push removes nothing it did not mean to, and never with --force.",
+      "Merging, or enabling auto-merge on, a pull request in one of the owner's private repositories once its required checks are green, or, in a repository whose CLAUDE.md lets the AI push to main, once its checks run is green. Not when the pull request loosens a check, changes secret scanning, publishes an article, or that repository's rules keep it for the owner to read."
+    ]
+  },
   "hooks": {
     "SessionStart": [
       {
