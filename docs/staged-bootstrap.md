@@ -52,3 +52,13 @@ check and the bootstrap cannot come to disagree unseen.
 Steps that are not a phase (tpm plugins, the Claude Code hooks, mise, lefthook)
 run after the climb whenever their own tool is present, and only warn on
 failure.
+
+## Trying a bare machine by hand
+
+CI's `bare_ubuntu_bootstrap` job runs the README in a bare `ubuntu:24.04`.
+To try it in a cloud container: start `dockerd`, run the image with
+`--network host`, pass the proxy variables and the container's CA bundle in,
+and set `NO_PROXY=localhost`. Homebrew refuses root, so use a user with
+passwordless sudo, and run the installer under `script -qec` with
+`NONINTERACTIVE=1`, since there is no terminal. The README resets to `stable`,
+which can be a week behind `main`; test `main` on its own.
