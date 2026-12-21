@@ -45,16 +45,21 @@ optional_body() {
   optional_body
   # Every call form the hooks use: "$HERE/x.sh", "${HERE}/x.sh", "${0%/*}/x.sh",
   # "$HOME/bin/x.sh", and the name handed to git_config_hook_runs.
+  # A callee in a subdirectory ("$HERE/lib/x.sh") keeps its directory: bin/lib/x.sh, not bin/x.sh.
   callees=$( {
-    grep -hoE '"\$(\{?HERE\}?|HOME/bin|\{0%/\*\})/[A-Za-z0-9_-]+\.sh"' "$REPO_ROOT"/bin/claude_*.sh
-    grep -hoE 'git_config_hook_runs [^ ]+ [A-Za-z0-9_-]+\.sh' "$REPO_ROOT"/bin/claude_*.sh
-  } | grep -oE '[A-Za-z0-9_-]+\.sh' | sort -u)
+    grep -hoE '"\$(\{?HERE\}?|\{0%/\*\})/[A-Za-z0-9_/-]+\.sh"' "$REPO_ROOT"/bin/claude_*.sh |
+      sed -E 's#^"\$(\{?HERE\}?|\{0%/\*\})/##; s#"$##; s#^#bin/#'
+    grep -hoE '"\$HOME/bin/[A-Za-z0-9_/-]+\.sh"' "$REPO_ROOT"/bin/claude_*.sh |
+      sed -E 's#^"\$HOME/##; s#"$##'
+    grep -hoE 'git_config_hook_runs [^ ]+ [A-Za-z0-9_-]+\.sh' "$REPO_ROOT"/bin/claude_*.sh |
+      sed -E 's#^.* ([A-Za-z0-9_-]+\.sh)$#bin/\1#'
+  } | sort -u)
   # Both hand-offs must be found, so a call form the grep misses fails here instead of passing.
-  [[ "$callees" == *git_hook_gitleaks.sh* ]]
-  [[ "$callees" == *git_hook_claude_privacy.sh* ]]
+  [[ "$callees" == *bin/git_hook_gitleaks.sh* ]]
+  [[ "$callees" == *bin/git_hook_claude_privacy.sh* ]]
   for f in $callees; do
-    run "$SCRIPT" "$BODY" <<<"bin/$f"
-    [ "$status" -eq 1 ] || { echo "not held: bin/$f"; false; }
+    run "$SCRIPT" "$BODY" <<<"$f"
+    [ "$status" -eq 1 ] || { echo "not held: $f"; false; }
   done
 }
 
