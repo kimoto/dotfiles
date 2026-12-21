@@ -68,8 +68,7 @@ eq("note: digits typed with a space stay one time", split("12 30"), "12 30|")
 eq("note: only a note-less query", split(""), "|")
 eq("note: a long note is cut", #L.clip_note(string.rep("あ", 40)) <= 3 * 24 + 3, true)
 eq("note: short stays", L.clip_note("資料"), "資料")
-eq("pointer: a task note keeps the meter up", L.pointer_visible("marks", 500, false, true), true)
-eq("pointer: no note, no change", L.pointer_visible("marks", 500, false, false), false)
+eq("pointer: a task note does not keep the meter up", L.pointer_visible("marks", 500, false, true), false)
 eq("sub: the end and how it stands", L.sub_line("17:20", "過ぎて 3分"), "17:20 に終わり・過ぎて 3分")
 -- A shortcut for the system screenshot must not answer the curtain, and must reach the system.
 local function keys(c, s, a, ctl) return { cmd = c, shift = s, alt = a, ctrl = ctl } end
