@@ -848,7 +848,7 @@ function obj:pointerHint(now, deadline)
       self:log("hint", tostring(mark))
    end
    local note = self:taskNote()
-   if L.pointer_visible(self:pointerMode(), left, self.flashUntil ~= nil and now < self.flashUntil, note ~= nil) then
+   if L.pointer_visible(self:pointerMode(), left, self.flashUntil ~= nil and now < self.flashUntil) then
       self:drawMeter(left, note)
    else
       self:dropHint()
