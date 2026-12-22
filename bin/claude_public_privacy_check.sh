@@ -170,18 +170,20 @@ gh_write_targets() {
 }
 
 # gh_dirs_to <command> <cwd>: REPLY is the directory each gh call in it runs
-# in, one a line: read by git_subs_to, which follows cd, with each gh that starts
-# a command taken for a git subcommand of that name. GIT_SUBS_LOST as it sets it.
+# in, one a line: read by git_subs_to, which follows cd, with each gh but one
+# that cd goes to taken for a git subcommand of that name. GIT_SUBS_LOST as it
+# sets it.
 gh_dirs_to() {
-  local w d dirs="" as_git="" starts=1
+  local w d dirs="" as_git="" at=start
   local -a words=()
   read -ra words <<<"$1"
   for w in ${words[@]+"${words[@]}"}; do
     case $w in
-      ';' | '&' | '&&' | '|' | '|&' | '||' | '(' | ')' | '{' | '}' | ';;' | ';&' | ';;&') starts=1 ;;
+      ';' | '&' | '&&' | '|' | '|&' | '||' | '(' | ')' | '{' | '}' | ';;' | ';&' | ';;&') at=start ;;
+      cd | pushd | popd) [ "$at" != start ] || at=move ;;
+      gh) [ "$at" = move ] || as_git+=" git" ;;
       [A-Za-z_]*=*) ;;
-      gh) [ -z "$starts" ] || as_git+=" git"; starts="" ;;
-      *) starts="" ;;
+      *) [ "$at" = move ] || at="" ;;
     esac
     as_git+=" $w"
   done
@@ -328,18 +330,21 @@ pushed_tags() {
     [ -n "$proot" ] || continue
     git_push_tags_to "$rest" "$proot"
     tags=$REPLY
+    # A tag's name is published too, and a lightweight one has nothing else.
+    # shellcheck disable=SC2086 # one ref per line, and a ref has no space
+    [ -z "$tags" ] || git -C "$proot" for-each-ref --count=100 --sort=-creatordate --format='%(refname)' $tags
     ! follows_tags "$rest" "$proot" "$2" || tags=refs/tags/
     [ -n "$tags" ] || continue
     # shellcheck disable=SC2086 # one ref per line, and a ref has no space
-    git -C "$proot" for-each-ref --format='%(objectname)' $tags | (cd "$proot" && tag_messages)
+    git -C "$proot" for-each-ref --format='%(objectname)' $tags | (cd "$proot" && tag_messages 100)
   done <<<"$1"
   return 0
 }
 
-# section_file <file>: it under its name, when there is one to read.
+# section_file <file>: it under its name; 1 when there is none to read.
 section_file() {
   # shellcheck disable=SC2094 # the name is only a heading; nothing writes $1
-  [ ! -f "$1" ] || section "$(basename "$1")" <"$1"
+  [ -f "$1" ] && [ -r "$1" ] && section "$(basename "$1")" <"$1"
 }
 
 # any_public <targets>: one of those "owner repo" lines is public, or "? ?".
@@ -368,30 +373,75 @@ gh_public_writes_to() {
   done <<<"$calls"
 }
 
+# same_repo <checkout> <checkout>: they are one repo, or worktrees of one.
+same_repo() {
+  [ "$1" != "$2" ] || return 0
+  [ "$(repo_common_dir "$1")" = "$(repo_common_dir "$2")" ]
+}
+repo_common_dir() {
+  cd "$1" && cd "$(git rev-parse --git-common-dir)" && pwd -P
+}
+
+# text_files <option> <words> <dirs>: each file those words name with -F or
+# <option>, looked for in each directory. 1, and says so, for one that cannot be
+# read: its text would go out unreviewed. Not for stdin, or a file the command
+# writes itself, whose text is in the command where the command holds it.
+text_files() {
+  local raw f d found
+  while IFS= read -r raw; do
+    case $raw in '' | - | /dev/stdin) continue ;; esac
+    f=${raw//$'\x1f'/ } found=""
+    case $f in
+      /* | [A-Za-z]:[/\\]*) ! section_file "$f" || found=1 ;;
+      *)
+        while IFS= read -r d; do
+          ! section_file "$d/$f" || found=1
+        done < <(sort -u <<<"$3")
+        ;;
+    esac
+    if [ -z "$found" ] && ! cmd_writes "$raw"; then
+      echo "Not reviewed: $f, which this command publishes, could not be read. Write it in an earlier command." >&2
+      return 1
+    fi
+  done < <(grep -oE "(^|[[:space:]])($1|-F)[[:space:]=]+[^[:space:];&|]+" <<<"$2" |
+    sed -E "s/^[[:space:]]*($1|-F)[[:space:]=]+//")
+  return 0
+}
+
+# cmd_writes <name>: the command in collect sends output to a file of that name.
+cmd_writes() {
+  local w next=""
+  local -a words=()
+  read -ra words <<<"$cmd"
+  for w in ${words[@]+"${words[@]}"}; do
+    [ -z "$next" ] || [ "$w" != "$1" ] || return 0
+    case $w in
+      tee | *'>' | '>|') next=1 ;;
+      -a) ;;
+      *'>'*) [ "${w##*>}" != "$1" ] || return 0 ;;
+      *) next="" ;;
+    esac
+  done
+  return 1
+}
+
 # publish_text: in collect, the command and what its commit, pushes and gh
 # writes send, but for the tags' messages.
 publish_text() {
-  local f d
+  local d rest
   section_head "command"
   printf '%s\n' "$ran"
-  # The body a PR or issue reads from a file, looked for in the session's
-  # directory and in each one a gh runs in. Before what git publishes, whose
-  # size could push it past what the reviewer reads.
-  if [[ $gh_public == *--body-file* || $gh_public == *-F* ]]; then
-    while IFS= read -r f; do
-      f=${f//$'\x1f'/ }
-      case "$f" in
-        /* | [A-Za-z]:[/\\]*) section_file "$f" ;;
-        *)
-          while IFS= read -r d; do
-            section_file "$d/$f"
-          done < <(printf '%s\n' "${cwd:-.}" "$gh_dirs" | sort -u)
-          ;;
-      esac
-    done < <(grep -oE '(--body-file|-F)[[:space:]=]+[^[:space:];&|]+' <<<"$gh_public" |
-      sed -E 's/^(--body-file|-F)[[:space:]=]+//')
-  fi
+  # The body a PR, an issue or a release reads from a file, looked for in the
+  # session's directory and in each one a gh runs in. Before what git publishes,
+  # whose size could push it past what the reviewer reads. gh api's -F is a field.
+  text_files --body-file "$(grep -oE 'gh[[:space:]]+(pr|issue|release)[[:space:]][^;&|)]*' <<<"$gh_public")" \
+    "${cwd:-.}$SHELL_CMD_NL$gh_dirs" || return 1
   if [ -n "$commit" ]; then
+    git_subs_to "$cmd" "${cwd:-.}" commit
+    while IFS=$'\t' read -r _ d rest; do
+      [ "$d" = "$commit_dir" ] || [ "$(git -C "$d" rev-parse --show-toplevel 2>/dev/null)" = "$root" ] || continue
+      text_files --file "$rest" "$d" || return 1
+    done <<<"${GIT_SUBS%"$SHELL_CMD_NL"}"
     # Against HEAD, not only the index: `git add x && git commit` arrives as
     # one command, before x is staged.
     section_head "change to commit"
@@ -454,7 +504,7 @@ collect() {
     git_subs_to "$cmd" "${cwd:-.}" "$1"
     [ -n "$GIT_SUBS" ]
   }
-  local commit="" pushes="" gh=""
+  local commit="" commit_dir="" pushes="" gh=""
   ! has_git_sub commit || commit=1
   if shell_cmd_grep_q "${starts}gh[[:space:]]+(pr|issue|release|api)[[:space:]]" "$cmd" &&
     ! gh_reads_only "$cmd"; then
@@ -481,7 +531,8 @@ collect() {
 
   if [ -n "$commit" ]; then
     git_sub_dir_to "$cmd" "${cwd:-.}" commit
-    root=$(git -C "$REPLY" rev-parse --show-toplevel 2>/dev/null)
+    commit_dir=$REPLY
+    root=$(git -C "$commit_dir" rev-parse --show-toplevel 2>/dev/null)
     # In no repo it makes no commit, and hides no push after it.
     [ -n "$root" ] || commit=""
   fi
@@ -514,7 +565,7 @@ collect() {
     push_targets_to "$proot" "$r" "$pdir"
     any_public "$REPLY" || continue
     public_pushes+="$pkind"$'\x1c'"$proot"$'\x1c'"$r"$'\x1c'"$prest"$'\x1c'"$pdir"$'\n'
-    if [ -z "$proot" ] || [ "$proot" = "$root" ]; then pushed_public=1; fi
+    if [ -z "$proot" ] || [ -n "$commit" ] && same_repo "$proot" "$root"; then pushed_public=1; fi
   done <<<"$pushes"
   pushes=$public_pushes
   # A commit goes to its repo's origin, and where a push beside it sends it.

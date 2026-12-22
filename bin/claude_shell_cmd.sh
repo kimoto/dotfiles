@@ -606,7 +606,7 @@ walk_to() {
 # not known; a later move to an absolute path ends that.
 git_subs_to() {
   GIT_SUBS="" GIT_SUBS_LOST=""
-  local dir=$2 lost="" w t depth=0 piped="" cases="" i
+  local dir=$2 lost="" was_lost="" w t depth=0 piped="" cases="" i
   local re="^([A-Za-z_][A-Za-z0-9_]*=[^[:space:]]*[[:space:]]+)*"
   re+="git(${SHELL_CMD_GIT_OPTS})[[:space:]]+($3)([[:space:]]|\$)"
   # The pushd stack, and what each open ( saved of the shell outside it.
@@ -811,10 +811,12 @@ dir_move() {
     case $1 in
       --) shift; break ;;
       -n) only_stack=1; shift ;;
-      [+-]?*) lost=1; return 0 ;;
+      [+-]?*) lost=1 was_lost=1; return 0 ;;
       *) break ;;
     esac
   done
+  # The stack may hold a directory from before a move that was not read.
+  if [ -n "$was_lost" ] && { [ "$cmd" = popd ] || [ $# -eq 0 ] || [ -n "$only_stack" ]; }; then lost=1; fi
   case $cmd in
     pushd)
       if [ $# -eq 0 ]; then
@@ -840,7 +842,7 @@ dir_move() {
 # directory; lost, in git_subs_to, is set when it was not read or is not there.
 dir_move_lands() {
   if [ "$WALKED" = unread ] || [ ! -d "$1" ]; then
-    lost=1
+    lost=1 was_lost=1
   elif [ "$WALKED" = absolute ]; then
     lost=""
   fi

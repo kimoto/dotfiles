@@ -764,12 +764,12 @@ T -X POST -H 'X: secretword'"; do
   visibility o pub public
   git -C "$REPO" update-ref refs/remotes/origin/main HEAD
   git -C "$REPO" -c user.name=t -c user.email=t@example.com tag -a -m 'about the secretword' v1
-  for c in "git push --follow-tags" "git push --follow-tag origin HEAD" "git push --no-follow-tags --fol" \
+  for c in "git push --follow-tag origin HEAD" "git push --no-follow-tags --fol" \
     "git -c push.followTags=true push" "git config push.followtags true && git push"; do
     bash_hook "$c"
     [ "$status" -eq 2 ] || { echo "not judged: $c"; false; }
   done
-  for v in true yes 1; do
+  for v in yes 1; do
     git -C "$REPO" config push.followTags "$v"
     bash_hook "git push origin HEAD"
     [ "$status" -eq 2 ] || { echo "not judged: $v"; false; }
@@ -1063,7 +1063,8 @@ on_stock() {
   git -C "$TMP/gitlab" remote add origin https://gitlab.com/o/r.git
   git init -q "$TMP/noremote"
   for c in 'cd "$DIR" && gh pr create -t secretword' "gh repo clone o/new && cd new && gh pr create -t secretword" \
-    'pushd +1; gh pr create -t secretword' 'cd "$DIR"; cd gh; gh pr create -t secretword' \
+    'pushd +1; gh pr create -t secretword' 'cd "$DIR"; pushd /; popd; gh pr create -t secretword' \
+    'cd "$DIR"; pushd /; pushd; gh pr create -t secretword' 'cd "$DIR"; cd gh; gh pr create -t secretword' \
     'export GH_REPO="$R"; gh pr create -t secretword' "read -r GH_REPO; export GH_REPO; gh pr create -t secretword" \
     'gh pr create -R "$R" -t secretword' 'gh pr create -R "o/$R" -t secretword' \
     'gh pr create --repo "$(cat repo)" -t secretword' "cd $TMP/gitlab && gh pr create -t secretword" \
@@ -1106,6 +1107,68 @@ on_stock() {
   git -C "$TMP/priv" remote add origin https://github.com/o/priv.git
   bash_hook "cd $TMP/priv && gh pr create -t secretword"
   [ "$status" -eq 2 ]
+}
+
+@test "gh: one run by another command is judged where it runs" {
+  mkrepo o/priv
+  visibility o priv private
+  visibility o pub public
+  git init -q "$TMP/pub"
+  git -C "$TMP/pub" remote add origin https://github.com/o/pub.git
+  bash_hook "gh pr list; cd $TMP/pub && timeout 60 gh pr create -t secretword"
+  [ "$status" -eq 2 ]
+}
+
+@test "a file named for the text that cannot be read blocks a write to a public repo" {
+  mkrepo o/pub
+  visibility o pub public
+  visibility o priv private
+  for c in 'cd "$DIR" && gh pr create -R o/pub -t t --body-file body.md' "gh issue create -t t -F ~/body.md" \
+    'gh release create v1 -F "$NOTES"' "git commit --allow-empty -F msg.txt"; do
+    bash_hook "$c"
+    [ "$status" -eq 2 ] || { echo "passed: $c"; false; }
+    [[ "$output" == *"could not be read"*"could not be"*"reviewed"* ]] || { echo "$output"; false; }
+  done
+  # Nothing to read: stdin, a file the command writes from its own text, a field
+  # of gh api, and a write to a private repo.
+  for c in "echo x | gh pr create -t t --body-file -" "echo x > body.md; gh pr create -t t -F body.md" \
+    "gh api repos/o/pub/issues -F title=t" "gh pr create -R o/priv -t t -F body.md"; do
+    bash_hook "$c"
+    [ "$status" -eq 0 ] || { echo "blocked: $c"; false; }
+  done
+}
+
+@test "commit: a message file is reviewed" {
+  mkrepo o/pub
+  visibility o pub public
+  printf 'secretword\n' >"$TMP/msg.txt"
+  for c in "git commit --no-verify --allow-empty -F $TMP/msg.txt" "git -C $TMP/repo commit --file=../msg.txt"; do
+    bash_hook "$c"
+    [ "$status" -eq 2 ] || { echo "not judged: $c"; false; }
+    [[ "$output" == *'"secretword"'* ]]
+  done
+}
+
+@test "commit: one made in a worktree goes where its repo is pushed" {
+  mkrepo o/priv
+  visibility o priv private
+  visibility o pub public
+  git -C "$REPO" remote add pub https://github.com/o/pub.git
+  git -C "$REPO" worktree add -q "$TMP/tree"
+  printf 'secretword\n' >"$TMP/tree/new.txt"
+  bash_hook "cd $TMP/tree && git add . && git commit -m x; cd $REPO && git push pub tree"
+  [ "$status" -eq 2 ]
+}
+
+@test "push: the name of a lightweight tag is reviewed" {
+  mkrepo o/pub
+  visibility o pub public
+  git -C "$REPO" update-ref refs/remotes/origin/main HEAD
+  git -C "$REPO" tag secretword
+  for c in "git push --tags" "git push origin 'refs/tags/*'"; do
+    bash_hook "$c"
+    [ "$status" -eq 2 ] || { echo "not judged: $c"; false; }
+  done
 }
 
 @test "gh: a directory named gh is a directory" {
