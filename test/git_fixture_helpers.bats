@@ -105,7 +105,11 @@ teardown() {
   missing=""
   for f in test/*.bats; do
     grep -qE '(^|[^[:alnum:]_-])git ' "$f" || continue
-    grep -q 'isolate_git_env' "$f" || missing="$missing $f"
+    # A setup shared by several files is sourced from test/, so it counts as the file's own.
+    # shellcheck disable=SC2016 # the variable's name as the file spells it
+    shared="$(sed -n 's|^\. "$BATS_TEST_DIRNAME/\([^"]*\)"$|test/\1|p' "$f")"
+    # shellcheck disable=SC2086 # none, or several, file names
+    grep -q '^ *isolate_git_env' "$f" $shared || missing="$missing $f"
   done
   [ -z "$missing" ] || echo "not isolated:$missing"
   [ -z "$missing" ]
