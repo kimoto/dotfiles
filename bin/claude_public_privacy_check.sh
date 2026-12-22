@@ -309,51 +309,78 @@ pushed_tags() {
   return 0
 }
 
+# section_file <file>: it under its name, when there is one to read.
+section_file() {
+  # shellcheck disable=SC2094 # the name is only a heading; nothing writes $1
+  [ ! -f "$1" ] || section "$(basename "$1")" <"$1"
+}
+
+# any_public <targets>: one of those "owner repo" lines is public, or "? ?".
+any_public() {
+  local owner repo
+  while read -r owner repo; do
+    [ "$owner" != '?' ] || return 0
+    [ -z "$repo" ] || ! is_public "$owner" "$repo" || return 0
+  done <<<"$1"
+  return 1
+}
+
+# gh_public_writes_to <command> <cwd>: in collect, gh_public is each gh call that
+# writes to a public repo, one a line, or the whole command where its calls cannot
+# be told apart; gh_dirs is where they run.
+gh_public_writes_to() {
+  local default call calls
+  gh_dirs_to "$1" "$2"
+  gh_dirs=$REPLY
+  default=$(gh_default_targets "$2" "$gh_dirs")
+  gh_calls_to "$1"
+  calls=$GH_CALLS
+  [ "$GH_CALLS_N" -eq "$GH_WORDS" ] || calls=$1
+  while IFS= read -r call; do
+    ! any_public "$(gh_write_targets "$call" "$default")" || gh_public+=$call$'\n'
+  done <<<"$calls"
+}
+
 # publish_text: in collect, the command and what its commit, pushes and gh
 # writes send, but for the tags' messages.
 publish_text() {
   local f d
   section_head "command"
   printf '%s\n' "$ran"
-  if [ -n "$gh" ]; then
-    # The body a PR or issue reads from a file, looked for in the session's
-    # directory and in each one a gh runs in. Before what git publishes, whose
-    # size could push it past what the reviewer reads.
+  # The body a PR or issue reads from a file, looked for in the session's
+  # directory and in each one a gh runs in. Before what git publishes, whose
+  # size could push it past what the reviewer reads.
+  if [[ $gh_public == *--body-file* || $gh_public == *-F* ]]; then
     while IFS= read -r f; do
       f=${f//$'\x1f'/ }
-      while IFS= read -r d; do
-        case "$f" in /* | [A-Za-z]:[/\\]*) d="" ;; *) d+=/ ;; esac
-        # shellcheck disable=SC2094 # the name is only a heading; nothing writes $f
-        if [ -f "$d$f" ]; then section "$(basename "$f")" <"$d$f"; fi
-        [ -n "$d" ] || break
-      done < <(printf '%s\n' "${cwd:-.}" "$gh_dirs" | sort -u)
-    done < <([[ $cmd == *--body-file* || $cmd == *-F* ]] || exit 0
-      grep -oE '(--body-file|-F)[[:space:]=]+[^[:space:];&|]+' <<<"$cmd" |
+      case "$f" in
+        /* | [A-Za-z]:[/\\]*) section_file "$f" ;;
+        *)
+          while IFS= read -r d; do
+            section_file "$d/$f"
+          done < <(printf '%s\n' "${cwd:-.}" "$gh_dirs" | sort -u)
+          ;;
+      esac
+    done < <(grep -oE '(--body-file|-F)[[:space:]=]+[^[:space:];&|]+' <<<"$gh_public" |
       sed -E 's/^(--body-file|-F)[[:space:]=]+//')
   fi
-  case "$kind" in
-    commit)
-      # Against HEAD, not only the index: `git add x && git commit` arrives as
-      # one command, before x is staged.
-      section_head "change to commit"
-      git -C "$root" diff --no-color --no-ext-diff HEAD 2>/dev/null | grep '^[+@]'
-      section_head "untracked files"
-      (cd "$root" && git ls-files -z --others --exclude-standard | xargs -0 -r head -c 20000 2>/dev/null)
-      # A commit and a push in one command: the push carries what is already
-      # committed, too.
-      pushed_text "$pushes"
-      ;;
-    push)
-      pushed_text "$pushes"
-      ;;
-  esac
+  if [ -n "$commit" ]; then
+    # Against HEAD, not only the index: `git add x && git commit` arrives as
+    # one command, before x is staged.
+    section_head "change to commit"
+    git -C "$root" diff --no-color --no-ext-diff HEAD 2>/dev/null | grep '^[+@]'
+    section_head "untracked files"
+    (cd "$root" && git ls-files -z --others --exclude-standard | xargs -0 -r head -c 20000 2>/dev/null)
+  fi
+  # Beside a commit too: a push carries what is already committed.
+  pushed_text "$pushes"
   return 0
 }
 
 # collect: print the text this call would publish; exit 0 when it publishes
 # nothing to a public repo.
 collect() {
-  local payload=$1 tool ran cmd cwd root target="" gh_dirs="" owner repo kind="" gh=""
+  local payload=$1 tool ran cmd cwd root="" owner repo
   local ran_read=""
   if shell_cmd_json "$payload" cr:.tool_name cr:.cwd .tool_input.command; then
     tool=${SHELL_CMD_JSON[0]} cwd=${SHELL_CMD_JSON[1]} ran=${SHELL_CMD_JSON[2]} ran_read=1
@@ -400,16 +427,12 @@ collect() {
     git_subs_to "$cmd" "${cwd:-.}" "$1"
     [ -n "$GIT_SUBS" ]
   }
-  if has_git_sub commit; then
-    kind=commit
-  elif has_git_sub push; then
-    kind=push
-  fi
+  local commit="" pushes="" gh=""
+  ! has_git_sub commit || commit=1
   if shell_cmd_grep_q "${starts}gh[[:space:]]+(pr|issue|release|api)[[:space:]]" "$cmd" &&
     ! gh_reads_only "$cmd"; then
     gh=1
   fi
-  [ -n "$kind$gh" ] || exit 0
 
   # pushes: a line for each push in the command, which may leave from
   # different repos to different remotes: git or ? (git_subs_to), its repo, its
@@ -418,7 +441,7 @@ collect() {
   # unsure of the push, the shell picks it at run time, or the command sets
   # git's config or repo in its environment. Those are judged, and not left
   # to git's hook.
-  local pushes="" pkind pdir prest proot r overridden=""
+  local pkind pdir prest proot r overridden=""
   [[ $cmd =~ GIT_(CONFIG|DIR) ]] && overridden=1
   git_subs_to "$cmd" "${cwd:-.}" push
   [ -z "$GIT_SUBS" ] || while IFS=$'\t' read -r pkind pdir prest; do
@@ -429,22 +452,20 @@ collect() {
     pushes+="$pkind"$'\x1c'"$proot"$'\x1c'"$r"$'\x1c'"$prest"$'\x1c'"$pdir"$'\n'
   done <<<"${GIT_SUBS%"$SHELL_CMD_NL"}"
 
-  # A commit is judged in its own repo, even when a push elsewhere follows.
-  if [ "$kind" = commit ]; then
+  if [ -n "$commit" ]; then
     git_sub_dir_to "$cmd" "${cwd:-.}" commit
     root=$(git -C "$REPLY" rev-parse --show-toplevel 2>/dev/null)
-    [ -n "$root" ] || kind="" pushes=""
-  elif [ -z "$pushes" ]; then
-    kind=""
+    # In no repo it makes no commit, and hides no push after it.
+    [ -n "$root" ] || commit=""
   fi
   # Left to git when every commit and push in the command reaches git's hook
   # for it untouched, in the repo it runs in; otherwise judged here, from the
   # text. Options are read with their quotes taken off, not dropped:
   # '--no-verify' still skips hooks. .gitconfig runs the hook from ~/bin, and
   # does nothing where that is missing.
-  if [ -n "$kind" ] && [ -x "$HOME/bin/git_hook_claude_privacy.sh" ] && ! git_hooks_tampered "$cmd"; then
+  if [ -n "$commit$pushes" ] && [ -x "$HOME/bin/git_hook_claude_privacy.sh" ] && ! git_hooks_tampered "$cmd"; then
     local judge_here=""
-    if [ "$kind" = commit ]; then
+    if [ -n "$commit" ]; then
       git_skips_hooks "$cmd" commit && judge_here=1
       git_config_hook_runs "$root" git_hook_claude_privacy.sh commit-msg enabled || judge_here=1
     fi
@@ -456,30 +477,26 @@ collect() {
           judge_here=1
       done <<<"$pushes"
     fi
-    [ -n "$judge_here" ] || kind="" pushes=""
+    [ -n "$judge_here" ] || commit="" pushes=""
   fi
-  # A gh write is judged here even when git judges the commit and push beside it.
-  [ -n "$kind$gh" ] || exit 0
-  # A commit goes to its repo's origin, a push to the remote it names, and a gh
-  # write to the repo its words name, else to where it runs.
-  if [ "$kind" = commit ]; then
-    owner_repo_to "$(git -C "$root" remote get-url origin 2>/dev/null)"
-    target=$REPLY
-  fi
+  # What is left is judged here, each part by its own destination: only one bound
+  # for a public repo is read. The command is one text, and is read whole.
+  local public_pushes="" pushed_public=""
   while IFS=$'\x1c' read -r pkind proot r prest pdir; do
-    [ -z "$pkind" ] || { push_targets_to "$proot" "$r" "$pdir"; target+=$'\n'$REPLY; }
+    [ -n "$pkind" ] || continue
+    push_targets_to "$proot" "$r" "$pdir"
+    any_public "$REPLY" || continue
+    public_pushes+="$pkind"$'\x1c'"$proot"$'\x1c'"$r"$'\x1c'"$prest"$'\x1c'"$pdir"$'\n'
+    if [ -z "$proot" ] || [ "$proot" = "$root" ]; then pushed_public=1; fi
   done <<<"$pushes"
-  if [ -n "$gh" ]; then
-    gh_dirs_to "$cmd" "${cwd:-.}"
-    gh_dirs=$REPLY
-    target+=$'\n'$(gh_write_targets "$cmd" "$(gh_default_targets "${cwd:-.}" "$gh_dirs")")
+  pushes=$public_pushes
+  # A commit goes to its repo's origin, and where a push beside it sends it.
+  if [ -n "$commit" ] && [ -z "$pushed_public" ]; then
+    any_public "$(owner_repo "$(git -C "$root" remote get-url origin 2>/dev/null)")" || commit=""
   fi
-  local public=""
-  while read -r owner repo; do
-    [ "$owner" = '?' ] && public=1 && break
-    [ -n "$repo" ] && is_public "$owner" "$repo" && public=1 && break
-  done <<<"$target"
-  [ -n "$public" ] || exit 0
+  local gh_dirs="" gh_public=""
+  [ -z "$gh" ] || gh_public_writes_to "$cmd" "${cwd:-.}"
+  [ -n "$commit$pushes$gh_public" ] || exit 0
 
   # Capped here, so the reviewer's limit falls on each part and not on the last.
   local text tags

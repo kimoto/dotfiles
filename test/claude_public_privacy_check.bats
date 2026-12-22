@@ -984,3 +984,41 @@ EOF
   [ "$status" -eq 1 ]
   [[ "$output" == *"Why: limit 4"[0-9]* ]] || { echo "$output"; false; }
 }
+
+@test "each part of a command is judged by where it goes itself" {
+  mkrepo o/priv
+  visibility o priv private
+  visibility o pub public
+  local u="-c user.name=t -c user.email=t@example.com"
+  git -C "$REPO" $u commit -q --allow-empty -m "about the secretword"
+  git -C "$REPO" $u tag -a -m "about the secretword" v1
+  printf 'secretword\n' >"$REPO/new.txt"
+  # What stays in the private repo is left out: its commit, push, tag and body.
+  for c in "git add . && git commit -m x && gh issue create -R o/pub -t t" \
+    "git push && gh issue create -R o/pub -t t" "git push origin v1; gh issue create -R o/pub -t t" \
+    "gh issue create -R o/priv --body-file new.txt && gh issue create -R o/pub -t t"; do
+    rm -f "$ASKED"
+    bash_hook "$c"
+    [ "$status" -eq 0 ] || { echo "judged: $c"; false; }
+    grep -q "=== command ===" "$ASKED"
+  done
+  # A commit goes where a push beside it sends it, whatever its origin.
+  git -C "$REPO" remote add pub https://github.com/o/pub.git
+  bash_hook "git add . && git commit -m x && git push pub HEAD"
+  [ "$status" -eq 2 ]
+  git -C "$REPO" $u commit -q --amend --allow-empty -m "a note"
+  bash_hook "git add . && git commit -m x && git push pub HEAD"
+  [ "$status" -eq 2 ]
+}
+
+@test "commit: one in no repo is no change to read, and hides neither a push nor a gh write" {
+  mkrepo o/pub
+  visibility o pub public
+  outside_hook "git commit -m x; gh issue create -R o/pub -t secretword"
+  [ "$status" -eq 2 ]
+  ! grep -q "change to commit" "$ASKED"
+  git -C "$REPO" -c user.name=t -c user.email=t@example.com commit -q --allow-empty -m "about the secretword"
+  outside_hook "git commit -m x; git -C $REPO push"
+  [ "$status" -eq 2 ]
+  ! grep -q "change to commit" "$ASKED"
+}
