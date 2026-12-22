@@ -101,6 +101,7 @@ claudecode/skills/*
 !claudecode/skills/test-sweep/
 !claudecode/skills/tool-intake/
 !claudecode/skills/trend-intake/
+!claudecode/skills/web-reader/
 !claudecode/skills/wrapup/
 !claudecode/skills/backups/
 !claudecode/skills/captures/
