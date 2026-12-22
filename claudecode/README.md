@@ -35,13 +35,14 @@ ignore rule would apply in every repo on the machine.
   reads what someone else wrote (upstream code, issue bodies, fetched pages)
   with Read/Grep/Glob only, so text planted in it can sway the answer that
   comes back but cannot write or run anything. ⚠️ Adding a write, network or
-  shell tool to such an agent undoes the point. Reading the open web is not
+  shell tool to such an agent undoes the point.
+  ⚠️ In a cloud session a subagent has no Agent tool, so one subagent cannot
+  start the reviewers; the main session starts them all.
+  Reading the open web is not
   an agent here: a subagent is handed bits of the conversation, and only its
   instructions would stop it sending them on. The `web-reader` skill starts a
   separate process that is given the question and nothing else
   (`bin/web_reader.sh`).
-  ⚠️ In a cloud session a subagent has no Agent tool, so one subagent cannot
-  start the reviewers; the main session starts them all.
 - Hooks — the text a hook injects names the rule it enforces rather than
   restating it, so the wording lives only in `rules/`. A global hook is
   registered twice: by a `bin/install_claude_*.sh` installer on a workstation,

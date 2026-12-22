@@ -6,8 +6,7 @@ description: 知らないページを、会話も鍵もコネクタも渡して�
 # 知らないページを隔離して読む
 
 ```sh
-d=$(dirname "$(dirname "$(dirname "$(dirname "$(readlink -f ~/.claude/skills/web-reader/SKILL.md)")")")")
-"$d/bin/web_reader.sh" <<'Q'
+"$(readlink -f ~/.claude/skills/web-reader)/../../../bin/web_reader.sh" <<'Q'
 <問い。欲しい件数・字数・形まで書く>
 Q
 ```
@@ -31,5 +30,7 @@ Bash の制限時間は 600000 ミリ秒にする（読むページが多いと�
 
 「Not logged in」で止まる機械（ふだんの `claude /login` は中から見えない）では、`claude setup-token` の値を
 環境変数 `CLAUDE_CODE_OAUTH_TOKEN` に入れておく。
+
+`CLAUDE_CODE_OAUTH_TOKEN` の値をコマンドの引数に書かない。
 
 聞いたこと・費用・断った URL は `~/.local/state/web-reader/log.jsonl` に残る。

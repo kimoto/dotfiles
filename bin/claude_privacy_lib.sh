@@ -1,7 +1,8 @@
 #!/bin/bash
 # The privacy review shared by the Claude Code hook (claude_public_privacy_check.sh)
 # and the git hook (git_hook_claude_privacy.sh): one prompt, one judge, one
-# idea of what counts as public, so the two cannot drift apart. Sourced only.
+# idea of what counts as public, so the two cannot drift apart. web_reader.sh
+# borrows the judge with a prompt of its own. Sourced only.
 #
 # PRIVACY_JUDGE: a command that reads the text on stdin and prints the verdict
 # JSON, in place of the model (the tests use it).
