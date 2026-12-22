@@ -227,6 +227,25 @@ ZERO=0000000000000000000000000000000000000000
   [ "$status" -ne 0 ]
 }
 
+@test "push: an annotated tag's message is read, also one behind another tag" {
+  mkrepo o/pub
+  visibility o pub public
+  # The commit is on the remote already: only the tag is new.
+  git -C "$REPO" update-ref refs/remotes/origin/main HEAD
+  git -C "$REPO" tag -a -m 'about the secretword' v1
+  git -C "$REPO" tag -a -m note v2 v1
+  git -C "$REPO" tag -a -m 'fix: a typo' v3
+  for t in v1 v2; do
+    rm -f "$ASKED"
+    pre_push https://github.com/o/pub.git "$(git -C "$REPO" rev-parse "$t")" "$ZERO"
+    [ "$status" -ne 0 ] || { echo "passed: $t"; false; }
+    grep -q "tags to push" "$ASKED"
+  done
+  pre_push https://github.com/o/pub.git "$(git -C "$REPO" rev-parse v3)" "$ZERO"
+  [ "$status" -eq 0 ]
+  grep -q "fix: a typo" "$ASKED"
+}
+
 @test "push: a private remote, or only a branch deletion, never asks" {
   mkrepo o/pub
   visibility o pub public

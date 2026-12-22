@@ -759,6 +759,20 @@ T -X POST -H 'X: secretword'"; do
   [ "$status" -eq 2 ]
 }
 
+@test "push: the message of a tag that goes along with its branch is reviewed" {
+  mkrepo o/pub
+  visibility o pub public
+  git -C "$REPO" update-ref refs/remotes/origin/main HEAD
+  git -C "$REPO" -c user.name=t -c user.email=t@example.com tag -a -m 'about the secretword' v1
+  bash_hook "git push --follow-tags"
+  [ "$status" -eq 2 ]
+  git -C "$REPO" config push.followTags true
+  bash_hook "git push origin HEAD"
+  [ "$status" -eq 2 ]
+  bash_hook "git push --no-follow-tags"
+  [ "$status" -eq 0 ]
+}
+
 # Payloads Claude Code never sends, read the way one jq per field reads them:
 # an escaped NUL is dropped, every document counts, and what parses before a
 # broken one still does.

@@ -248,7 +248,7 @@ push_targets_to() {
 # when it pushes somewhere other than it fetches from, which is what those
 # refs track.
 pushed_text() {
-  local pkind proot r rest pdir b tags
+  local pkind proot r rest pdir b tags told
   local -a not=() refs=()
   while IFS=$'\x1c' read -r pkind proot r rest pdir; do
     [ -n "$proot" ] || continue
@@ -272,10 +272,20 @@ pushed_text() {
       refs+=("refs/heads/$b")
     done <<<"$REPLY"
     [ "${#refs[@]}" -gt 0 ] || refs=(HEAD)
-    if [ -n "$tags" ]; then
+    # Which annotated tags --follow-tags adds depends on what the remote has, so
+    # all count. Their messages only: their commits are on the branch pushed.
+    told=$tags
+    if [[ " $rest " == *' --follow-tags '* ]] ||
+      { [[ " $rest " != *' --no-follow-tags '* ]] &&
+        [ "$(git -C "$proot" config --type=bool push.followTags 2>/dev/null)" = true ]; }; then
+      told+=$'\n'$(git -C "$proot" for-each-ref --format='%(objecttype) %(refname)' refs/tags/ |
+        sed -n 's/^tag //p')
+    fi
+    if [ -n "${told//$'\n'/}" ]; then
       section_head "tags to push"
       # shellcheck disable=SC2086 # one ref per line, and a ref has no space
-      git -C "$proot" for-each-ref --count=100 --format='tag %(refname:short)%0a%(contents)' $tags || true
+      git -C "$proot" for-each-ref --count=100 --sort=-creatordate \
+        --format='tag %(refname:short)%0a%(contents)' $told || true
     fi
     section_head "commits to push"
     # No commit to show is no failure: grep -v finding no line returns 1.
