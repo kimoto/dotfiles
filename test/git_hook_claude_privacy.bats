@@ -281,6 +281,21 @@ tag_at() {
   [ "$(grep '^tag ' "$ASKED" | tr '\n' ' ')" = "tag newer tag middle tag older " ]
 }
 
+@test "push: no number of tags keeps one from being read" {
+  mkrepo o/pub
+  head=$(git -C "$REPO" rev-parse HEAD)
+  # The library, not the hook, which reads the commits of each ref in turn.
+  run bash -c 'cd "$1" && . "$2/claude_privacy_lib.sh" && for i in {1..101}; do
+    printf "object %s\ntype commit\ntag v%s\ntagger t <t@e> %s +0000\n\nnote %s\n" "$3" "$i" \
+      "$((1700000000 + i))" "$i" |
+      git hash-object -t tag -w --stdin
+  done | tag_messages' _ "$REPO" "$REPO_ROOT/bin" "$head"
+  [ "$status" -eq 0 ]
+  [ "$(grep -c '^tag ' <<<"$output")" -eq 101 ]
+  [ "${lines[0]}" = "tag v101" ]
+  [ "${lines[${#lines[@]} - 1]}" = "note 1" ]
+}
+
 @test "push: a private remote, or only a branch deletion, never asks" {
   mkrepo o/pub
   visibility o pub public

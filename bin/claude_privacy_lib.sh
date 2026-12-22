@@ -185,31 +185,31 @@ commits_text() {
     grep -vE '^(-|index |diff --git)'
 }
 
-# tag_messages: the name and message of each annotated tag among the objects on
-# stdin, one a line, and of each tag that one points at. The newest 100, newest
-# first, so what the reviewer's limit cuts is the oldest.
+# tag_messages [most]: the name and message of each annotated tag among the
+# objects on stdin, one a line, newest first, so what the reviewer's limit cuts is
+# the oldest; then of the tags those point at. No more than <most> at each step,
+# where one is given.
 tag_messages() {
-  local tags sha line body
+  local -x LC_ALL=C
+  local tags read_tags
   tags=$(git cat-file --batch-check='%(objecttype) %(objectname)' 2>/dev/null | sed -n 's/^tag //p')
-  [ -n "$tags" ] || return 0
-  # "<sha> tag <size>", then that many bytes and a line break, for each tag.
-  git cat-file --batch <<<"$tags" | LC_ALL=C awk '
-    left <= 0 { sha = $1; left = $3 + 1; header = 1; when = 0; next }
-    { left -= length($0) + 1 }
-    header && /^tagger / { when = $(NF - 1) }
-    header && /^$/ { print when, sha; header = 0 }
-  ' | sort -rn | sed -n '1,100p' | while read -r _ sha; do
-    while [ "$(git cat-file -t "$sha" 2>/dev/null)" = tag ]; do
-      body=$(git cat-file tag "$sha")
-      while IFS= read -r line; do
-        case $line in
-          'object '*) sha=${line#object } ;;
-          'tag '*) printf '%s\n' "$line" ;;
-          '') break ;;
-        esac
-      done <<<"$body"
-      printf '%s\n' "${body#*$'\n\n'}"
-    done
+  while [ -n "$tags" ]; do
+    # Read as "<sha> tag <size>", then that many bytes and a line break. Made one
+    # line each, to sort: its time, the tag it points at or -, name and message.
+    read_tags=$(git cat-file --batch <<<"$tags" | awk '
+      function flush() { if (text != "") print when + 0, inner, text }
+      left <= 0 { flush(); left = $3 + 1; header = 1; when = 0; inner = "-"; text = ""; next }
+      { left -= length($0) + 1 }
+      header && /^object / { object = $2 }
+      header && /^type tag$/ { inner = object }
+      header && /^tag / { text = $0 }
+      header && /^tagger / { when = $(NF - 1) }
+      header { if ($0 == "") header = 0; next }
+      { text = text "\036" $0 }
+      END { flush() }
+    ' | sort -rn | sed -n "1,${1:-\$}p")
+    cut -d ' ' -f 3- <<<"$read_tags" | tr '\036' '\n'
+    tags=$(sed -n 's/^[0-9]* \([0-9a-f]\{1,\}\) .*/\1/p' <<<"$read_tags")
   done
 }
 
