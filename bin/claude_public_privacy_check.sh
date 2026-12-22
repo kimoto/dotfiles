@@ -286,7 +286,7 @@ pushed_text() {
 # collect: print the text this call would publish; exit 0 when it publishes
 # nothing to a public repo.
 collect() {
-  local payload=$1 tool ran cmd cwd root target="" gh_dirs="" owner repo f d kind=""
+  local payload=$1 tool ran cmd cwd root target="" gh_dirs="" owner repo f d kind="" gh=""
   local ran_read=""
   if shell_cmd_json "$payload" cr:.tool_name cr:.cwd .tool_input.command; then
     tool=${SHELL_CMD_JSON[0]} cwd=${SHELL_CMD_JSON[1]} ran=${SHELL_CMD_JSON[2]} ran_read=1
@@ -337,11 +337,12 @@ collect() {
     kind=commit
   elif has_git_sub push; then
     kind=push
-  elif shell_cmd_grep_q "${starts}gh[[:space:]]+(pr|issue|release|api)[[:space:]]" "$cmd" &&
-    ! gh_reads_only "$cmd"; then
-    kind=gh
   fi
-  [ -n "$kind" ] || exit 0
+  if shell_cmd_grep_q "${starts}gh[[:space:]]+(pr|issue|release|api)[[:space:]]" "$cmd" &&
+    ! gh_reads_only "$cmd"; then
+    gh=1
+  fi
+  [ -n "$kind$gh" ] || exit 0
 
   # pushes: a line for each push in the command, which may leave from
   # different repos to different remotes: git or ? (git_subs_to), its repo, its
@@ -365,16 +366,16 @@ collect() {
   if [ "$kind" = commit ]; then
     git_sub_dir_to "$cmd" "${cwd:-.}" commit
     root=$(git -C "$REPLY" rev-parse --show-toplevel 2>/dev/null)
-    [ -n "$root" ] || exit 0
-  elif [ "$kind" = push ]; then
-    [ -n "$pushes" ] || exit 0
+    [ -n "$root" ] || kind="" pushes=""
+  elif [ -z "$pushes" ]; then
+    kind=""
   fi
   # Left to git when every commit and push in the command reaches git's hook
   # for it untouched, in the repo it runs in; otherwise judged here, from the
   # text. Options are read with their quotes taken off, not dropped:
   # '--no-verify' still skips hooks. .gitconfig runs the hook from ~/bin, and
   # does nothing where that is missing.
-  if [ "$kind" != gh ] && [ -x "$HOME/bin/git_hook_claude_privacy.sh" ] && ! git_hooks_tampered "$cmd"; then
+  if [ -n "$kind" ] && [ -x "$HOME/bin/git_hook_claude_privacy.sh" ] && ! git_hooks_tampered "$cmd"; then
     local judge_here=""
     if [ "$kind" = commit ]; then
       git_skips_hooks "$cmd" commit && judge_here=1
@@ -388,8 +389,10 @@ collect() {
           judge_here=1
       done <<<"$pushes"
     fi
-    [ -n "$judge_here" ] || exit 0
+    [ -n "$judge_here" ] || kind="" pushes=""
   fi
+  # A gh write is judged here even when git judges the commit and push beside it.
+  [ -n "$kind$gh" ] || exit 0
   # A commit goes to its repo's origin, a push to the remote it names, and a gh
   # write to the repo its words name, else to where it runs.
   if [ "$kind" = commit ]; then
@@ -399,10 +402,10 @@ collect() {
   while IFS=$'\x1c' read -r pkind proot r prest pdir; do
     [ -z "$pkind" ] || { push_targets_to "$proot" "$r" "$pdir"; target+=$'\n'$REPLY; }
   done <<<"$pushes"
-  if [ "$kind" = gh ]; then
+  if [ -n "$gh" ]; then
     gh_dirs_to "$cmd" "${cwd:-.}"
     gh_dirs=$REPLY
-    target=$(gh_write_targets "$cmd" "$(gh_default_targets "${cwd:-.}" "$gh_dirs")")
+    target+=$'\n'$(gh_write_targets "$cmd" "$(gh_default_targets "${cwd:-.}" "$gh_dirs")")
   fi
   local public=""
   while read -r owner repo; do
@@ -413,6 +416,22 @@ collect() {
 
   section_head "command"
   printf '%s\n' "$ran"
+  if [ -n "$gh" ]; then
+    # The body a PR or issue reads from a file, looked for in the session's
+    # directory and in each one a gh runs in. Before what git publishes, whose
+    # size could push it past what the reviewer reads.
+    while IFS= read -r f; do
+      f=${f//$'\x1f'/ }
+      while IFS= read -r d; do
+        case "$f" in /* | [A-Za-z]:[/\\]*) d="" ;; *) d+=/ ;; esac
+        # shellcheck disable=SC2094 # the name is only a heading; nothing writes $f
+        if [ -f "$d$f" ]; then section "$(basename "$f")" <"$d$f"; fi
+        [ -n "$d" ] || break
+      done < <(printf '%s\n' "${cwd:-.}" "$gh_dirs" | sort -u)
+    done < <([[ $cmd == *--body-file* || $cmd == *-F* ]] || exit 0
+      grep -oE '(--body-file|-F)[[:space:]=]+[^[:space:];&|]+' <<<"$cmd" |
+      sed -E 's/^(--body-file|-F)[[:space:]=]+//')
+  fi
   case "$kind" in
     commit)
       # Against HEAD, not only the index: `git add x && git commit` arrives as
@@ -427,21 +446,6 @@ collect() {
       ;;
     push)
       pushed_text "$pushes"
-      ;;
-    gh)
-      # The body a PR or issue reads from a file, looked for in the session's
-      # directory and in each one a gh runs in.
-      while IFS= read -r f; do
-        f=${f//$'\x1f'/ }
-        while IFS= read -r d; do
-          case "$f" in /* | [A-Za-z]:[/\\]*) d="" ;; *) d+=/ ;; esac
-          # shellcheck disable=SC2094 # the name is only a heading; nothing writes $f
-          if [ -f "$d$f" ]; then section "$(basename "$f")" <"$d$f"; fi
-          [ -n "$d" ] || break
-        done < <(printf '%s\n' "${cwd:-.}" "$gh_dirs" | sort -u)
-      done < <([[ $cmd == *--body-file* || $cmd == *-F* ]] || exit 0
-        grep -oE '(--body-file|-F)[[:space:]=]+[^[:space:];&|]+' <<<"$cmd" |
-        sed -E 's/^(--body-file|-F)[[:space:]=]+//')
       ;;
   esac
 }

@@ -882,3 +882,36 @@ outside_hook() {
   [ "$status" -eq 2 ]
   [[ "$output" == *"could not be"*"reviewed"* ]]
 }
+
+@test "gh: a write is judged whatever git runs in the same command" {
+  mkrepo o/pub
+  visibility o pub public
+  printf 'secretword\n' >"$TMP/body.md"
+  git_hooks_on commit-msg pre-push
+  for c in "git push && gh pr create -t t --body-file $TMP/body.md" \
+    "gh pr comment 3 --body-file $TMP/body.md; git push" \
+    "git commit --allow-empty -m x && git push && gh pr create -t t --body-file $TMP/body.md"; do
+    rm -f "$ASKED"
+    hook_on_git 2.54.0 "$c"
+    [ "$status" -eq 2 ] || { echo "not judged: $c"; false; }
+    grep -q "=== body.md ===" "$ASKED"
+  done
+  # Judged by its own repo, not by where the push goes, and beside a push read here.
+  git -C "$REPO" remote set-url origin https://github.com/o/priv.git
+  visibility o priv private
+  hook_on_git 2.54.0 "git push && gh issue create -R o/pub -t secretword"
+  [ "$status" -eq 2 ]
+  rm -f "$ASKED"
+  head -c 70000 /dev/zero | tr '\0' a >"$REPO/large.txt"
+  git -C "$REPO" add large.txt
+  git -C "$REPO" -c user.name=t -c user.email=t@example.com commit -q -m "add a large file"
+  bash_hook "git push --no-verify && gh issue create -R o/pub -t t --body-file $TMP/body.md"
+  [ "$status" -eq 2 ]
+  grep -q "=== body.md ===" "$ASKED"
+  # A read beside the push still leaves the push to git, and asks nobody.
+  rm -f "$ASKED"
+  git -C "$REPO" remote set-url origin https://github.com/o/pub.git
+  hook_on_git 2.54.0 "git push && gh pr view 3"
+  [ "$status" -eq 0 ]
+  [ ! -e "$ASKED" ]
+}
