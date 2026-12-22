@@ -239,14 +239,23 @@ privacy_unreviewed() {
   } >&2
 }
 
+# The line that lets the owner trace a PR to the project thread it came from.
+# The owner wants it public, and the link opens for nobody else; the judge
+# cannot know either, and flags it on some runs. Only this exact shape: any
+# other word or link beside it is still judged.
+PRIVACY_TRACE_LINE='_Requested by \*\*([A-Za-z0-9-]{1,39})\*\* · \[project thread\]'
+PRIVACY_TRACE_LINE+='\(https://claude\.ai/code/project/chan_[A-Za-z0-9]+\?thread=cmsg_[A-Za-z0-9]+\)_'
+
 # privacy_verdict: judge the text on stdin. Prints the refusal to stderr and
 # returns 1 when it gives away private life, or when the judge cannot run or
 # answers no verdict: what goes to a public repo unread is what this guards.
 # It runs only for Claude, so the owner can still publish by hand.
 privacy_verdict() {
-  local text verdict private
+  local text verdict private untraced
   text=$(head -c "$((PRIVACY_MAX_BYTES + PRIVACY_TAG_BYTES))")
   [ -n "$text" ] || return 0
+  # A failed sed leaves the text whole, so it is judged and not passed unread.
+  untraced=$(LC_ALL=C sed -E "s#$PRIVACY_TRACE_LINE#_Requested by **\\1**_#g" <<<"$text") && text=$untraced
   verdict=$(judge <<<"$text") || verdict=""
   private=$(jq -r 'if .private == true then "yes" elif .private == false then "no" else empty end' \
     <<<"$verdict" 2>/dev/null | head -n 1)
