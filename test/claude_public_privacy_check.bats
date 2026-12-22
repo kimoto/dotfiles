@@ -134,6 +134,27 @@ bash_hook() {
   grep -q "=== body.md ===" "$ASKED"
 }
 
+@test "the line tracing a PR to its project thread is not judged, anything beside it is" {
+  mkrepo me/pub
+  visibility me pub public
+  # Flags any link into claude.ai, as the model does on some runs.
+  export PRIVACY_JUDGE='tee "$ASKED" | grep -qE "claude.ai|secretword" &&
+    echo "{\"private\":true,\"quotes\":[],\"why\":\"x\"}" || echo "{\"private\":false}"'
+  local link='https://claude.ai/code/project/chan_01Ab?thread=cmsg_01Cd' line body
+  line="_Requested by **me** · [project thread]($link)_"
+  bash_hook "gh pr create --title t --body '$line'"
+  [ "$status" -eq 0 ]
+  grep -qF '_Requested by **me**_' "$ASKED"
+  hook "$(jq -nc --arg b "$line"$'\n\ntext' \
+    '{tool_name: "mcp__github__create_pull_request", tool_input: {owner: "me", repo: "pub", body: $b}}')"
+  [ "$status" -eq 0 ]
+  for body in "$line secretword" "see $link" "_Requested by **me** · [secret plans]($link)_" \
+    "_Requested by **me** · [project thread]($link&x=1)_" "_Requested by **two words** · [project thread]($link)_"; do
+    bash_hook "gh pr create --title t --body '$body'"
+    [ "$status" -eq 2 ] || { echo "passed: $body"; false; }
+  done
+}
+
 @test "GitHub MCP: a write to a public repo is reviewed, a read is not" {
   visibility o pub public
   hook '{"tool_name":"mcp__github__create_pull_request","tool_input":{"owner":"o","repo":"pub","body":"secretword"}}'
