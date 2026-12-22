@@ -3,7 +3,8 @@
   "language": "Japanese",
   "outputStyle": "Concise",
   "env": {
-    "CLAUDE_CODE_IDLE_COMPACT_MIN_TOKENS": "200000"
+    "CLAUDE_CODE_IDLE_COMPACT_MIN_TOKENS": "300000",
+    "CLAUDE_CODE_IDLE_THRESHOLD_MINUTES": "3"
   },
   "attribution": {
     "pr": ""
@@ -15,6 +16,17 @@
       "Edit(//**/claudecode/rules-workstation/**)",
       "Edit(//**/claudecode/settings-cloud.json)",
       "Edit(~/.claude/rules/**)"
+    ]
+  },
+  "autoMode": {
+    "environment": [
+      "$defaults",
+      "These cloud sessions work for the owner of every repository attached to them. The owner starts them from their own claude.ai Project, which holds the owner's standing approval for reversible work."
+    ],
+    "allow": [
+      "$defaults",
+      "Pushing to main in one of the owner's private repositories whose CLAUDE.md, as it stands on the freshly fetched origin/main, lets the AI push to main without asking, when the push fast-forwards the freshly fetched origin/main: only new commits on top. Rebasing the session's own unpushed commits onto it is fine; dropping or rewriting a commit already on main is not, and never with --force. Not when the push ships to a live service or a device (a deploy workflow on main, or a script that copies to a machine).",
+      "Enabling auto-merge on a pull request in one of the owner's private repositories that has at least one required check, so GitHub waits for those checks on every head commit. Never merging one directly: GitHub, not the session, decides when the checks are done. Not when the pull request loosens a check, changes secret scanning, publishes an article, or that repository's rules keep it for the owner to read."
     ]
   },
   "hooks": {
@@ -67,12 +79,32 @@
         ]
       },
       {
+        "matcher": "^mcp__.*__send_later$",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "d=$(dirname \"$(dirname \"$(readlink -f ~/.claude/settings.json)\")\"); [ ! -x \"$d/bin/claude_send_later_gate.sh\" ] || \"$d/bin/claude_send_later_gate.sh\"; exit 0",
+            "timeout": 5
+          }
+        ]
+      },
+      {
         "matcher": "Bash|PowerShell|mcp__.*__create_pull_request",
         "hooks": [
           {
             "type": "command",
             "command": "d=$(dirname \"$(dirname \"$(readlink -f ~/.claude/settings.json)\")\"); [ ! -x \"$d/bin/claude_review_gate.sh\" ] || \"$d/bin/claude_review_gate.sh\"",
             "timeout": 10
+          }
+        ]
+      },
+      {
+        "matcher": "mcp__hearthbot__post_message|mcp__hearthbot__request_decision",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "d=$(dirname \"$(dirname \"$(readlink -f ~/.claude/settings.json)\")\"); [ ! -x \"$d/bin/claude_hand_ask.sh\" ] || \"$d/bin/claude_hand_ask.sh\"; exit 0",
+            "timeout": 5
           }
         ]
       }

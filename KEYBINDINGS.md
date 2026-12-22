@@ -159,7 +159,7 @@ Mac: Ghostty. Windows: Windows Terminal. Same keys on both.
 ## Launcher
 
 Source:
-- Mac: Raycast, in-app; `hammerspoon/app_toggle.lua` for Ctrl+1..3 (give Raycast no Ctrl+1..3 hotkey, or it takes the key first and the key is not counted)
+- Mac: Raycast, in-app; `hammerspoon/quick_term.lua` for Caps Lock+X; `hammerspoon/app_toggle.lua` for Ctrl+1..3 (give Raycast no Ctrl+1..3 hotkey, or it takes the key first and the key is not counted)
 - Windows: PowerToys Command Palette and Advanced Paste, AutoHotkey (`windows/autohotkey/mac-keys.ahk`) for Ctrl+1..3, in-app
 
 | Key | Action |
@@ -174,6 +174,7 @@ Source:
 | Ctrl+. | Toggle Raycast Notes (Mac only) |
 | ⌃⌘+H | Search Chrome history (Mac only) |
 | Caps Lock | Hyper Key: ⌃⌥⇧⌘ (Mac only) |
+| Caps Lock+X | Open a small shell window right by the pointer, kept above other apps, with the clipboard typed in but not run when it is one line of up to 300 characters (Mac only); exit or ⌘W closes it |
 
 ---
 
@@ -301,6 +302,7 @@ While the prefix is held, status-right shows `? help  v hunk  t shell`.
 | prefix + Ctrl-s | Save session state, incl. Claude Code (auto every 15 min) |
 | prefix + Ctrl-r | Restore the last saved session state |
 | prefix + y | extrakto: pick a word/path/url/line from scrollback (Tab copies, Enter inserts) |
+| prefix + Y | Copy the last command's whole output to the clipboard |
 | prefix + Tab / ⇧+Tab | Fuzzy-pick a window / session (tmux 3.8+ default binding) |
 | prefix + g, then 1–4 / arrows | Move the floating pane to a corner / edge; ⌥ also resizes it (tmux 3.8+ default binding) |
 | prefix + * | New floating pane (tmux 3.7+ default binding) |

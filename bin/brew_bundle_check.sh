@@ -25,12 +25,19 @@
 # Skipped entirely when DOTFILES_NO_BREW_CHECK is set (used by CI so the load
 # test neither slows down nor prints reminder noise).
 
+# --trusted asks the cache instead: exit 0 when its "all satisfied" result
+# still holds by the rules below, so bin/mkworld.sh can skip the same checks a
+# shell ran minutes ago. Silent, and never refreshes anything.
+
 set -u
 
-[ -n "${DOTFILES_NO_BREW_CHECK:-}" ] && exit 0
+trusted_only=0
+[ "${1:-}" = --trusted ] && trusted_only=1
+
+[ "$trusted_only" = 1 ] || [ -z "${DOTFILES_NO_BREW_CHECK:-}" ] || exit 0
 
 # brew not installed yet -> stay silent; bootstrap (bin/mkworld.sh) handles that.
-command -v brew >/dev/null 2>&1 || exit 0
+command -v brew >/dev/null 2>&1 || exit "$trusted_only"
 
 # Path-only, no subprocesses: every fork here is paid by an interactive shell
 # before it can draw a prompt, and on an EDR-managed mac an exec costs far more
@@ -45,6 +52,44 @@ resolve_repo_dir() {
 cache_dir="${XDG_CACHE_HOME:-$HOME/.cache}/dotfiles"
 stamp="$cache_dir/last_brew_check"
 result="$cache_dir/brew_missing"
+
+# Brewfiles to check: shell-load essentials + full workstation + this platform.
+list_brewfiles() {
+    files=(Brewfile.standard Brewfile.extra)
+    case "$(uname)" in
+        Darwin) files+=(Brewfile.macos) ;;
+        Linux) files+=(Brewfile.linux) ;;
+    esac
+}
+
+# Re-run the (slow) check at most once per 24h — but only trust a cached
+# "all satisfied" result. A pending warning is re-checked every startup so
+# acting on it clears the nag on the next shell. Any Brewfile, the Homebrew
+# Cellar or the Caskroom changing since the last check also ends the trust.
+cache_trusted() {
+    local last check_path mtime cellar caskroom
+    [ -f "$stamp" ] && [ -f "$result" ] && [ ! -s "$result" ] || return 1
+    last=$(cat "$stamp" 2>/dev/null || echo 0)
+    case "$last" in
+        '' | *[!0-9]*) last=0 ;;
+    esac
+    [ "$(( $(date +%s) - last ))" -lt 86400 ] || return 1
+    cellar=$(brew --cellar 2>/dev/null) || cellar=""
+    caskroom=$(brew --caskroom 2>/dev/null) || caskroom=""
+    for check_path in "${files[@]/#/$REPO_DIR/}" ${cellar:+"$cellar"} ${caskroom:+"$caskroom"}; do
+        [ -e "$check_path" ] || continue
+        mtime=$(stat -c %Y "$check_path" 2>/dev/null || stat -f %m "$check_path" 2>/dev/null || echo 0)
+        [ "$mtime" -le "$last" ] || return 1
+    done
+}
+
+if [ "$trusted_only" = 1 ]; then
+    resolve_repo_dir || exit 1
+    list_brewfiles
+    cache_trusted
+    exit
+fi
+
 auto_stamp="$cache_dir/brew_auto_upgrade_ok"
 auto_plist="$HOME/Library/LaunchAgents/local.dotfiles.brew-auto-upgrade.plist"
 auto_log="$HOME/Library/Logs/dotfiles/brew_auto_upgrade.log"
@@ -91,43 +136,8 @@ fi
     resolve_repo_dir || exit 0
     mkdir -p "$cache_dir" 2>/dev/null || true
 
-    # Brewfiles to check: shell-load essentials + full workstation + this platform.
-    files=(Brewfile.standard Brewfile.extra)
-    case "$(uname)" in
-        Darwin) files+=(Brewfile.macos) ;;
-        Linux) files+=(Brewfile.linux) ;;
-    esac
-
-    # Re-run the (slow) check at most once per 24h — but only trust a cached
-    # "all satisfied" result. A pending warning is re-checked every startup so
-    # acting on it clears the nag on the next shell.
-    need_check=1
-    if [ -f "$stamp" ] && [ -f "$result" ] && [ ! -s "$result" ]; then
-        last=$(cat "$stamp" 2>/dev/null || echo 0)
-        case "$last" in
-            '' | *[!0-9]*) last=0 ;;
-        esac
-        if [ "$(( $(date +%s) - last ))" -lt 86400 ]; then
-            need_check=0
-        fi
-    fi
-
-    # Invalidate the cache if any Brewfile, the Homebrew Cellar, or the
-    # Caskroom changed since the last check.
-    if [ "$need_check" -eq 0 ]; then
-        cellar=$(brew --cellar 2>/dev/null) || cellar=""
-        caskroom=$(brew --caskroom 2>/dev/null) || caskroom=""
-        for check_path in "${files[@]/#/$REPO_DIR/}" ${cellar:+"$cellar"} ${caskroom:+"$caskroom"}; do
-            [ -e "$check_path" ] || continue
-            mtime=$(stat -c %Y "$check_path" 2>/dev/null || stat -f %m "$check_path" 2>/dev/null || echo 0)
-            if [ "$mtime" -gt "$last" ]; then
-                need_check=1
-                break
-            fi
-        done
-    fi
-
-    [ "$need_check" -eq 1 ] || exit 0
+    list_brewfiles
+    ! cache_trusted || exit 0
 
     # Single-runner lock: a burst of new shells (e.g. tmux restoring panes)
     # must not stampede N parallel `brew bundle check` runs. A leftover lock

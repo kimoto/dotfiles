@@ -81,8 +81,10 @@ wait_for() {
   DOTFILES_NO_SYNC_CHECK=1 run "$SCRIPT"
   [ "$status" -eq 0 ]
   [ -z "$output" ]
-  # And no background job was spawned either.
-  sleep 1
+  # And no background job was spawned either. One would be forked before the
+  # script returned, so it is either still running or has written its result.
+  # Not `! pgrep`: bash does not stop on a negated command that is not the last.
+  if pgrep -f -- "$SCRIPT" >/dev/null; then echo "a background job is running" >&2; false; fi
   [ ! -f "$CACHE/sync_status" ]
 }
 

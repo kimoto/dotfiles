@@ -214,8 +214,12 @@ release_fixture() {
   # too, which may have neither.
   command -v gpg >/dev/null && command -v sha256sum >/dev/null ||
     skip "needs gpg and sha256sum"
+  # The last copy on PATH, not the first: a wrapper ahead of it (an agent
+  # shell's rm guard, a mise shim) hands off to the next copy on PATH, and the
+  # stub PATH below holds none.
   for real in gpg sha256sum awk grep mktemp rm cut install cp; do
-    real_path="$(command -v "$real")" || return 1
+    real_path="$(type -aP "$real" | tail -n 1)"
+    [ -n "$real_path" ] || return 1
     ln -sf "$real_path" "$TMP/sysbin/$real"
   done
   export GNUPGHOME="$TMP/gnupg"

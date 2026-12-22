@@ -55,7 +55,7 @@ description: セッションの締め。残っているものを issue・メモ�
 ★**その時期が来ないと判断できないものは、新しいセッションを予約して閉じる**（`rules/closing.md`）。予約の手段:
 
 - **クラウド／web**: `create_trigger` に `run_once_at` と `create_new_session_on_fire`。
-  拒否されたらコーディネーター宛ての `send_later` で新しいスレッドを立ててもらう
+  拒否されたら、いますぐ `message_coordinator` でコーディネーターに日時と prompt を渡し、新しいスレッドを予約してもらう（`send_later` はこのセッション自身を起こすので代わりにならない）
 - **手元の CLI**: `/schedule`（クラウド側に作るので PC を閉じても発火する。一回きりの実行も作れる）
 
 ## 4. メモリの手入れ

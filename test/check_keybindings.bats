@@ -43,6 +43,10 @@ bindkey -e
 bindkey "^\\" undo
 bindkey '^X^N' search_snippet_and_replace_lbuffer
   bindkey '^X?' keys_widget
+g() { :; }
+temp() {
+  :
+}
 EOF
   cat >"$CHECK_KEYBINDINGS_ABBR_CONFIG" <<'EOF'
 typeset -gA ABBR_MAP=(
@@ -191,6 +195,7 @@ EOF
 | Command | Action |
 |---------|--------|
 | `g [query]` | Jump to a repo |
+| `temp` | Create a scratch directory |
 
 ---
 
@@ -227,6 +232,27 @@ teardown() {
 @test "accepts a Ghostty config and doc that agree" {
   run "$SCRIPT"
   [ "$status" -eq 0 ]
+}
+
+@test "fails when a documented shell helper is renamed in zshrc" {
+  sed -i.bak 's/^temp() {/renamed_temp() {/' "$CHECK_KEYBINDINGS_ZSHRC"
+  run "$SCRIPT"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"Shell helpers table names 'temp'"* ]]
+}
+
+@test "accepts a shell helper defined as an alias" {
+  sed -i.bak 's/`g \[query\]`/`alias-helper`/' "$CHECK_KEYBINDINGS_DOC"
+  echo "alias alias-helper='true'" >>"$CHECK_KEYBINDINGS_ZSHRC"
+  run "$SCRIPT"
+  [ "$status" -eq 0 ]
+}
+
+@test "a commented-out shell helper function does not count" {
+  sed -i.bak 's/^temp() {/# temp() {/' "$CHECK_KEYBINDINGS_ZSHRC"
+  run "$SCRIPT"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"Shell helpers table names 'temp'"* ]]
 }
 
 @test "a physical punctuation key name matches the symbol the doc shows" {

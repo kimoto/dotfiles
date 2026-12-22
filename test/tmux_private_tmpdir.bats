@@ -269,7 +269,9 @@ code_lines() {
   [ "$(sort -n <<<"$output" | tr '\n' ' ')" = "1 2 3 10 12 " ]
 }
 
-@test "every test that starts a tmux server runs it under the private TMUX_TMPDIR" {
+# unguarded_tmux_tests: names each test file that starts a tmux server outside
+# the private TMUX_TMPDIR, and fails if there is one.
+unguarded_tmux_tests() {
   local f first setup bad=0
   for f in "$REPO_ROOT"/test/e2e/*_test.sh "$REPO_ROOT"/test/*.bats; do
     case "${f#"$REPO_ROOT"/}" in
@@ -282,6 +284,9 @@ code_lines() {
       # Runs mkworld.sh only as MKWORLD_CHECK=1, which exits before the tmux
       # plugin install.
       test/mkworld_check.bats) continue ;;
+      # Runs a real mkworld.sh, but with tmux left off PATH, so the plugin
+      # install is skipped before any server could start.
+      test/mkworld_brew_skip.bats) continue ;;
     esac
     first="$(server_start_lines "$f" | sort -n | head -n1)"
     [ -n "$first" ] || continue
@@ -296,4 +301,13 @@ code_lines() {
     fi
   done
   [ "$bad" -eq 0 ]
+}
+
+@test "every test that starts a tmux server runs it under the private TMUX_TMPDIR" {
+  # In a bash of its own: bats traces each command a test runs, and this scan
+  # runs thousands, which made the trace most of its cost.
+  run bash -c "$(declare -f code_lines bin_call_re bin_calls script_starts_server server_start_lines \
+    unguarded_tmux_tests); $(declare -p SERVER_START REPO_ROOT); unguarded_tmux_tests"
+  [ "$status" -eq 0 ]
+  [ -z "$output" ]
 }

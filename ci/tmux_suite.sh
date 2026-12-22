@@ -15,6 +15,7 @@ for t in \
     tmux_interactive_test.sh \
     tmux_keybinding_test.sh \
     tmux_copymode_test.sh \
+    tmux_copy_output_test.sh \
     tmux_status_test.sh \
     tmux_forget_closed_test.sh \
     agent_status_test.sh \

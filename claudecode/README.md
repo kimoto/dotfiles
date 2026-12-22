@@ -27,6 +27,8 @@ ignore rule would apply in every repo on the machine.
   A name starts with the environment it needs when it works nowhere else
   (`project-` for a Claude Projects chat), so the slash menu says where it
   can run before its description is read; the rest carry no prefix.
+  A skill holds steps, not the story of how they came about, and names no
+  particular person or repo: a repo's `## Scouts` section supplies those.
 - `agents/` — subagents, linked one by one as `~/.claude/agents/<name>.md`
   by the same rule as skills. One earns a file here when a separate context
   buys something a skill cannot: a narrower tool set. `untrusted-reader`
@@ -34,6 +36,12 @@ ignore rule would apply in every repo on the machine.
   with Read/Grep/Glob only, so text planted in it can sway the answer that
   comes back but cannot write or run anything. ⚠️ Adding a write, network or
   shell tool to such an agent undoes the point.
+  ⚠️ In a cloud session a subagent has no Agent tool, so one subagent cannot
+  start the reviewers; the main session starts them all.
+- Hooks — the text a hook injects names the rule it enforces rather than
+  restating it, so the wording lives only in `rules/`. A global hook is
+  registered twice: by a `bin/install_claude_*.sh` installer on a workstation,
+  and in `settings-cloud.json` for a container.
 - `rules-workstation/` — linked as `~/.claude/rules/dotfiles-workstation` only
   by `mklink.sh`: the quirks mklink itself creates (shadowed commands, zsh
   options that change redirects). A container never runs mklink, so it never
@@ -51,6 +59,8 @@ ignore rule would apply in every repo on the machine.
   from a cache and would otherwise read stale rules and never see a skill added
   since. ⚠️ The cache holds the hook text too, so the hook only names that
   script; a change to the hook text itself waits for the cache to be rebuilt.
+  ⚠️ `claude plugin` and `/config` write through the link and reorder this
+  tracked file; `git checkout` it afterwards.
   The `cloud-refresh` skill runs the same script mid-session and re-reads the
   rules it reports changed since the session started (Claude Code reloads
   settings on its own). Its
@@ -75,5 +85,19 @@ ignore rule would apply in every repo on the machine.
   holds back a push once the changes no review has seen pass a line budget —
   on a feature branch or straight to main — and the first PR create on a
   branch, whose text no push carries.
+  A cloud-only `PreToolUse` hook stops a `send_later` check-in set more than
+  an hour ahead from a long session, whose wake would rewrite the whole
+  context into the expired prompt cache, and points at a one-shot task in a
+  fresh session instead (`bin/claude_send_later_gate.sh`).
+  Its `env` sets idle compaction to 3 minutes there (`CLAUDE_CODE_IDLE_THRESHOLD_MINUTES`):
+  the cloud host ends an idle session's process after about 5, so the stock
+  wait of nearly an hour never arrives, and the next wake rewrites the whole
+  context into the cache instead. Compacting 300K takes about a minute, so 3
+  leaves room to finish. The minimum (`CLAUDE_CODE_IDLE_COMPACT_MIN_TOKENS`)
+  is 300K, the context check's first notice: past it a thread is told to hand
+  off anyway, and auto-compact at about 384K is close. A 200K minimum would
+  save about twice as much, but summarizes far more threads mid-work; below
+  about 150K it loses money. The variable name comes from the binary, not the
+  docs: no idle compactions in the transcripts means it does nothing.
 - `claude-hud/config.json` — claude-hud's look. `/claude-hud:configure` edits
   this file, not a copy.
