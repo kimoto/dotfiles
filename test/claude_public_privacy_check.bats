@@ -844,8 +844,10 @@ a secretword
   for ((i = 0; i < 60; i++)); do c+="cat b.md | gh pr comment $i -F -; "; done
   SECONDS=0
   bash_hook "$c"
+  # Passing at all means it beat the hook's own deadline. The tighter bound catches it
+  # getting slower with length, where a process starts fast enough to tell: not in Git Bash.
   [ "$status" -eq 0 ]
-  [ "$SECONDS" -lt 12 ]
+  case "$(uname -s)" in MINGW* | MSYS*) ;; *) [ "$SECONDS" -lt 12 ] ;; esac
   # Past its time before the first file, and before the reviewer. SECONDS counts on
   # from the environment's.
   for c in "$c" "git commit --allow-empty -m x"; do
