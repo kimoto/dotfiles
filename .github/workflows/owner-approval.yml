@@ -15,7 +15,9 @@ permissions:
 
 concurrency:
   group: owner-approval-${{ github.event.pull_request.number }}
-  cancel-in-progress: true
+  # A review and a push can arrive together; each run reads the PR as it is then, so none is cut short
+  # and the head never keeps a cancelled check.
+  cancel-in-progress: false
 
 jobs:
   owner-approval:
@@ -36,7 +38,7 @@ jobs:
           # one needs the approval whoever opened it.
           AI_BRANCHES: bot/
         run: |
-          set -f
+          set -f -o pipefail
           trusted=false
           for author in $TRUSTED_AUTHORS; do [[ $AUTHOR == "$author" ]] && trusted=true; done
           for prefix in $AI_BRANCHES; do [[ $HEAD_REF == "$prefix"* ]] && trusted=false; done
