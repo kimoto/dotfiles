@@ -259,11 +259,13 @@ function M.follow_line(st)
       math.floor(st.sum / st.gaps * 1000 + 0.5), math.floor(st.max * 1000 + 0.5))
 end
 -- Whether the meter is up. "always" keeps it while any time is left; "marks" shows it for a flash at
--- the first mark and then stays for the last minute, so the end is never a surprise.
+-- the first mark and then stays for the last minute, so the end is never a surprise. A task note does
+-- not keep it up: a meter that never leaves the pointer is in the way for the whole end, and the note
+-- still rides along whenever the meter shows.
 M.POINTER_LAST_SECONDS = 60
-function M.pointer_visible(mode, left, flashing, has_note)
+function M.pointer_visible(mode, left, flashing)
    if left <= 0 then return false end
-   if mode == "always" or has_note then return true end
+   if mode == "always" then return true end
    return flashing or left <= M.POINTER_LAST_SECONDS
 end
 

@@ -32,6 +32,11 @@ read_as() {
   read_as "echo a~b" "echo 'a;b'"
 }
 
+@test "an empty quoted word is a word" {
+  read_as "gh x -b ~ -R o/r" 'gh x -b "" -R o/r'
+  read_as "gh x -t ~ ~ -d" "gh x -t '' '' -d"
+}
+
 @test "a backslash before a line break leaves nothing behind" {
   read_as "gh api x -f a=b" $'gh api x -\\\nf a=b'
   read_as "git push" $'git \\\npush'

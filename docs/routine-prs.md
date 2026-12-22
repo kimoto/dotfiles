@@ -12,7 +12,10 @@ looks the same wherever it is opened.
 
 ## Status
 
-Every PR merges itself once the required checks pass, except `review: required`. Open
+Every PR merges itself once the required checks pass, except `review: required`
+and, in a repo with `owner-approval`, the AI account's PRs and `bot/` ones, which
+wait for an approval from the owner's account, which the Claude that checked them
+gives. Open
 it ready for review, not as a draft, and turn on squash auto-merge in the
 same step: the required checks are the gate, and the owner does not read it.
 Cloud sessions block GitHub GraphQL, so `gh pr merge --auto` fails there; use

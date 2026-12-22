@@ -73,6 +73,11 @@ case "${1:-}" in
     ;;
   pre-push)
     public_url "${3:-}" || exit 0
+    refs=$(cat)
+    tags=$(while read -r _ local_sha _; do
+      [ -n "${local_sha//0/}" ] || continue
+      printf '%s\n' "$local_sha"
+    done <<<"$refs" | tag_messages)
     commits=$(while read -r _ local_sha _ remote_sha; do
       [ -n "${local_sha//0/}" ] || continue # a branch being deleted publishes nothing
       # A remote tip this clone lacks (a force push over unfetched commits)
@@ -84,12 +89,13 @@ case "${1:-}" in
         range=("$local_sha" --not --remotes)
       fi
       unreviewed "${range[@]}"
-    done)
-    [ -n "$commits" ] || exit 0
+    done <<<"$refs")
     # shellcheck disable=SC2086 # one sha per word
-    commits=$(commits_text --no-walk=unsorted $commits)
-    [ -n "$commits" ] || exit 0
-    section "commits to push" <<<"$commits" | privacy_verdict || refused
+    [ -z "$commits" ] || commits=$(commits_text --no-walk=unsorted $commits)
+    [ -n "$tags$commits" ] || exit 0
+    [ -z "$commits" ] || commits=$(section "commits to push" <<<"$commits")
+    text=$(review_text "$commits" "$tags")
+    privacy_verdict <<<"$text" || refused
     ;;
   *) exit 0 ;;
 esac

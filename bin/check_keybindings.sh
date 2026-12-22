@@ -16,7 +16,7 @@
 # (⌘, ⌥⌘) that Ghostty translates before tmux sees them, so checking it needs
 # that translation, not just .tmux.conf; Neovim's non-leader keys (Ctrl,
 # Tab, g-prefixed LSP maps, insert-mode completion), whose cells mix
-# plugin defaults and builtins with maps; zsh's Shell helpers, which are functions, not keys;
+# plugin defaults and builtins with maps;
 # and the tables no config here binds.
 
 set -euo pipefail
@@ -284,7 +284,7 @@ table_cells() {
     $0 ~ start { insection = 1; next }
     insection && $0 ~ stop { exit }
     insection && /^\| / { print }
-  ' "$DOC" | grep -vE '^\| (Key|Word) +\|' | grep -v '^|-----')"
+  ' "$DOC" | grep -vE '^\| (Key|Word|Command) +\|' | grep -v '^|-----')"
   if [ -n "$exclude_re" ]; then
     rows="$(grep -v -E "$exclude_re" <<<"$rows")"
   fi
@@ -448,6 +448,40 @@ abbr_documented_words() {
   table_cells '^### Abbreviations' '^### ' | tr -d '`' | sort -u
 }
 
+# The first code span in each Shell helpers row is a command name. Confirm it
+# exists as a function or alias in .zshrc; ignore commented declarations.
+shell_helper_configured_names() {
+  awk '
+    /^[[:space:]]*#/ { next }
+    {
+      line = $0
+      sub(/^[[:space:]]+/, "", line)
+      if (line ~ /^[A-Za-z_][A-Za-z0-9_-]*[[:space:]]*\(\)[[:space:]]*\{/ ||
+          line ~ /^function[[:space:]]+[A-Za-z_][A-Za-z0-9_-]*([[:space:]]*\(\))?[[:space:]]*\{/) {
+        name = line
+        if (name ~ /^function[[:space:]]+/) sub(/^function[[:space:]]+/, "", name)
+        sub(/[[:space:]]*(\(\))?[[:space:]]*\{.*$/, "", name)
+        print name
+      }
+      if (line ~ /^alias[[:space:]]+/) {
+        sub(/^alias[[:space:]]+/, "", line)
+        count = split(line, aliases, /[[:space:]]+/)
+        for (i = 1; i <= count; i++) {
+          name = aliases[i]
+          sub(/=.*/, "", name)
+          if (name ~ /^[A-Za-z_][A-Za-z0-9_-]*$/) print name
+        }
+      }
+    }
+  ' "$ZSHRC" | sort -u
+}
+
+shell_helper_documented_names() {
+  # shellcheck disable=SC2016 # sed program, not shell
+  table_cells '^### Shell helpers' '^### ' |
+    sed -E 's/^`([^` ]+).*/\1/' | sort -u
+}
+
 # The leader keys config/nvim's Lua maps, one "Space+<keys>" per line:
 # every `'<leader>xx'` lhs of a `vim.keymap.set` line, and a
 # `'<leader>' .. i` lhs expanded over the `for i = lo, hi do` above it.
@@ -570,6 +604,13 @@ compare_keys ".zshrc's bindkey" "$(zsh_configured_keys)" \
 abbr_words="$(abbr_configured_words)" || rc=1
 compare_keys "abbr.zsh's ABBR_MAP" "$abbr_words" \
   "KEYBINDINGS.md's Abbreviations table" "$(abbr_documented_words)" || rc=1
+
+while IFS= read -r helper; do
+  if ! grep -Fxq "$helper" <(shell_helper_configured_names); then
+    echo "x KEYBINDINGS.md's Shell helpers table names '$helper' but .zshrc defines no function or alias"
+    rc=1
+  fi
+done < <(shell_helper_documented_names)
 
 nvim_keys="$(nvim_configured_leader_keys)" || rc=1
 compare_keys "config/nvim's keymaps" "$nvim_keys" \
