@@ -170,9 +170,9 @@ gh_write_targets() {
 }
 
 # gh_dirs_to <command> <cwd>: REPLY is the directory each gh call in it runs
-# in, one a line: read by git_subs_to, which follows cd, with each gh but one
-# that cd goes to taken for a git subcommand of that name. GIT_SUBS_LOST as it
-# sets it.
+# in, one a line: read by git_subs_to, which follows cd, with each gh that starts
+# a command, or that another command runs, taken for a git subcommand of that
+# name. GIT_SUBS_LOST as it sets it.
 gh_dirs_to() {
   local w d dirs="" as_git="" at=start
   local -a words=()
@@ -180,10 +180,13 @@ gh_dirs_to() {
   for w in ${words[@]+"${words[@]}"}; do
     case $w in
       ';' | '&' | '&&' | '|' | '|&' | '||' | '(' | ')' | '{' | '}' | ';;' | ';&' | ';;&') at=start ;;
-      cd | pushd | popd) [ "$at" != start ] || at=move ;;
-      gh) [ "$at" = move ] || as_git+=" git" ;;
+      gh) [ -z "$at" ] || as_git+=" git"; at="" ;;
       [A-Za-z_]*=*) ;;
-      *) [ "$at" = move ] || at="" ;;
+      command | doas | env | exec | nice | nohup | stdbuf | sudo | time | timeout | xargs) [ -z "$at" ] || at=run ;;
+      # Of a command that runs another: an option, its value, or how long.
+      -*) [ "$at" != run ] || at=value ;;
+      [0-9]*) [ "$at" = run ] || [ "$at" = value ] && at=run || at="" ;;
+      *) [ "$at" = value ] && at=run || at="" ;;
     esac
     as_git+=" $w"
   done
@@ -322,8 +325,8 @@ follows_tags() {
   [ "$(git -C "$2" config --type=bool push.followTags 2>/dev/null)" = true ]
 }
 
-# pushed_tags <pushes> <command>: the messages of the annotated tags those pushes
-# send. Which ones --follow-tags adds depends on what the remote has, so all count.
+# pushed_tags <pushes> <command>: the name of each tag those pushes send, and the
+# messages of the annotated ones. Which ones --follow-tags adds depends on what the remote has, so all count.
 pushed_tags() {
   local proot rest tags
   while IFS=$'\x1c' read -r _ proot _ rest _; do
@@ -384,13 +387,15 @@ repo_common_dir() {
 
 # text_files <option> <words> <dirs>: each file those words name with -F or
 # <option>, looked for in each directory. 1, and says so, for one that cannot be
-# read: its text would go out unreviewed. Not for stdin, or a file the command
-# writes itself, whose text is in the command where the command holds it.
+# read: its text would go out unreviewed. Not for stdin, a process substitution
+# (\x1e), or a file the command writes itself, whose text is in the command where
+# the command holds it.
 text_files() {
   local raw f d found
   while IFS= read -r raw; do
-    case $raw in '' | - | /dev/stdin) continue ;; esac
-    f=${raw//$'\x1f'/ } found=""
+    case $raw in '' | - | /dev/stdin | $'\x1e') continue ;; esac
+    resolve_to "$raw"
+    f=${REPLY:-${raw//$'\x1f'/ }} found=""
     case $f in
       /* | [A-Za-z]:[/\\]*) ! section_file "$f" || found=1 ;;
       *)
@@ -565,7 +570,11 @@ collect() {
     push_targets_to "$proot" "$r" "$pdir"
     any_public "$REPLY" || continue
     public_pushes+="$pkind"$'\x1c'"$proot"$'\x1c'"$r"$'\x1c'"$prest"$'\x1c'"$pdir"$'\n'
-    if [ -z "$proot" ] || [ -n "$commit" ] && same_repo "$proot" "$root"; then pushed_public=1; fi
+    # One git_subs_to cannot place may leave from the commit's repo.
+    if [ -n "$commit" ] &&
+      { [ "$pkind" = '?' ] || [ -z "$proot" ] || same_repo "$proot" "$root"; }; then
+      pushed_public=1
+    fi
   done <<<"$pushes"
   pushes=$public_pushes
   # A commit goes to its repo's origin, and where a push beside it sends it.

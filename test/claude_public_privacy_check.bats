@@ -1115,8 +1115,48 @@ on_stock() {
   visibility o pub public
   git init -q "$TMP/pub"
   git -C "$TMP/pub" remote add origin https://github.com/o/pub.git
-  bash_hook "gh pr list; cd $TMP/pub && timeout 60 gh pr create -t secretword"
+  for c in "timeout 60 gh pr create -t secretword" "sudo -u me env A=1 gh pr create -t secretword" \
+    "echo 1 | xargs -I {} gh pr close {} -c secretword"; do
+    bash_hook "gh pr list; cd $TMP/pub && $c"
+    [ "$status" -eq 2 ] || { echo "not judged: $c"; false; }
+  done
+}
+
+@test "gh: the word gh among another command's arguments runs nothing there" {
+  mkrepo o/priv
+  visibility o priv private
+  for c in "which gh" "brew install gh" "timeout 60 brew install gh"; do
+    bash_hook "cd $TMP; $c; cd $REPO && gh pr create -t secretword"
+    [ "$status" -eq 0 ] || { echo "judged: $c"; false; }
+    [ ! -e "$ASKED" ]
+  done
+}
+
+@test "a file under the home directory, or a process substitution, is read where it is" {
+  mkrepo o/pub
+  visibility o pub public
+  printf 'a note\n' >"$HOME/body.md"
+  for c in 'gh pr create -t t -F ~/body.md' 'gh pr create -t t --body-file "$HOME/body.md"' \
+    'git commit --allow-empty -F ~/body.md' 'gh pr create -t t --body-file <(echo "a note")'; do
+    rm -f "$ASKED"
+    bash_hook "$c"
+    [ "$status" -eq 0 ] || { echo "refused: $c: $output"; false; }
+    grep -q "a note" "$ASKED"
+  done
+  bash_hook 'gh pr create -t t --body-file <(echo secretword)'
   [ "$status" -eq 2 ]
+  [[ "$output" == *'"secretword"'* ]]
+}
+
+@test "commit: one beside a push of unknown place is reviewed" {
+  mkrepo o/priv
+  visibility o priv private
+  printf 'secretword\n' >"$REPO/new.txt"
+  git init -q "$TMP/other"
+  for c in "cd $TMP; sudo git push" "cd $TMP/other; sudo git push"; do
+    bash_hook "git add . && git commit -m x; $c"
+    [ "$status" -eq 2 ] || { echo "not judged: $c"; false; }
+  done
 }
 
 @test "a file named for the text that cannot be read blocks a write to a public repo" {
