@@ -949,7 +949,8 @@ outside_hook() {
   rm -f "$ASKED"
   head -c 70000 /dev/zero | tr '\0' a >"$REPO/large.txt"
   git -C "$REPO" add large.txt
-  git -C "$REPO" -c user.name=t -c user.email=t@example.com commit -q -m "add a large file"
+  # --no-verify: a git new enough to run the hook set above would judge this one too.
+  git -C "$REPO" -c user.name=t -c user.email=t@example.com commit -q --no-verify -m "add a large file"
   bash_hook "git push --no-verify && gh issue create -R o/pub -t t --body-file $TMP/body.md"
   [ "$status" -eq 2 ]
   grep -q "=== body.md ===" "$ASKED"
