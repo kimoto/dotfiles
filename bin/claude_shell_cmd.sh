@@ -10,7 +10,8 @@
 # - a blank, a line break or a ;&|()<> that quoting made part of a word is
 #   \x1f (a blank) or \x1e (the rest), so "a b" stays one word and a quoted
 #   git push is not a push; a $ or ` that quoting made text is \x1e too, so a
-#   $ left in the output is always an expansion the hook cannot know;
+#   $ left in the output is always an expansion the hook cannot know; an empty
+#   word ("") is \x1e, so the words after it keep their places;
 # - a comment and a here-document body are gone; a command substitution,
 #   process substitution or backquote is \x1e in its word, and its commands
 #   run first, in a subshell: ( cmd ) ; before the line that holds it;
@@ -236,7 +237,7 @@ SHELL_CMD_AWK='
     }
     function flush() {
       if (!INW) return
-      tok(W)
+      tok(W == "" ? OP : W)
       LASTW = WQ ? "" : W
       if (CMDPOS && !WQ && !ps && W ~ /^(if|then|do|else|elif|while|until|!|\{)$/) tok(";")
       else if (!(CMDPOS && W ~ /^[A-Za-z_][A-Za-z0-9_]*=/)) CMDPOS = 0
@@ -601,9 +602,9 @@ walk_to() {
 # shell of its own and moves nothing. A bare cd goes home; cd -, a pushd or
 # popd with +N or -N, and a path the hook cannot read leave the directory as
 # it was, and so does a move to a directory that does not exist. Not followed:
-# a cd inside a function. GIT_SUBS_LOST is 1 when a git <sub> runs after a move
-# that left the directory as it was for one of those reasons, so where it runs is
-# not known; a later move to an absolute path ends that.
+# a cd inside a function. GIT_SUBS_LOST is 1 when a git <sub> runs after a move, or
+# with a -C, that left the directory as it was for one of those reasons, so where
+# it runs is not known; a later move to an absolute path ends that.
 git_subs_to() {
   GIT_SUBS="" GIT_SUBS_LOST=""
   local dir=$2 lost="" was_lost="" w t depth=0 piped="" cases="" i
@@ -754,7 +755,7 @@ git_config_keeps_push() {
 # as kind (git when empty, ? when git's options set its config or repo),
 # where it runs and what follows it; 1 when they are none.
 git_subs_emit() {
-  local kind=${1:-git} s rest gdir w skip=""
+  local kind=${1:-git} s rest gdir w skip="" git_lost=$lost
   local -a ws=()
   shift
   s="$*"
@@ -764,7 +765,13 @@ git_subs_emit() {
   gdir=$dir
   for w in ${ws[@]+"${ws[@]}"}; do
     case $skip in
-      C) walk_to "$gdir" "$w"; gdir=$REPLY skip="" ; continue ;;
+      C)
+        walk_to "$gdir" "$w"
+        gdir=$REPLY skip=""
+        [ "$WALKED" != absolute ] || git_lost=""
+        [ "$WALKED" != unread ] && [ -d "$gdir" ] || git_lost=1
+        continue
+        ;;
       c) skip="" ; continue ;;
       cfg) skip="" ; git_config_keeps_push "$w" || kind='?' ; continue ;;
     esac
@@ -778,7 +785,7 @@ git_subs_emit() {
     esac
   done
   # shellcheck disable=SC2034 # read by the hooks that source this file
-  [ -z "$lost" ] || GIT_SUBS_LOST=1
+  [ -z "$git_lost" ] || GIT_SUBS_LOST=1
   GIT_SUBS+="$kind"$'\t'"${gdir:-.}"$'\t'"$rest"$'\n'
 }
 
