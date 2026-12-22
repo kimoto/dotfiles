@@ -43,14 +43,18 @@ gate() {
 
 @test "the reader gets the question and nothing of the caller" {
   export CLAUDE_CODE_USER_EMAIL=someone@example.com CLAUDE_CODE_SESSION_ID=abc123 GH_TOKEN=xyz
-  export CLAUDE_CODE_OAUTH_TOKEN=tok-789
+  # New each time: ps shows every process, one that merely quotes this file too.
+  token="tok-$$-$RANDOM"
+  export CLAUDE_CODE_OAUTH_TOKEN="$token"
+  leaked() { echo xyz; }
+  export -f leaked
   ask "what is a monad?"
   [ "$status" -eq 0 ]
   [ "$(cat "$TMP/stdin")" = "what is a monad?" ]
   run grep -E 'someone@|abc123|xyz' "$TMP/env" "$TMP/args"
   [ "$status" -eq 1 ]
-  grep -qx CLAUDE_CODE_OAUTH_TOKEN=tok-789 "$TMP/env"
-  run grep tok-789 "$TMP/ps"
+  grep -qx "CLAUDE_CODE_OAUTH_TOKEN=$token" "$TMP/env"
+  run grep -- "$token" "$TMP/ps"
   [ "$status" -eq 1 ]
   grep -qx "HOME=$TMP/web-reader\..*/home" "$TMP/env"
   grep -qx "$TMP/web-reader\..*/cwd" "$TMP/cwd"
@@ -166,6 +170,7 @@ https://en.example.org/wiki/Yahoo! と https://example.com/l?a[]=1 と
 
 @test "stopping it stops the reader, and still logs the question" {
   printf '%s' "$REPLY_JSON" >"$TMP/reply"
+  unset XDG_STATE_HOME
   echo "echo \$\$ >'$TMP/pid'; exec sleep 30" >"$TMP/during"
   "$READER" <<<"q9" >/dev/null 2>&1 3>&- &
   me=$!
@@ -174,7 +179,7 @@ https://en.example.org/wiki/Yahoo! と https://example.com/l?a[]=1 と
   wait "$me" || true
   run kill -0 "$(cat "$TMP/pid")"
   [ "$status" -ne 0 ]
-  [ "$(jq -r '[.question, .status] | @csv' "$XDG_STATE_HOME/web-reader/log.jsonl")" = '"q9",143' ]
+  [ "$(jq -r '[.question, .status] | @csv' "$HOME/.local/state/web-reader/log.jsonl")" = '"q9",143' ]
 }
 
 @test "it ends when its time is up" {

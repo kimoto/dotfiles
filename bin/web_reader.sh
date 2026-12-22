@@ -91,7 +91,7 @@ refuse() {
 # shellcheck source=bin/claude_privacy_lib.sh
 . "$HERE/claude_privacy_lib.sh" || exit 1
 
-for tool in claude jq gitleaks; do
+for tool in claude jq gitleaks perl; do
   command -v "$tool" >/dev/null 2>&1 || refuse "$tool is not installed"
 done
 # Without it run_limited cannot be stopped before its time is up.
@@ -147,14 +147,15 @@ settings=$(jq -n --arg me "$HERE/web_reader.sh" '
 # What the reader keeps of this environment, each because it fails without it:
 # finding programs, a language for UTF-8, the way out through a proxy and its
 # certificates, and the login. It has no tool that reads a variable or a file.
-KEEP="PATH LANG LC_ALL TMPDIR HOME CLAUDE_CONFIG_DIR WEB_READER_SEEN \
+KEEP="PATH LANG LC_ALL TMPDIR WEB_READER_SEEN \
 HTTPS_PROXY https_proxy NO_PROXY no_proxy NODE_EXTRA_CA_CERTS SSL_CERT_FILE \
 ANTHROPIC_BASE_URL CLAUDE_SESSION_INGRESS_TOKEN_FILE CLAUDE_CODE_OAUTH_TOKEN"
 # Not `env -i NAME=value`: every user of the machine can read an argument.
-# shellcheck disable=SC2016 # expanded by the shell it starts
-ONLY_KEPT='keep=" $1 "; shift
-for name in $(compgen -e); do case $keep in *" $name "*) ;; *) unset "$name" || exit 1 ;; esac; done
-exec "$@"'
+# shellcheck disable=SC2016 # perl's own variables
+ONLY_KEPT='my %keep = map { $_ => 1 } split " ", shift;
+  delete @ENV{grep { !$keep{$_} } keys %ENV};
+  $ENV{HOME} = $ENV{CLAUDE_CONFIG_DIR} = shift;
+  exec { $ARGV[0] } @ARGV or exit 127'
 
 # shellcheck disable=SC2329 # called by the trap
 # finish <status>: log what was asked, also when this was told to stop.
@@ -177,8 +178,7 @@ trap 'finish "$outcome"' EXIT
 trap 'kill $(jobs -p) 2>/dev/null; wait; exit 143' TERM INT HUP
 
 cd "$work/cwd" || exit 1
-HOME="$work/home" CLAUDE_CONFIG_DIR="$work/home" \
-  run_limited "$READER_SECONDS" bash -c "$ONLY_KEPT" _ "$KEEP" \
+run_limited "$READER_SECONDS" perl -e "$ONLY_KEPT" "$KEEP" "$work/home" \
   claude -p --model sonnet --setting-sources "" --strict-mcp-config --no-session-persistence \
   --tools WebSearch,WebFetch --allowedTools WebSearch --settings "$settings" \
   --system-prompt "$(cat "$PROMPT")" --output-format json \
