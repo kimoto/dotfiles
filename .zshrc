@@ -153,7 +153,8 @@ setopt multios # cmd >a >b で両方に書く（tee いらず）
 setopt extended_history # 履歴に実行時刻を残す（bin/usage_report.sh が読む）
 setopt noclobber # > で既存ファイルを上書きしない（>| で強制）
 setopt listpacked # 補完候補を幅を詰めて並べる
-setopt nopromptcr # 改行なしで終わった出力をプロンプトで消さない
+setopt promptcr promptsp # 改行なしで終わった出力を消さず、プロンプトは次の行から出す
+PROMPT_EOL_MARK='' # 既定の % を出さない。tmux の prefix + Y のコピーに混ざるため
 setopt complete_in_word # カーソルが単語の途中でも補完する
 setopt always_last_prompt # 補完候補を出してもプロンプトの位置を動かさない
 setopt magic_equal_subst # --prefix=~/local の~も展開できるように
@@ -575,6 +576,24 @@ _tmux_prompt_mark() {
   PROMPT=$'%{\e]133;A\a%}'"$PROMPT"
 }
 add-zsh-hook precmd _tmux_prompt_mark
+
+# Mark where a command's output starts and ends (OSC 133;C and D), so tmux's
+# prefix + Y can copy the last output and #{pane_command_status} is filled in.
+# D only after a C: an empty Enter runs no command and must not end one.
+_tmux_output_open=
+_tmux_output_start() {
+  [[ -n "$TMUX" ]] || return 0
+  _tmux_output_open=1
+  print -n '\e]133;C\a'
+}
+_tmux_output_end() {
+  local exit_status=$?
+  [[ -n "$_tmux_output_open" ]] || return 0
+  _tmux_output_open=
+  print -n "\e]133;D;$exit_status\a"
+}
+add-zsh-hook preexec _tmux_output_start
+add-zsh-hook precmd _tmux_output_end
 
 # Feature hints: a tmux key gets forgotten unless it is named when it would
 # have helped. Inside tmux, a command below leaves a one-line reminder of its
