@@ -34,16 +34,27 @@ timeout_cmd() {
   command -v timeout || command -v gtimeout
 }
 
-# judge_limited <command...>: run it for at most 45 s. Without timeout, perl,
-# which macOS ships, sets the same limit: an alarm outlives exec, and ends the
-# command.
-judge_limited() {
+# run_limited <seconds> <command...>: run it, and end it and all it started when
+# that time is up, or when this is told to end; 124 then, else its own status.
+# Without timeout, perl, which macOS ships, does the same as timeout: a process
+# group of its own, so no child is left holding the pipe the caller reads.
+run_limited() {
   local t
   if t=$(timeout_cmd); then
-    "$t" 45 "$@"
-  else
-    perl -e 'alarm shift; exec @ARGV or exit 127' 45 "$@"
+    "$t" "$@"
+    return
   fi
+  perl -e '
+    my $seconds = shift;
+    my $pid = fork;
+    defined $pid or exit 125;
+    if (!$pid) { setpgrp 0, 0; exec { $ARGV[0] } @ARGV or exit 127 }
+    setpgrp $pid, $pid;
+    $SIG{$_} = sub { kill "TERM", -$pid; exit 124 } for qw(ALRM HUP INT TERM);
+    alarm $seconds;
+    waitpid $pid, 0;
+    exit($? & 127 ? 128 + ($? & 127) : $? >> 8);
+  ' "$@"
 }
 
 judge() {
@@ -55,7 +66,7 @@ judge() {
   # No tools and no settings: the reviewer only reads, and loads none of the
   # hooks that would call these scripts again.
   { printf '%s\n<<<TEXT\n' "$PRIVACY_PROMPT"; cat; printf '\nTEXT>>>\n'; } |
-    judge_limited claude -p --model haiku --tools "" --setting-sources "" --strict-mcp-config \
+    run_limited 45 claude -p --model haiku --tools "" --setting-sources "" --strict-mcp-config \
       --output-format json 2>/dev/null |
     jq -r '.result // empty' | sed -E '/^```/d'
 }

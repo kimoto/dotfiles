@@ -920,6 +920,7 @@ outside_hook() {
 @test "a call the check fails to read is blocked, and says why" {
   mkrepo o/pub
   visibility o pub public
+  case "$(uname -s)" in MINGW* | MSYS*) skip "sets HOME when it is unset" ;; esac
   # HOME is where the check looks for git's own hook.
   run env -u HOME bash -c 'printf "%s" "$1" | "$2"' _ \
     "$(jq -nc --arg d "$REPO" '{tool_name: "Bash", cwd: $d, tool_input: {command: "git commit -m x"}}')" "$CHECK"
@@ -960,29 +961,58 @@ outside_hook() {
   [ ! -e "$ASKED" ]
 }
 
-# The model's own command, not PRIVACY_JUDGE, on a PATH that holds only what is
-# linked into it. The stand-in for claude reports the seconds its limit has left.
-@test "the reviewer runs, under a time limit, on a machine without timeout" {
+# stock_path: $TMP/stock, a PATH of only what is linked into it, with no timeout,
+# where perl first notes its last arguments and a stand-in for claude flags
+# "secretword". Git Bash copies where it should link, and a copy finds no DLL.
+stock_path() {
+  case "$(uname -s)" in MINGW* | MSYS*) skip "ln -s copies" ;; esac
   mkdir -p "$TMP/stock"
-  for t in bash cat grep head jq perl sed; do ln -s "$(command -v "$t")" "$TMP/stock/$t"; done
-  cat >"$TMP/stock/claude" <<'EOF'
-#!/usr/bin/env perl
-my $left = alarm 0;
-my $private = join("", <STDIN>) =~ /TEXT\n.*secretword/s ? "true" : "false";
-my $verdict = qq({"private":$private,"why":"limit $left"});
-$verdict =~ s/"/\\"/g;
-print qq({"result":"$verdict"});
+  for t in bash cat grep head jq sed sleep; do ln -s "$(command -v "$t")" "$TMP/stock/$t"; done
+  cat >"$TMP/stock/perl" <<EOF
+#!$BASH
+printf '%s ' "\${@:3}" >"$TMP/limit"
+exec "$(command -v perl)" "\$@"
 EOF
-  chmod +x "$TMP/stock/claude"
-  verdict() {
-    run env -u PRIVACY_JUDGE PATH="$TMP/stock" "$BASH" -c '. "$1"; ! command -v timeout && privacy_verdict <<<"$2"' _ \
-      "$REPO_ROOT/bin/claude_privacy_lib.sh" "$1"
-  }
-  verdict "fix: a typo"
-  [ "$status" -eq 0 ] || { echo "$output"; false; }
-  verdict "about the secretword"
-  [ "$status" -eq 1 ]
-  [[ "$output" == *"Why: limit 4"[0-9]* ]] || { echo "$output"; false; }
+  cat >"$TMP/stock/claude" <<EOF
+#!$BASH
+grep -q '^about the secretword' && p=true || p=false
+echo "{\\"result\\":\\"{\\\\\\"private\\\\\\":\$p}\\"}"
+EOF
+  chmod +x "$TMP/stock/perl" "$TMP/stock/claude"
+}
+
+# on_stock <script> [args]: that bash script, with the library read, on that PATH.
+on_stock() {
+  local script=$1
+  shift
+  run env -u PRIVACY_JUDGE PATH="$TMP/stock" "$BASH" -c ". \"$REPO_ROOT/bin/claude_privacy_lib.sh\"; $script" _ "$@"
+}
+
+@test "the reviewer runs, under a time limit, with timeout, gtimeout or neither" {
+  stock_path
+  for name in none timeout gtimeout; do
+    rm -f "$TMP/limit" "$TMP/stock/timeout" "$TMP/stock/gtimeout"
+    if [ "$name" != none ]; then
+      printf '#!%s\necho "$*" >"%s"\nshift\nexec "$@"\n' "$BASH" "$TMP/limit" >"$TMP/stock/$name"
+      chmod +x "$TMP/stock/$name"
+    fi
+    on_stock 'privacy_verdict <<<"$1"' "fix: a typo"
+    [ "$status" -eq 0 ] || { echo "$name: $output"; false; }
+    [[ "$(cat "$TMP/limit")" == "45 claude -p "* ]] || { echo "$name: $(cat "$TMP/limit")"; false; }
+    on_stock 'privacy_verdict <<<"$1"' "about the secretword"
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"found the owner's private life"* ]] || { echo "$name: $output"; false; }
+  done
+}
+
+@test "the time limit without timeout ends every process, and passes a status on" {
+  stock_path
+  SECONDS=0
+  on_stock 'run_limited 1 bash -c "sleep 20 & sleep 20" | cat; echo "${PIPESTATUS[0]}"'
+  [ "$output" = 124 ]
+  [ "$SECONDS" -lt 10 ]
+  on_stock 'run_limited 5 bash -c "exit 7"'
+  [ "$status" -eq 7 ]
 }
 
 @test "each part of a command is judged by where it goes itself" {
@@ -1018,9 +1048,11 @@ EOF
   [ "$status" -eq 2 ]
   ! grep -q "change to commit" "$ASKED"
   git -C "$REPO" -c user.name=t -c user.email=t@example.com commit -q --allow-empty -m "about the secretword"
-  outside_hook "git commit -m x; git -C $REPO push"
-  [ "$status" -eq 2 ]
-  ! grep -q "change to commit" "$ASKED"
+  for c in "git commit -m x; git -C $REPO push" "git commit -m secretword; sudo git push"; do
+    outside_hook "$c"
+    [ "$status" -eq 2 ] || { echo "not judged: $c"; false; }
+    ! grep -q "change to commit" "$ASKED" || { echo "read a change: $c"; false; }
+  done
 }
 
 @test "gh: a write whose repo the check cannot know counts as public" {
