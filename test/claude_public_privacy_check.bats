@@ -1022,3 +1022,66 @@ EOF
   [ "$status" -eq 2 ]
   ! grep -q "change to commit" "$ASKED"
 }
+
+@test "gh: a write whose repo the check cannot know counts as public" {
+  mkrepo o/priv
+  visibility o priv private
+  mkdir "$REPO/gh" "$TMP/plain"
+  git init -q "$TMP/gitlab"
+  git -C "$TMP/gitlab" remote add origin https://gitlab.com/o/r.git
+  git init -q "$TMP/noremote"
+  for c in 'cd "$DIR" && gh pr create -t secretword' "gh repo clone o/new && cd new && gh pr create -t secretword" \
+    'pushd +1; gh pr create -t secretword' 'cd "$DIR"; cd gh; gh pr create -t secretword' \
+    'export GH_REPO="$R"; gh pr create -t secretword' "read -r GH_REPO; export GH_REPO; gh pr create -t secretword" \
+    'gh pr create -R "$R" -t secretword' 'gh pr create -R "o/$R" -t secretword' \
+    'gh pr create --repo "$(cat repo)" -t secretword' "cd $TMP/gitlab && gh pr create -t secretword" \
+    "cd $TMP/noremote && gh pr create -t secretword" "cd $TMP/plain && gh pr create -t secretword"; do
+    rm -f "$ASKED"
+    bash_hook "$c"
+    [ "$status" -eq 2 ] || { echo "not judged: $c"; false; }
+  done
+  # Known to be private, from the session's own checkout and from elsewhere.
+  for c in "gh pr create -t secretword" "gh pr create -R o/priv -t secretword" "gh pr create -Ro/priv -t secretword" \
+    "cd gh && gh pr create -t secretword" '(cd "$DIR" && ls); gh pr create -t secretword' \
+    "cd \"\$DIR\"; cd $REPO && gh pr create -t secretword" 'cd "$DIR"; gh pr create -R o/priv -t secretword' \
+    "export GH_REPO=o/priv; gh pr create -t secretword" "gh pr create -t 'the GH_REPO secretword' -b gh"; do
+    rm -f "$ASKED"
+    bash_hook "$c"
+    [ "$status" -eq 0 ] || { echo "judged: $c"; false; }
+    [ ! -e "$ASKED" ]
+  done
+}
+
+@test "gh: a repo named by a glued -R or an exported GH_REPO is judged" {
+  mkrepo o/priv
+  visibility o priv private
+  visibility o pub public
+  for c in "gh pr create -Ro/pub -t secretword" "gh pr create -R=o/pub -t secretword" \
+    "export GH_REPO=o/pub; gh pr create -t secretword" "gh pr create -R o/priv -R o/pub -t secretword"; do
+    rm -f "$ASKED"
+    bash_hook "$c"
+    [ "$status" -eq 2 ] || { echo "not judged: $c"; false; }
+  done
+  TOOL=PowerShell bash_hook "\$env:GH_REPO = 'o/pub'; gh pr create -t secretword"
+  [ "$status" -eq 2 ]
+}
+
+@test "gh: the session's own checkout counts, also when gh moves to another" {
+  mkrepo o/pub
+  visibility o pub public
+  visibility o priv private
+  git init -q "$TMP/priv"
+  git -C "$TMP/priv" remote add origin https://github.com/o/priv.git
+  bash_hook "cd $TMP/priv && gh pr create -t secretword"
+  [ "$status" -eq 2 ]
+}
+
+@test "gh: a directory named gh is a directory" {
+  mkrepo o/priv
+  visibility o priv private
+  git init -q "$TMP/gh"
+  git -C "$TMP/gh" remote add origin https://github.com/o/priv.git
+  outside_hook "cd gh && gh pr create -t secretword"
+  [ "$status" -eq 0 ] || { echo "$output"; false; }
+  [ ! -e "$ASKED" ]
+}

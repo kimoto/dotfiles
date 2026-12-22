@@ -125,9 +125,16 @@ repo_words() {
   case $1 in *repos/* | *-R* | *--repo* | *GH_REPO=*) ;; *) return 1 ;; esac
   grep -oE '[[:space:]](https://[^/[:space:]]+)?/?repos/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+' <<<"$1" |
     sed -E 's#^[[:space:]](https://[^/]+)?/?repos/##; s#/# #'
-  grep -oE '((-R|--repo)[[:space:]=]+|GH_REPO=)[^[:space:];&|()]+' <<<"$1" |
-    sed -E 's#^(-R|--repo)[[:space:]=]+##; s#^GH_REPO=##; s#^[a-z]+://##; s#/+$##
-      s#^[^/]*\.[^/]*/([^/]+/[^/]+)$#\1#; s#/# #'
+  repo_flags "$1"
+}
+
+# repo_flags <text>: in repo_words, those of -R/--repo and GH_REPO; "? ?", which
+# counts as public, for one that is no OWNER/REPO, as when the shell fills it in.
+repo_flags() {
+  grep -oE '((^|[[:space:]])(-R[[:space:]=]*|--repo[[:space:]=]+)|GH_REPO=)[^[:space:];&|()]+' <<<"$1" |
+    sed -E 's#^[[:space:]]*(-R[[:space:]=]*|--repo[[:space:]=]+|GH_REPO=)##; s#^[a-z]+://##; s#/+$##
+      s#^[^/]*\.[^/]*/([^/]+/[^/]+)$#\1#; s#/# #
+      /^[A-Za-z0-9_.-]+ [A-Za-z0-9_.-]+$/!s/.*/? ?/'
 }
 
 # url_repos <text>: "owner repo" of each github.com PR or issue URL in it.
@@ -154,11 +161,7 @@ gh_write_targets() {
     # Only gh api reads a repo from its words; a title or body may name one.
     t=""
     [[ $call =~ ^gh[[:space:]]+api[[:space:]] ]] && t=$(repo_words "$call" | head -n 1)
-    case $call in
-      *-R* | *--repo*)
-        [ -n "$t" ] || t=$(repo_words "$(grep -oE '(-R|--repo)[[:space:]=]+[^[:space:]]+' <<<"$call")" | head -n 1)
-        ;;
-    esac
+    case $call in *-R* | *--repo*) [ -n "$t" ] || t=$(repo_flags "$call") ;; esac
     printf '%s\n' "${t:-$2}"
     # A PR or issue named by URL is in that repo. Text may name one too, so it
     # adds a repo to judge and never takes one away.
@@ -167,33 +170,57 @@ gh_write_targets() {
 }
 
 # gh_dirs_to <command> <cwd>: REPLY is the directory each gh call in it runs
-# in, one a line: read by git_subs_to, which follows cd, with each gh taken for
-# a git subcommand of that name.
+# in, one a line: read by git_subs_to, which follows cd, with each gh that starts
+# a command taken for a git subcommand of that name. GIT_SUBS_LOST as it sets it.
 gh_dirs_to() {
-  local kind d rest dirs="" c=" $1 "
-  git_subs_to "${c// gh / git gh }" "$2" gh
-  while IFS=$'\t' read -r kind d rest; do
+  local w d dirs="" as_git="" starts=1
+  local -a words=()
+  read -ra words <<<"$1"
+  for w in ${words[@]+"${words[@]}"}; do
+    case $w in
+      ';' | '&' | '&&' | '|' | '|&' | '||' | '(' | ')' | '{' | '}' | ';;' | ';&' | ';;&') starts=1 ;;
+      [A-Za-z_]*=*) ;;
+      gh) [ -z "$starts" ] || as_git+=" git"; starts="" ;;
+      *) starts="" ;;
+    esac
+    as_git+=" $w"
+  done
+  git_subs_to "$as_git" "$2" gh
+  while IFS=$'\t' read -r _ d _; do
     [ -z "$d" ] || dirs+=$d$'\n'
   done <<<"$GIT_SUBS"
   REPLY=${dirs:-$2}
   shell_cmd_chomp
 }
 
-# gh_default_targets <cwd> <dirs>: "owner repo" of the origin gh reads its repo
-# from when its words name none, for the session's checkout and each directory a
-# gh runs in; "? ?", which counts as public, for one of those in no repo.
+# gh_default_targets <command> <cwd> <dirs>: "owner repo" of each repo gh may
+# write to when its words name none, after gh_dirs_to: the origin of the session's
+# checkout and of each directory a gh runs in, and what the command sets GH_REPO
+# to. "? ?", which counts as public, for a gh whose directory or GH_REPO is not
+# known, or whose directory has no origin owner_repo reads; the session's own
+# directory, when no gh runs there, adds nothing then.
 gh_default_targets() {
-  local d root seen=$'\n'
+  local d w seen=$'\n'
+  local -a words=()
+  [ -z "$GIT_SUBS_LOST" ] || printf '? ?\n'
+  read -ra words <<<"$1"
+  for w in ${words[@]+"${words[@]}"}; do
+    # shellcheck disable=SC2016 # PowerShell's spelling of it
+    case ${w#'$env:'} in
+      GH_REPO=?*) repo_flags "${w#'$env:'}" ;;
+      GH_REPO | GH_REPO=) printf '? ?\n' ;;
+    esac
+  done
   while IFS= read -r d; do
     [[ $seen != *$'\n'"$d"$'\n'* ]] || continue
     seen+=$d$'\n'
-    root=$(git -C "$d" rev-parse --show-toplevel 2>/dev/null)
-    if [ -n "$root" ]; then
-      owner_repo "$(git -C "$root" remote get-url origin 2>/dev/null)"
-    elif [[ $'\n'$2$'\n' == *$'\n'"$d"$'\n'* ]]; then
+    owner_repo_to "$(git -C "$d" remote get-url origin 2>/dev/null)"
+    if [ -n "$REPLY" ]; then
+      printf '%s\n' "$REPLY"
+    elif [[ $'\n'$3$'\n' == *$'\n'"$d"$'\n'* ]]; then
       printf '? ?\n'
     fi
-  done <<<"$1"$'\n'"$2"
+  done <<<"$2"$'\n'"$3"
 }
 
 # push_url_rewrite <root> <word> <dir>: for a word no remote has, a URL or
@@ -332,7 +359,7 @@ gh_public_writes_to() {
   local default call calls
   gh_dirs_to "$1" "$2"
   gh_dirs=$REPLY
-  default=$(gh_default_targets "$2" "$gh_dirs")
+  default=$(gh_default_targets "$1" "$2" "$gh_dirs")
   gh_calls_to "$1"
   calls=$GH_CALLS
   [ "$GH_CALLS_N" -eq "$GH_WORDS" ] || calls=$1
