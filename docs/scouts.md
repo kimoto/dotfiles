@@ -127,6 +127,9 @@ the ledger and goes only to the run's report.
 
 Upstream read: fzf 0.76.0, lefthook 2.3.3 (2026-12-19).
 
+Rivals compared, one pair a month: tmux vs zellij 0.46.1, keep tmux: its inbox
+of waiting agents is already the agent switcher here (2026-12-22).
+
 What is in use: `Brewfile.*`, `mise.toml`, the tools under `config/`, the zsh
 and tmux plugin lists, and `claudecode/` and `codex/`. A pick is something that
 changes everyday work at the prompt or in the editor. A third-party tool is
