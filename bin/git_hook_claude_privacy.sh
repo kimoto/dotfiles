@@ -51,18 +51,6 @@ unreviewed() {
   done
 }
 
-# tag_messages <object>: the name and message of the annotated tag it is, and of
-# each tag that one points at; nothing for any other object.
-tag_messages() {
-  local sha=$1 body
-  while [ "$(git cat-file -t "$sha" 2>/dev/null)" = tag ]; do
-    body=$(git cat-file tag "$sha")
-    sed -n '/^tag /p; /^$/q' <<<"$body"
-    sed '1,/^$/d' <<<"$body"
-    sha=$(sed -n 's/^object //p; /^$/q' <<<"$body")
-  done
-}
-
 case "${1:-}" in
   commit-msg)
     public_url "$(git remote get-url origin 2>/dev/null)" || exit 0
@@ -87,8 +75,9 @@ case "${1:-}" in
     public_url "${3:-}" || exit 0
     refs=$(cat)
     tags=$(while read -r _ local_sha _; do
-      [ -z "$local_sha" ] || tag_messages "$local_sha"
-    done <<<"$refs")
+      [ -n "${local_sha//0/}" ] || continue
+      printf '%s\n' "$local_sha"
+    done <<<"$refs" | tag_messages)
     commits=$(while read -r _ local_sha _ remote_sha; do
       [ -n "${local_sha//0/}" ] || continue # a branch being deleted publishes nothing
       # A remote tip this clone lacks (a force push over unfetched commits)
@@ -104,10 +93,9 @@ case "${1:-}" in
     # shellcheck disable=SC2086 # one sha per word
     [ -z "$commits" ] || commits=$(commits_text --no-walk=unsorted $commits)
     [ -n "$tags$commits" ] || exit 0
-    {
-      [ -z "$tags" ] || section "tags to push" <<<"$tags"
-      [ -z "$commits" ] || section "commits to push" <<<"$commits"
-    } | privacy_verdict || refused
+    [ -z "$commits" ] || commits=$(section "commits to push" <<<"$commits")
+    text=$(review_text "$commits" "$tags")
+    privacy_verdict <<<"$text" || refused
     ;;
   *) exit 0 ;;
 esac

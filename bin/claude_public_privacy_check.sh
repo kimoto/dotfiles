@@ -248,7 +248,7 @@ push_targets_to() {
 # when it pushes somewhere other than it fetches from, which is what those
 # refs track.
 pushed_text() {
-  local pkind proot r rest pdir b tags told
+  local pkind proot r rest pdir b tags
   local -a not=() refs=()
   while IFS=$'\x1c' read -r pkind proot r rest pdir; do
     [ -n "$proot" ] || continue
@@ -258,7 +258,7 @@ pushed_text() {
         "$(git -C "$proot" remote get-url --all "$r" 2>/dev/null)" ]; then
       not=(--not "--remotes=$r")
     fi
-    # Tags as they are, with their messages; branches by name. Neither read
+    # Tags as they are; branches by name. Neither read
     # (a commit, a ref this cannot place): HEAD. One log for all of them, so
     # commits they share are read once and its cap holds for the push.
     git_push_tags_to "$rest" "$proot"
@@ -272,31 +272,88 @@ pushed_text() {
       refs+=("refs/heads/$b")
     done <<<"$REPLY"
     [ "${#refs[@]}" -gt 0 ] || refs=(HEAD)
-    # Which annotated tags --follow-tags adds depends on what the remote has, so
-    # all count. Their messages only: their commits are on the branch pushed.
-    told=$tags
-    if [[ " $rest " == *' --follow-tags '* ]] ||
-      { [[ " $rest " != *' --no-follow-tags '* ]] &&
-        [ "$(git -C "$proot" config --type=bool push.followTags 2>/dev/null)" = true ]; }; then
-      told+=$'\n'$(git -C "$proot" for-each-ref --format='%(objecttype) %(refname)' refs/tags/ |
-        sed -n 's/^tag //p')
-    fi
-    if [ -n "${told//$'\n'/}" ]; then
-      section_head "tags to push"
-      # shellcheck disable=SC2086 # one ref per line, and a ref has no space
-      git -C "$proot" for-each-ref --count=100 --sort=-creatordate \
-        --format='tag %(refname:short)%0a%(contents)' $told || true
-    fi
     section_head "commits to push"
     # No commit to show is no failure: grep -v finding no line returns 1.
     (cd "$proot" && commits_text "${refs[@]}" ${not[@]+"${not[@]}"}) || true
   done <<<"$1"
 }
 
+# follows_tags <words after push> <dir> <command>: the push adds the annotated
+# tags its commits have: by the last option that says, in any spelling of it git
+# takes, else by config, where one the command sets counts as on.
+follows_tags() {
+  local w said=""
+  local -a words=()
+  read -ra words <<<"$1"
+  for w in ${words[@]+"${words[@]}"}; do
+    case $w in --fol*) said=1 ;; --no-fol*) said=0 ;; esac
+  done
+  [ -z "$said" ] || { [ "$said" = 1 ]; return; }
+  case $3 in *[Pp][Uu][Ss][Hh].[Ff][Oo][Ll][Ll][Oo][Ww][Tt][Aa][Gg][Ss]*) return 0 ;; esac
+  [ "$(git -C "$2" config --type=bool push.followTags 2>/dev/null)" = true ]
+}
+
+# pushed_tags <pushes> <command>: the messages of the annotated tags those pushes
+# send. Which ones --follow-tags adds depends on what the remote has, so all count.
+pushed_tags() {
+  local proot rest tags
+  while IFS=$'\x1c' read -r _ proot _ rest _; do
+    [ -n "$proot" ] || continue
+    git_push_tags_to "$rest" "$proot"
+    tags=$REPLY
+    ! follows_tags "$rest" "$proot" "$2" || tags=refs/tags/
+    [ -n "$tags" ] || continue
+    # shellcheck disable=SC2086 # one ref per line, and a ref has no space
+    git -C "$proot" for-each-ref --format='%(objectname)' $tags | (cd "$proot" && tag_messages)
+  done <<<"$1"
+  return 0
+}
+
+# publish_text: in collect, the command and what its commit, pushes and gh
+# writes send, but for the tags' messages.
+publish_text() {
+  local f d
+  section_head "command"
+  printf '%s\n' "$ran"
+  if [ -n "$gh" ]; then
+    # The body a PR or issue reads from a file, looked for in the session's
+    # directory and in each one a gh runs in. Before what git publishes, whose
+    # size could push it past what the reviewer reads.
+    while IFS= read -r f; do
+      f=${f//$'\x1f'/ }
+      while IFS= read -r d; do
+        case "$f" in /* | [A-Za-z]:[/\\]*) d="" ;; *) d+=/ ;; esac
+        # shellcheck disable=SC2094 # the name is only a heading; nothing writes $f
+        if [ -f "$d$f" ]; then section "$(basename "$f")" <"$d$f"; fi
+        [ -n "$d" ] || break
+      done < <(printf '%s\n' "${cwd:-.}" "$gh_dirs" | sort -u)
+    done < <([[ $cmd == *--body-file* || $cmd == *-F* ]] || exit 0
+      grep -oE '(--body-file|-F)[[:space:]=]+[^[:space:];&|]+' <<<"$cmd" |
+      sed -E 's/^(--body-file|-F)[[:space:]=]+//')
+  fi
+  case "$kind" in
+    commit)
+      # Against HEAD, not only the index: `git add x && git commit` arrives as
+      # one command, before x is staged.
+      section_head "change to commit"
+      git -C "$root" diff --no-color --no-ext-diff HEAD 2>/dev/null | grep '^[+@]'
+      section_head "untracked files"
+      (cd "$root" && git ls-files -z --others --exclude-standard | xargs -0 -r head -c 20000 2>/dev/null)
+      # A commit and a push in one command: the push carries what is already
+      # committed, too.
+      pushed_text "$pushes"
+      ;;
+    push)
+      pushed_text "$pushes"
+      ;;
+  esac
+  return 0
+}
+
 # collect: print the text this call would publish; exit 0 when it publishes
 # nothing to a public repo.
 collect() {
-  local payload=$1 tool ran cmd cwd root target="" gh_dirs="" owner repo f d kind="" gh=""
+  local payload=$1 tool ran cmd cwd root target="" gh_dirs="" owner repo kind="" gh=""
   local ran_read=""
   if shell_cmd_json "$payload" cr:.tool_name cr:.cwd .tool_input.command; then
     tool=${SHELL_CMD_JSON[0]} cwd=${SHELL_CMD_JSON[1]} ran=${SHELL_CMD_JSON[2]} ran_read=1
@@ -424,40 +481,11 @@ collect() {
   done <<<"$target"
   [ -n "$public" ] || exit 0
 
-  section_head "command"
-  printf '%s\n' "$ran"
-  if [ -n "$gh" ]; then
-    # The body a PR or issue reads from a file, looked for in the session's
-    # directory and in each one a gh runs in. Before what git publishes, whose
-    # size could push it past what the reviewer reads.
-    while IFS= read -r f; do
-      f=${f//$'\x1f'/ }
-      while IFS= read -r d; do
-        case "$f" in /* | [A-Za-z]:[/\\]*) d="" ;; *) d+=/ ;; esac
-        # shellcheck disable=SC2094 # the name is only a heading; nothing writes $f
-        if [ -f "$d$f" ]; then section "$(basename "$f")" <"$d$f"; fi
-        [ -n "$d" ] || break
-      done < <(printf '%s\n' "${cwd:-.}" "$gh_dirs" | sort -u)
-    done < <([[ $cmd == *--body-file* || $cmd == *-F* ]] || exit 0
-      grep -oE '(--body-file|-F)[[:space:]=]+[^[:space:];&|]+' <<<"$cmd" |
-      sed -E 's/^(--body-file|-F)[[:space:]=]+//')
-  fi
-  case "$kind" in
-    commit)
-      # Against HEAD, not only the index: `git add x && git commit` arrives as
-      # one command, before x is staged.
-      section_head "change to commit"
-      git -C "$root" diff --no-color --no-ext-diff HEAD 2>/dev/null | grep '^[+@]'
-      section_head "untracked files"
-      (cd "$root" && git ls-files -z --others --exclude-standard | xargs -0 -r head -c 20000 2>/dev/null)
-      # A commit and a push in one command: the push carries what is already
-      # committed, too.
-      pushed_text "$pushes"
-      ;;
-    push)
-      pushed_text "$pushes"
-      ;;
-  esac
+  # Capped here, so the reviewer's limit falls on each part and not on the last.
+  local text tags
+  text=$(publish_text) || exit 1
+  tags=$(pushed_tags "$pushes" "$cmd") || exit 1
+  review_text "$text" "$tags"
 }
 
 payload=$(cat) || exit 0

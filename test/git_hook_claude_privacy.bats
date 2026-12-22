@@ -246,6 +246,41 @@ ZERO=0000000000000000000000000000000000000000
   grep -q "fix: a typo" "$ASKED"
 }
 
+# tag_at <epoch> <name> <message>: an annotated tag made at that time.
+tag_at() {
+  GIT_COMMITTER_DATE="$1 +0000" git -C "$REPO" tag -a -m "$3" "$2"
+}
+
+@test "push: long tag messages and long commits do not hide each other" {
+  mkrepo o/pub
+  visibility o pub public
+  base=$(git -C "$REPO" rev-parse HEAD)
+  long=$(head -c 90000 /dev/zero | tr '\0' a)
+  git -C "$REPO" commit -q --allow-empty -m "about the secretword"
+  git -C "$REPO" tag -a -F - v1 <<<"$long"
+  pre_push https://github.com/o/pub.git "$(git -C "$REPO" rev-parse v1)" "$base"
+  [ "$status" -ne 0 ]
+  [[ "$output" == *'"secretword"'* ]]
+  git -C "$REPO" commit -q --amend --allow-empty -F - <<<"$long"
+  git -C "$REPO" tag -a -m 'about the secretword' v2
+  pre_push https://github.com/o/pub.git "$(git -C "$REPO" rev-parse v2)" "$base"
+  [ "$status" -ne 0 ]
+  [[ "$output" == *'"secretword"'* ]]
+}
+
+@test "push: tags are read newest first, each with its own name" {
+  mkrepo o/pub
+  visibility o pub public
+  git -C "$REPO" update-ref refs/remotes/origin/main HEAD
+  tag_at 1700000000 older one
+  tag_at 1800000000 newer two
+  tag_at 1750000000 middle three
+  run bash -c 'cd "$1" && git for-each-ref --format="%(refname) %(objectname) %(refname) $3" refs/tags/ |
+    "$2" pre-push origin https://github.com/o/pub.git' _ "$REPO" "$HOOK" "$ZERO"
+  [ "$status" -eq 0 ]
+  [ "$(grep '^tag ' "$ASKED" | tr '\n' ' ')" = "tag newer tag middle tag older " ]
+}
+
 @test "push: a private remote, or only a branch deletion, never asks" {
   mkrepo o/pub
   visibility o pub public

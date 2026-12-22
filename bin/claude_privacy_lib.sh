@@ -8,8 +8,9 @@
 
 # What the model reads past this is cut: a large diff is rarely where a
 # personal remark hides, and the call has to stay quick.
-# shellcheck disable=SC2034 # read by the scripts that source this
 PRIVACY_MAX_BYTES=60000
+# Read on top of that when a push sends tags, so a large diff does not hide them.
+PRIVACY_TAG_BYTES=20000
 
 # read, not command substitution: bash 3.2 (macOS /bin/bash) parses a
 # here-document inside one as code, and the apostrophes below break the script.
@@ -173,6 +174,41 @@ commits_text() {
     grep -vE '^(-|index |diff --git)'
 }
 
+# tag_messages: the name and message of each annotated tag among the objects on
+# stdin, one a line, and of each tag that one points at. The newest 100, newest
+# first, so what the reviewer's limit cuts is the oldest.
+tag_messages() {
+  local tags sha line body
+  tags=$(git cat-file --batch-check='%(objecttype) %(objectname)' 2>/dev/null | sed -n 's/^tag //p')
+  [ -n "$tags" ] || return 0
+  # "<sha> tag <size>", then that many bytes and a line break, for each tag.
+  git cat-file --batch <<<"$tags" | LC_ALL=C awk '
+    left <= 0 { sha = $1; left = $3 + 1; header = 1; when = 0; next }
+    { left -= length($0) + 1 }
+    header && /^tagger / { when = $(NF - 1) }
+    header && /^$/ { print when, sha; header = 0 }
+  ' | sort -rn | sed -n '1,100p' | while read -r _ sha; do
+    while [ "$(git cat-file -t "$sha" 2>/dev/null)" = tag ]; do
+      body=$(git cat-file tag "$sha")
+      while IFS= read -r line; do
+        case $line in
+          'object '*) sha=${line#object } ;;
+          'tag '*) printf '%s\n' "$line" ;;
+          '') break ;;
+        esac
+      done <<<"$body"
+      printf '%s\n' "${body#*$'\n\n'}"
+    done
+  done
+}
+
+# review_text <text> <tags>: both for privacy_verdict, the tags from
+# tag_messages after a text cut to its own limit: neither pushes the other out.
+review_text() {
+  head -c "$PRIVACY_MAX_BYTES" <<<"$1"
+  [ -z "$2" ] || section "tags to push" <<<"$2"
+}
+
 # section <title>: stdin under a heading, so the model can say where.
 # section_head prints the heading alone, for text that needs no cat to pass.
 section() {
@@ -198,7 +234,7 @@ privacy_unreviewed() {
 # It runs only for Claude, so the owner can still publish by hand.
 privacy_verdict() {
   local text verdict private
-  text=$(head -c "$PRIVACY_MAX_BYTES")
+  text=$(head -c "$((PRIVACY_MAX_BYTES + PRIVACY_TAG_BYTES))")
   [ -n "$text" ] || return 0
   verdict=$(judge <<<"$text") || verdict=""
   private=$(jq -r 'if .private == true then "yes" elif .private == false then "no" else empty end' \

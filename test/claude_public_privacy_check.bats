@@ -764,13 +764,43 @@ T -X POST -H 'X: secretword'"; do
   visibility o pub public
   git -C "$REPO" update-ref refs/remotes/origin/main HEAD
   git -C "$REPO" -c user.name=t -c user.email=t@example.com tag -a -m 'about the secretword' v1
-  bash_hook "git push --follow-tags"
-  [ "$status" -eq 2 ]
-  git -C "$REPO" config push.followTags true
-  bash_hook "git push origin HEAD"
-  [ "$status" -eq 2 ]
+  for c in "git push --follow-tags" "git push --follow-tag origin HEAD" "git push --no-follow-tags --fol" \
+    "git -c push.followTags=true push" "git config push.followtags true && git push"; do
+    bash_hook "$c"
+    [ "$status" -eq 2 ] || { echo "not judged: $c"; false; }
+  done
+  for v in true yes 1; do
+    git -C "$REPO" config push.followTags "$v"
+    bash_hook "git push origin HEAD"
+    [ "$status" -eq 2 ] || { echo "not judged: $v"; false; }
+  done
   bash_hook "git push --no-follow-tags"
   [ "$status" -eq 0 ]
+  git -C "$REPO" config push.followTags no
+  bash_hook "git push origin HEAD"
+  [ "$status" -eq 0 ]
+}
+
+@test "push: tags read from the command come newest first, by name, behind the commits" {
+  mkrepo o/pub
+  visibility o pub public
+  local u="-c user.name=t -c user.email=t@example.com"
+  git -C "$REPO" $u commit -q --allow-empty -m "about the secretword"
+  head -c 90000 /dev/zero | tr '\0' a | GIT_COMMITTER_DATE="1700000000 +0000" git -C "$REPO" $u tag -a -F - older
+  GIT_COMMITTER_DATE="1800000000 +0000" git -C "$REPO" $u tag -a -m "a note" newer
+  bash_hook "git push --tags origin HEAD"
+  [ "$status" -eq 2 ]
+  [ "$(grep '^tag ' "$ASKED" | tr '\n' ' ')" = "tag newer tag older " ]
+}
+
+@test "push: a tag that points at another has both read from the command" {
+  mkrepo o/pub
+  visibility o pub public
+  local u="-c user.name=t -c user.email=t@example.com -c advice.nestedTag=false"
+  git -C "$REPO" $u tag -a -m "about the secretword" inner
+  git -C "$REPO" $u tag -a -m "a note" outer inner
+  bash_hook "git push origin outer"
+  [ "$status" -eq 2 ]
 }
 
 # Payloads Claude Code never sends, read the way one jq per field reads them:
