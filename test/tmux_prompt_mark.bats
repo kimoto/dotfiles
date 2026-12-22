@@ -35,7 +35,9 @@ setup() {
 }
 
 @test "output marks pair up, carry the exit status, and skip an empty Enter" {
-  run zsh -f -c "
+  # CI is cleared: .zshrc turns err_exit on under it, and the failing command
+  # this feeds in would end the shell.
+  run env CI= zsh -f -c "
     export ZDOTDIR='$REPO_ROOT'
     export DOTFILES_NO_SYNC_CHECK=1
     export DOTFILES_NO_BREW_CHECK=1
