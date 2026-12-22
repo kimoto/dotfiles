@@ -1291,7 +1291,7 @@ two_repos() {
   done
   REPO="$TMP/priv"
   for c in "gh gist create - <<<secretword" "gh repo create o/new --public -d secretword" \
-    "gh repo edit o/pub -d secretword" "gh project create --owner o --title secretword"; do
+    "gh repo edit o/pub -d secretword"; do
     judged "$c"
   done
   for c in "gh repo create o/new --private -d secretword" "gh repo edit o/priv -d secretword" \
@@ -1384,8 +1384,6 @@ E" "printf 'a note' | gh pr comment 3 -F -" "gh api repos/o/pub/issues -f body=@
   REPO="$TMP/priv"
   for c in "gh api \"repos/\$R/issues\" -f title=secretword" "gh api \"\$URL\" -f title=secretword" \
     "gh api repositories/123/issues -f title=secretword" "gh api gists -f description=secretword" \
-    "gh api graphql -f query='mutation { x(body:\"secretword\") }'" \
-    "gh api graphql -f query=\"\$Q\" -f body=secretword" \
     "gh issue close \"https://github.com/\$R/issues/3\" -c secretword" \
     "gh issue transfer 3 o/pub # secretword"; do
     judged "$c"
@@ -1544,4 +1542,176 @@ a secretword
       [[ "$output" == 124 || "$output" == 137 ]] || { echo "$name: $output"; false; }
     done
   done
+}
+
+@test "an empty option value keeps the option after it" {
+  two_repos
+  printf 'secretword\n' >"$REPO/b.md"
+  judged "gh release create v1 --title \"\" --notes-file b.md"
+  judged "gh pr create -t '' -F b.md"
+  REPO="$TMP/priv"
+  judged "gh issue create -t secretword --body \"\" -R o/pub"
+  passed "gh issue create -t secretword --body \"\""
+}
+
+@test "gh: a graphql or project write is judged by its checkout or a URL in it, where it holds text" {
+  two_repos
+  local q='mutation { addComment(input:{subjectId:"X", body:"secretword"}) { clientMutationId } }' c r
+  local here="gh api graphql -f query=\"\$(cat <<'EOF'
+$q
+EOF
+)\""
+  printf '%s\n' "$q" >"$REPO/add.graphql"
+  cp "$REPO/add.graphql" "$TMP/priv/"
+  local writes=("gh api graphql -f query='$q'" "$here" "gh api graphql -F query=@add.graphql" "Q='$q'
+gh api graphql -f query=\"\$Q\"" "gh api graphql -f query=\"\$(cat add.graphql)\"" \
+    "gh api graphql -F query=@- < add.graphql" "gh api graphql --input add.graphql" \
+    "gh api graphql -F query=@- <<'EOF'
+$q
+EOF" "gh api graphql -f query=\"\$Q\" -f body=secretword" \
+    "gh api graphql -f query='mutation(\$b:String!) { x(input:{body:\$b}) { id } }' -f b=secretword" \
+    "gh project create --owner o --title secretword" "gh project item-create 1 --owner o --title t --body secretword" \
+    "gh project item-edit --id X --text secretword")
+  for c in "${writes[@]}"; do judged "$c"; done
+  REPO="$TMP/priv"
+  for c in "${writes[@]}"; do passed "$c"; done
+  judged "gh api graphql -f query='mutation { x(body:\"secretword https://github.com/o/pub/issues/3\") { id } }'"
+  for r in "$TMP/repo" "$TMP/priv"; do
+    REPO=$r
+    for c in "gh project item-add 1 --owner o --url https://github.com/o/priv/issues/3" \
+      "gh project item-edit --id X --field-id F --project-id P --single-select-option-id O" \
+      "gh api graphql -f query='mutation { resolveReviewThread(input:{threadId:\"X\"}) { thread { id } } }'" \
+      "gh api graphql -F query=@missing.graphql -f owner=o -f name=pub" \
+      "gh api graphql -f query=\"\$Q\" -f owner=o -f name=pub"; do
+      passed "$c"
+    done
+  done
+}
+
+@test "gh: a graphql query the command writes or pipes is read" {
+  two_repos
+  local q='mutation { addComment(input:{subjectId:"X", body:"secretword"}) { clientMutationId } }' c
+  printf '%s\n' "$q" >"$REPO/add.graphql"
+  printf 'query { viewer { login } }\n' >"$REPO/read.graphql"
+  for c in "cat > q.graphql <<'E'
+$q
+E
+gh api graphql -F query=@q.graphql" "cat add.graphql | gh api graphql -F query=@-" \
+    "echo '$q' | gh api graphql -F query=@-"; do
+    judged "$c"
+  done
+  passed "cat read.graphql | gh api graphql -F query=@-"
+}
+
+@test "gh: a move that stays in the checkout is known in every spelling of it" {
+  two_repos
+  # shellcheck disable=SC2016 # as typed
+  local top='$(git rev-parse --show-toplevel)' pub=$REPO c
+  printf 'secretword\n' >"$REPO/body.md"
+  REPO="$TMP/priv"
+  for c in "git fetch && cd \"$top\" && gh pr create -t x -F body.md" \
+    "cd \"$top/sub\" && gh pr create -t secretword" \
+    "export ROOT=$top; cd \"\$ROOT\" && gh pr create -t secretword" \
+    "git worktree add ./wt && cd wt && gh pr create -t secretword"; do
+    passed "$c"
+  done
+  judged "cd $pub && cd \"$top\" && gh pr create -t secretword"
+  # Where the place stays unknown, the session's directory is where a file is looked for.
+  REPO=$pub
+  judged 'cd "$DIR" && gh pr create -t x -F body.md'
+  refused 'cd "$DIR" && gh pr create -t x -F missing.md'
+}
+
+@test "gh: the commits of a repo made public from \$PWD or a full path are reviewed" {
+  two_repos
+  REPO="$TMP/priv"
+  git -C "$REPO" -c user.name=t -c user.email=t@example.com commit -q --allow-empty -m "about the secretword"
+  judged 'gh repo create o/x --public --source="$PWD" --push'
+  judged "cd \"\$DIR\" && gh repo create o/x --public --source=$REPO --push"
+  refused 'cd "$DIR" && gh repo create o/x --public --source=. --push'
+}
+
+@test "gh: a worktree is of the repo it was added to, and any other unknown place counts as public" {
+  two_repos
+  local pub=$REPO c
+  REPO="$TMP/priv"
+  for c in "git -C $pub worktree add $TMP/wt && cd $TMP/wt && gh pr create -t secretword" \
+    "cd $pub && git worktree add ../wt && cd ../wt && gh pr create -t secretword" \
+    "git worktree add ../wt && cd \"\$DIR\" && gh pr create -t secretword" \
+    "cd \"\$(git -C \"\$R\" rev-parse --show-toplevel)\" && gh pr create -t secretword" \
+    "git rev-parse --show-toplevel && cd $TMP/none && gh pr create -t secretword"; do
+    judged "$c"
+  done
+  for c in "git worktree add -b x ../wt origin/main && cd ../wt/sub && gh pr create -t secretword" \
+    "git -C $TMP/priv worktree add $TMP/wt && cd $TMP/wt && gh pr create -t secretword" \
+    "git worktree add \"\$WT\" -b x && cd \"\$WT\" && gh pr create -t secretword" \
+    "ROOT=\$(git rev-parse --show-toplevel) && cd \"\$ROOT\" && gh pr create -t secretword" \
+    "cd \"\$(git rev-parse --show-toplevel 2>/dev/null)\" && gh pr create -t secretword"; do
+    passed "$c"
+  done
+}
+
+@test "text a jq or a group pipes to a public write is reviewed, each part of it" {
+  two_repos
+  printf 'secretword\n' >"$REPO/b.md"
+  local jq="gh api repos/o/pub/issues --input -" c
+  for c in "jq -n --arg b \"\$BODY\" '{body:\$b, title:\"secretword\"}' | $jq" \
+    "jq -n --arg b \"\$(cat <<'E'
+secretword
+E
+)\" '{body:\$b}' | $jq" "jq -n --arg t \"\$T\" --rawfile b b.md '{title:\$t, body:\$b}' | $jq" \
+    "jq -Rs '{body:.}' b.md | $jq" "{ echo a; cat b.md; } | gh pr comment 3 -F -" \
+    "(echo a && cat b.md) | sed 's/a/b/' | gh pr comment 3 -F -" "(cat b.md; echo a) | gh pr comment 3 -F -" \
+    "{ echo a
+echo \"\$(date) \$(cat b.md)\"
+} | gh pr comment 3 -F -" \
+    "cat b.md | { gh pr comment 3 -F -; }" "{ cat b.md | gh pr comment 3 -F -; }" \
+    "cat *.md | gh pr comment 3 -F -"; do
+    judged "$c"
+  done
+  for c in "{ echo a; ./notes.sh; } | gh pr comment 3 -F -" "{ ./notes.sh; echo a; } | gh pr comment 3 -F -" \
+    "jq -n --rawfile b \"\$F\" '{body:\$b}' | $jq" "jq . \"\$F\" | $jq" "jq . missing.json | $jq"; do
+    refused "$c"
+  done
+}
+
+@test "gh: a gist's files named by a pattern are reviewed" {
+  two_repos
+  REPO="$TMP/priv"
+  printf 'a note\n' >"$REPO/a note.md"
+  refused "gh gist create *.txt"
+  printf 'secretword\n' >"$REPO/b.md"
+  judged "gh gist create *.md"
+}
+
+@test "gh: a repo made and published in one command is refused, with what to do instead" {
+  two_repos
+  mkdir "$TMP/empty"
+  for r in "$TMP/empty" "$TMP/priv"; do
+    REPO=$r
+    refused "mkdir x && cd x && git init && git commit -m a && gh repo create o/x --public --source=. --push"
+    [[ "$output" == *"in an earlier"*"command, then create the repo"* ]]
+  done
+}
+
+@test "gh: every subcommand that only reads never asks the reviewer" {
+  two_repos
+  for c in "gh ruleset list" "gh ruleset check main" "gh org list" "gh codespace list" \
+    "gh attestation verify a -R o/pub" \
+    "gh completion -s zsh" "gh licenses" "gh gpg-key list" "gh co 3" "gh agent-task list" "gh release verify v1" \
+    "gh repo autolink list" "gh repo license view mit" "gh repo gitignore list" "gh newthing list"; do
+    passed "$c"
+  done
+}
+
+@test "the reviewer is not started with no time left" {
+  # shellcheck source=/dev/null
+  . "$REPO_ROOT/bin/claude_privacy_lib.sh"
+  privacy_in_time() { :; }
+  run_limited() { echo "$1" >"$TMP/limit"; }
+  claude() { :; }
+  unset PRIVACY_JUDGE
+  PRIVACY_DEADLINE=$SECONDS
+  if judge <<<x; then false; fi
+  [ ! -e "$TMP/limit" ]
 }

@@ -96,6 +96,8 @@ judge() {
   command -v claude >/dev/null 2>&1 || return 1
   local limit=$((${PRIVACY_DEADLINE:-$((SECONDS + PRIVACY_JUDGE_SECONDS))} - SECONDS))
   [ "$limit" -le "$PRIVACY_JUDGE_SECONDS" ] || limit=$PRIVACY_JUDGE_SECONDS
+  # A second may have passed since the check above, and timeout reads 0 as no limit.
+  [ "$limit" -ge 1 ] || return 1
   # No tools and no settings: the reviewer only reads, and loads none of the
   # hooks that would call these scripts again.
   { printf '%s\n<<<TEXT\n' "$PRIVACY_PROMPT"; cat; printf '\nTEXT>>>\n'; } |

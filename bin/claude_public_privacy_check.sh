@@ -29,14 +29,34 @@ set -uo pipefail
 # each gh that starts a command, or that another command runs, taken for a git
 # subcommand of that name. A gh further in, as behind a command this does not know,
 # is one when a write may follow it. The command is shell_cmd_read_to output, one
-# word per word gh gets.
+# word per word gh gets, with GH_TOP for $(git rev-parse --show-toplevel): a path to
+# where that runs, which is in the same repo.
+GH_TOP=./.
 gh_calls_to() {
-  local w i d rest as_git="" at=start
+  local w i d rest as_git="" at=start moves="" base="" to
+  local worktree=' git( -C ([^ ]+))? worktree$'
   local -a words=()
   GH_CALLS=""
   read -ra words <<<"$1"
   for ((i = 0; i < ${#words[@]}; i++)); do
     w=${words[i]}
+    # moves: a word that names the top of a checkout (GH_TOP), or a worktree added here,
+    # a tab and a directory of the same repo, a line each. A cd to that word goes there:
+    # the worktree is not made yet, and only the shell knows the other.
+    case $w in
+      [A-Za-z_]*="$GH_TOP") moves+="\$${w%%=*}"$'\t.\n'"\${${w%%=*}}"$'\t.\n' ;;
+      add) [[ ! $as_git =~ $worktree ]] || base=${BASH_REMATCH[2]:-.} ;;
+      ';' | '&' | '&&' | '|' | '||' | ')') base="" ;;
+      -*) ;;
+      *) [ -z "$base" ] || { to=${w#./} to=${to%/} moves+=${to:-.}$'\t'$base$'\n'; } ;;
+    esac
+    if [[ ${words[i - (i > 0)]} == cd || ${words[i - (i > 0)]} == pushd ]]; then
+      # A directory under the top, not found from here, is still in that repo.
+      case $w in "$GH_TOP" | "$GH_TOP"/*) [ -d "$2/$w" ] || w=. ;; esac
+      while IFS=$'\t' read -r to d; do
+        case ${w#./} in "$to" | "$to"/*) [ -z "$to" ] || { w=$d; break; } ;; esac
+      done <<<"$moves"
+    fi
     case $w in
       ';' | '&' | '&&' | '|' | '|&' | '||' | '(' | ')' | '{' | '}' | ';;' | ';&' | ';;&') at=start ;;
       gh | */gh)
@@ -57,8 +77,6 @@ gh_calls_to() {
   done
   git_subs_to "$as_git" "$2" gh
   GH_LOST=$GIT_SUBS_LOST
-  # A move to the top of the checkout, or to a worktree made here, stays in the repo.
-  case $1 in *' rev-parse --show-toplevel '* | *' worktree add '*) GH_LOST="" ;; esac
   while IFS=$'\t' read -r _ d rest; do
     # The same call twice publishes the same.
     [[ -z $d || $'\n'$GH_CALLS == *$'\n'"$d"$'\t'"$rest"$'\n'* ]] || GH_CALLS+=$d$'\t'$rest$'\n'
@@ -130,14 +148,73 @@ gh_api_target_to() {
   esac
 }
 
-# gh_call_to <words after gh>: what that call does. GH_WRITES is 1 unless it is known
+# graphql_writes <fields> <unread> <dir> <words after gh>: in gh_call_to, that graphql
+# call may publish text: a mutation with an argument or a field that holds some, or a query that cannot be
+# read beside such a field. <unread> is query when the shell fills that in, all for an
+# --input. GH_TARGETS gains the repo of each URL in it.
+graphql_writes() {
+  local text=$1 unread=$2 f files=$GH_FILES
+  local names='body|title|description|text|message|headline|comment|note|readme|summary' holds=""
+  local after=$'[]"\\[:space:]\x1f]*[:=]' mutation='mutation([^A-Za-z0-9-]|$)'
+  local url='https?://github\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+'
+  local -a words=()
+  local known=1
+  [ -z "$GH_LOST" ] || known=""
+  if [ "$unread" = query ]; then
+    # What fills it in may stand elsewhere in the command, or in a file it names.
+    text+=$'\n'$ran
+    read -ra words <<<"$cmd"
+    for f in "${words[@]}"; do
+      case $f in *.graphql | *.gql) place_to "${f#<}" "$3" "$known" ;; *) continue ;; esac
+      [ ! -f "$REPLY" ] || files+=$REPLY$'\n'
+    done
+    GH_FILES=$files
+  fi
+  while IFS= read -r f; do
+    [ -n "$f" ] || continue
+    [ "$f" != - ] || f=$INPUT
+    if [ "$f" = $'\x1e' ] || cmd_writes "$f"; then text+=$'\n'$ran; continue; fi
+    if [ -z "$f" ] && [ "$unread" != all ]; then
+      # Piped in: it may be in the command, in a file, or neither.
+      text+=$'\n'$ran$'\n'$(fed_text "gh $4" "$3" "$known" 2>/dev/null)
+      unread=query
+      continue
+    fi
+    place_to "$f" "$3" "$known"
+    if [ -f "$REPLY" ] && [ -r "$REPLY" ]; then
+      privacy_read_file "$REPLY"
+      text+=$'\n'$REPLY
+    elif [ "$unread" = all ]; then
+      return 0
+    else
+      unread=query
+    fi
+  done <<<"$files"
+  # Their names in any case: commitBody, displayName.
+  shopt -s nocasematch
+  if [[ $text =~ $mutation ]]; then
+    [[ ! $text =~ ($names|name)$after ]] || holds=1
+  elif [ "$unread" = query ]; then
+    # A read has a name too, that of its repo.
+    [[ ! $1 =~ ($names)$after ]] || holds=1
+  fi
+  shopt -u nocasematch
+  [ -n "$holds" ] || return 1
+  while [[ $text =~ $url ]]; do
+    text=${text#*"${BASH_REMATCH[0]}"}
+    gh_repo_to "${BASH_REMATCH[0]}"
+    GH_TARGETS+=$REPLY$'\n'
+  done
+}
+
+# gh_call_to <words after gh> <dir>: what that call, run there, does. GH_WRITES is 1 unless it is known
 # to publish no text: listed are the reads, so a subcommand not listed is judged.
 # GH_TARGETS is "owner repo" of each repo it names, a line each, and GH_DEFAULT is 1
 # when it writes to the one gh picks for the checkout. GH_FILES is each file it
 # publishes, a line each, - for stdin, which GH_INPUT redirects. GH_PUSHES is the
 # directory of a repo it also pushes. GH_OPENS is 1 when it makes a repo public.
 gh_call_to() {
-  local group="" sub="" flags="" i w method="" sent="" graph="" hidden="" push=""
+  local group="" sub="" flags="" i w method="" sent="" unread="" fields="" hidden="" push=""
   local -a words=() args=()
   GH_WRITES="" GH_TARGETS="" GH_DEFAULT="" GH_FILES="" GH_INPUT="" GH_PUSHES="" GH_OPENS=""
   local INPUT="" OPT VAL OPT_NEXT source=.
@@ -176,14 +253,14 @@ gh_call_to() {
         case $VAL in GET | get | HEAD | head) method=${method:-reads} ;; *) method=writes ;; esac
         ;;
       api:-[fF] | api:--field | api:--raw-field | workflow:-F | workflow:--field)
-        sent=1
+        sent=1 fields+=" $VAL"
         case $VAL in
-          body=* | *[Mm]utation*) graph=writes ;;
+          query=*'$'*) unread=${unread:-query} ;;
           private=false | visibility=public) GH_OPENS=1 ;;
         esac
         case $OPT:${VAL#*=} in -F:@* | --field:@*) GH_FILES+=${VAL#*=@}$'\n' ;; esac
         ;;
-      api:--input) sent=1 graph=writes GH_FILES+=$VAL$'\n' ;;
+      api:--input) sent=1 unread=all GH_FILES+=$VAL$'\n' ;;
       api:-[Hpqt] | api:--header | api:--jq | api:--template | api:--cache | api:--hostname | api:--preview) ;;
       *:-R | *:--repo) gh_repo_to "$VAL"; GH_TARGETS+=$REPLY$'\n' ;;
       gist:-a | gist:--add) GH_FILES+=$VAL$'\n' ;;
@@ -206,34 +283,41 @@ gh_call_to() {
 
   case "$group $sub" in
     ' ') return 0 ;;
-    'alias '* | 'auth '* | 'browse '* | 'cache '* | 'config '* | 'extension '* | 'help '* | 'run '*) return 0 ;;
-    'search '* | 'secret '* | 'ssh-key '* | 'status '* | 'variable '* | 'version '*) return 0 ;;
-    # One that names gh again is more than it seems.
-    'pr '* | 'issue '* | 'release '* | 'gist '* | 'label '* | 'project '* | 'repo '* | 'workflow '*)
+    'alias '* | 'attestation '* | 'auth '* | 'browse '* | 'cache '* | 'co '* | 'codespace '* | 'completion '* | \
+      'config '* | 'copilot '* | 'extension '* | 'gpg-key '* | 'help '* | 'licenses '* | 'org '* | 'preview '* | \
+      'ruleset '* | 'run '* | 'search '* | 'secret '* | 'ssh-key '* | 'status '* | 'variable '* | \
+      'version '*) return 0 ;;
+    'gist delete' | 'issue delete' | 'label delete' | 'release delete' | 'release delete-asset') return 0 ;;
+    'repo archive' | 'repo autolink' | 'repo delete' | 'repo deploy-key' | 'repo fork' | 'repo gitignore' | \
+      'repo license' | 'repo unarchive') return 0 ;;
+    'project close' | 'project delete' | 'project field-delete' | 'project item-add' | 'project item-archive' | \
+      'project item-delete' | 'project link' | 'project mark-template' | 'project unlink') return 0 ;;
+    'project item-edit') [[ $1 =~ \ --(body|text|title) ]] || return 0 ;;
+    'api '* | *' ') ;;
+    *)
+      # In any group. One that names gh again is more than it seems.
       case $sub in
-        '' | checks | checkout | clone | diff | disable | download | enable | field-list | item-list | list | \
-          set-default | status | sync | view) [[ " $1 " == *' gh '* ]] || return 0 ;;
-      esac
-      case "$group $sub" in
-        'gist delete' | 'label delete' | 'repo archive' | 'repo delete' | 'repo fork') return 0 ;;
+        checks | checkout | clone | diff | disable | download | enable | field-list | item-list | list | \
+          set-default | status | sync | verify | verify-asset | view) [[ " $1 " == *' gh '* ]] || return 0 ;;
       esac
       ;;
   esac
+  case $group in pr | issue | release | gist | label | project | repo | workflow) [ -n "$sub" ] || return 0 ;; esac
 
   case $group in
     api)
       w=${args[0]-}
       if [ "$w" = graphql ]; then
-        # A query has fields too.
-        [ -n "$graph" ] || return 0
+        # It names no repo, so the checkout's is taken for it.
+        graphql_writes "$fields" "$unread" "$2" "$1" || return 0
+        GH_WRITES=1 GH_DEFAULT=1
+        return 0
       elif [ "$method" != writes ]; then
         [ -n "$sent" ] && [ -z "$method" ] || return 0
       fi
       gh_api_target_to "$w"
       GH_TARGETS=$REPLY
       ;;
-    # In no repo.
-    project) GH_TARGETS='? ?' ;;
     gist)
       GH_TARGETS='? ?'
       case $sub in
@@ -445,6 +529,19 @@ section_file() {
   [ -f "$1" ] && [ -r "$1" ] && section "$(basename "$1")" <"$1"
 }
 
+# named_files <path>: section_file for it, or for each file it matches as a pattern.
+named_files() {
+  local f IFS="" found=1
+  ! section_file "$1" || return 0
+  case $1 in *[*?[]*) ;; *) return 1 ;; esac
+  # shellcheck disable=SC2086 # expanded, and with no IFS not split
+  for f in $1; do
+    section_file "$f" || return 1
+    found=0
+  done
+  return "$found"
+}
+
 # not_reviewed <what>: refuse a call whose text cannot be read here, and say why.
 not_reviewed() {
   echo "Not reviewed: $1 Write it to a file in an earlier command, and name that file." >&2
@@ -452,12 +549,18 @@ not_reviewed() {
 }
 
 # place_to <name> <dir> <known>: REPLY is the path of a file a command run in that
-# directory names; empty where the shell picks it, or the directory is not known.
+# directory names; empty where the shell picks it. Where the directory is not known, it
+# is looked for in the session's.
 place_to() {
-  resolve_to "$1"
+  # shellcheck disable=SC2016 # the shell's own name for that directory
+  case $1 in
+    '$PWD' | '$PWD/'*) resolve_to ".${1#?PWD}" ;;
+    '${PWD}' | '${PWD}/'*) resolve_to ".${1#*\}}" ;;
+    *) resolve_to "$1" ;;
+  esac
   case $REPLY in
     '' | /* | [A-Za-z]:[/\\]*) ;;
-    *) if [ -n "$3" ]; then REPLY=$2/$REPLY; else REPLY=""; fi ;;
+    *) if [ -n "$3" ]; then REPLY=$2/$REPLY; else REPLY=${cwd:-.}/$REPLY; fi ;;
   esac
 }
 
@@ -475,30 +578,58 @@ published_file() {
   esac
   case $raw in '' | /dev/null | $'\x1e') return 0 ;; esac
   place_to "$raw" "$2" "$3"
-  [ -z "$REPLY" ] || ! section_file "$REPLY" || return 0
+  [ -z "$REPLY" ] || ! named_files "$REPLY" || return 0
   cmd_writes "$raw" || not_reviewed "${raw//$'\x1f'/ }, which this command publishes, could not be read."
 }
 
 # fed_text <call> <dir> <known>: the text each pipe into that call in cmd carries; 1,
 # and says so, where a command in it makes text that is not in the command or a file.
 fed_text() {
-  local left=$cmd before="" feed seg w i
-  local -a words=()
+  # feed: the commands whose output goes into the next one, a line each; outer and
+  # made: for each open group, what is piped into it and what it has put out so far.
+  local left=$cmd before="" feed seg w i depth closed
+  local -a words=() outer=() made=()
   while [[ $left == *"$1"* ]]; do
-    before+=${left%%"$1"*} left=${left#*"$1"} feed="" seg=""
+    before+=${left%%"$1"*} left=${left#*"$1"} feed="" seg="" depth=0 closed=""
     read -ra words <<<"$before"
     for ((i = 0; i < ${#words[@]}; i++)); do
       w=${words[i]}
       case $w in
-        '|' | '|&') feed+=$seg$'\n' seg="" ;;
-        ')' | '}') feed="" seg=')' ;;
-        ';' | '&' | '&&' | '||' | '(' | '{' | ';;' | ';&' | ';;&') feed="" seg="" ;;
-        *) seg+=" $w" ;;
+        '|' | '|&' | '(' | '{' | ')' | '}' | ';' | '&' | '&&' | '||' | ';;' | ';&' | ';;&') ;;
+        *) seg+=" $w"; continue ;;
       esac
+      [ -z "$seg" ] || feed+=$seg$'\n'
+      seg=""
+      case $w in
+        '|' | '|&') ;;
+        '(' | '{') outer[depth]=$feed depth=$((depth + 1)) made[depth]="" feed="" ;;
+        ')' | '}')
+          if [ "$depth" -gt 0 ]; then
+            feed=${made[depth]}$feed depth=$((depth - 1))
+            [ "$w" != ')' ] || closed=1
+            continue
+          fi
+          ;;
+        *)
+          # A ( ) before a ; may be a substitution in the next command: what of it can
+          # be read is, and the rest is as open as a variable is there.
+          if [ -n "$closed" ] && [ "$w" = ';' ] && [ -n "$feed" ]; then
+            feed="?${feed%$'\n'}" feed=${feed//$'\n'/$'\n?'}$'\n'
+          fi
+          [ "$depth" -eq 0 ] || made[depth]+=$feed
+          feed=""
+          ;;
+      esac
+      closed=""
     done
+    # A group reads what is piped into it.
+    while [ -z "$feed" ] && [ "$depth" -gt 0 ]; do depth=$((depth - 1)) feed=${outer[depth]}; done
     [ -n "$feed" ] || { not_reviewed "the text this command reads from stdin could not be read."; return; }
     while IFS= read -r seg; do
-      source_text "$seg" "$2" "$3" || return 1
+      case $seg in
+        '?'*) source_text "${seg#\?}" "$2" "$3" 2>/dev/null || true ;;
+        *) source_text "$seg" "$2" "$3" || return 1 ;;
+      esac
     done <<<"${feed%$'\n'}"
     before+=$1
   done
@@ -507,7 +638,7 @@ fed_text() {
 # source_text <command> <dir> <known>: the files a command in a pipe reads, when it is
 # one that passes on its own words and those files; else 1, and says so.
 source_text() {
-  local INPUT="" OPT_NEXT w i=0 name
+  local INPUT="" OPT_NEXT w i=0 name program="" file
   local -a words=()
   read -ra words <<<"$1"
   # PowerShell pipes a string as it stands: the command holds it.
@@ -517,23 +648,32 @@ source_text() {
   case $name in
     echo | printf) return 0 ;;
     cat | Get-Content) name='cat' ;;
-    head | jq | sed | tail | tr) ;;
+    # Their first word is a program, not a file.
+    jq | sed) program=1 ;;
+    head | tail | tr) ;;
     *) name="" ;;
   esac
   for ((i++; i < ${#words[@]}; i++)); do
-    w=${words[i]}
+    w=${words[i]} file=""
     if input_to "$w"; then
       [ -z "$OPT_NEXT" ] || i=$((i + 1))
       continue
     fi
-    case $w in *'$'*) name="" ;; -*) continue ;; esac
+    # Text the command holds needs no reading, a variable in it neither, as for echo.
+    case $name:$w in
+      tr:*) continue ;;
+      jq:--args | jq:--jsonargs) break ;;
+      jq:--arg | jq:--argjson) i=$((i + 2)); continue ;;
+      jq:--rawfile | jq:--slurpfile) i=$((i + 2)) file=1 ;;
+      jq:-f | jq:--from-file | sed:-f) i=$((i + 1)) file=1 program="" ;;
+      sed:-e) i=$((i + 1)) program=""; continue ;;
+      jq:--indent | head:-[nc] | tail:-[nc]) i=$((i + 1)); continue ;;
+      *:-*) continue ;;
+    esac
+    if [ -n "$file" ]; then w=${words[i]-}; elif [ -n "$program" ]; then program=""; continue; fi
     place_to "$w" "$2" "$3"
-    # jq, sed and tr have words that name no file.
-    if [ -f "$REPLY" ]; then
-      section_file "$REPLY" || name=""
-    else
-      case $name:$w in cat:* | head:*[!0-9]* | tail:*[!0-9+]*) cmd_writes "$w" || name="" ;; esac
-    fi
+    if [ -n "$REPLY" ] && named_files "$REPLY"; then continue; fi
+    cmd_writes "$w" || name=""
   done
   [ -n "$name" ] || { not_reviewed "what is piped into this command could not be read."; return; }
   [ -z "$INPUT" ] || published_file - "$2" "$3" ""
@@ -582,7 +722,7 @@ gh_public_writes_to() {
     [ -n "$line" ] || continue
     privacy_in_time || exit 1
     IFS=$'\t' read -r d rest <<<"$line"
-    gh_call_to "$rest"
+    gh_call_to "$rest" "$d"
     [ -n "$GH_WRITES" ] || continue
     targets=$GH_TARGETS
     if [ -n "$GH_DEFAULT" ]; then
@@ -598,11 +738,18 @@ gh_public_writes_to() {
     fi
     gh_public+=$line$'\n'
     [ -n "$GH_PUSHES" ] || continue
-    place_to "$GH_PUSHES" "$d" 1
-    push_root=$(git -C "${REPLY:-$d}" rev-parse --show-toplevel 2>/dev/null) || {
-      echo "Not reviewed: the commits gh repo create would push could not be read." >&2
+    # In a directory that is not known, only a full path says which commits.
+    if [ -z "$GH_LOST" ]; then
+      place_to "$GH_PUSHES" "$d" 1
+    else
+      resolve_to "$GH_PUSHES"
+      case $REPLY in /* | [A-Za-z]:[/\\]*) ;; *) REPLY="" ;; esac
+    fi
+    if [ -z "$REPLY" ] || ! push_root=$(git -C "$REPLY" rev-parse --show-toplevel 2>/dev/null); then
+      echo "Not reviewed: the commits gh repo create would push could not be read. Make them in an earlier" >&2
+      echo "command, then create the repo in a command of its own, run from its directory." >&2
       exit 1
-    }
+    fi
     pushes+="git"$'\x1c'"$push_root"$'\x1c\x1c\x1c'"$push_root"$'\n'
   done <<<"$GH_CALLS"
 }
@@ -653,7 +800,7 @@ publish_text() {
   # whose size could push it past what the reviewer reads.
   while IFS=$'\t' read -r d rest; do
     [ -n "$d" ] || continue
-    gh_call_to "$rest"
+    gh_call_to "$rest" "$d"
     INPUT=$GH_INPUT files=$GH_FILES
     while IFS= read -r f; do
       privacy_in_time && published_file "$f" "$d" "$known" "gh $rest" || return 1
@@ -794,7 +941,14 @@ collect() {
     ! any_public "$REPLY" ||
       pushes+="$pkind"$'\x1c'"$proot"$'\x1c'"$r"$'\x1c'"$prest"$'\x1c'"$pdir"$'\n'
   done <<<"$all_pushes"
-  [[ $cmd != *gh* ]] || gh_public_writes_to "$cmd" "${cwd:-.}"
+  if [[ $cmd == *gh* ]]; then
+    # shellcheck disable=SC2016 # as typed
+    local top='$(git rev-parse --show-toplevel)' quiet='$(git rev-parse --show-toplevel 2>/dev/null)' placed
+    placed=${ran//"$top"/$GH_TOP}
+    placed=${placed//"$quiet"/$GH_TOP}
+    [ "$placed" = "$ran" ] || { shell_cmd_read_to "$tool" "$placed"; cmd=$REPLY; }
+    gh_public_writes_to "$cmd" "${cwd:-.}"
+  fi
   # A commit goes to its repo's origin, and where a push beside it sends it; one git_subs_to
   # cannot place may leave from any repo.
   local all_commits=$commits public

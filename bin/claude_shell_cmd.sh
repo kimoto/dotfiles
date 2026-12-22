@@ -10,7 +10,8 @@
 # - a blank, a line break or a ;&|()<> that quoting made part of a word is
 #   \x1f (a blank) or \x1e (the rest), so "a b" stays one word and a quoted
 #   git push is not a push; a $ or ` that quoting made text is \x1e too, so a
-#   $ left in the output is always an expansion the hook cannot know;
+#   $ left in the output is always an expansion the hook cannot know; an empty
+#   word ("") is \x1e, so the words after it keep their places;
 # - a comment and a here-document body are gone; a command substitution,
 #   process substitution or backquote is \x1e in its word, and its commands
 #   run first, in a subshell: ( cmd ) ; before the line that holds it;
@@ -236,7 +237,7 @@ SHELL_CMD_AWK='
     }
     function flush() {
       if (!INW) return
-      tok(W)
+      tok(W == "" ? OP : W)
       LASTW = WQ ? "" : W
       if (CMDPOS && !WQ && !ps && W ~ /^(if|then|do|else|elif|while|until|!|\{)$/) tok(";")
       else if (!(CMDPOS && W ~ /^[A-Za-z_][A-Za-z0-9_]*=/)) CMDPOS = 0
