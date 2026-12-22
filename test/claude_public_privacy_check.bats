@@ -929,3 +929,28 @@ outside_hook() {
   [ "$status" -eq 0 ]
   [ ! -e "$ASKED" ]
 }
+
+# The model's own command, not PRIVACY_JUDGE, on a PATH that holds only what is
+# linked into it. The stand-in for claude reports the seconds its limit has left.
+@test "the reviewer runs, under a time limit, on a machine without timeout" {
+  mkdir -p "$TMP/stock"
+  for t in bash cat grep head jq perl sed; do ln -s "$(command -v "$t")" "$TMP/stock/$t"; done
+  cat >"$TMP/stock/claude" <<'EOF'
+#!/usr/bin/env perl
+my $left = alarm 0;
+my $private = join("", <STDIN>) =~ /TEXT\n.*secretword/s ? "true" : "false";
+my $verdict = qq({"private":$private,"why":"limit $left"});
+$verdict =~ s/"/\\"/g;
+print qq({"result":"$verdict"});
+EOF
+  chmod +x "$TMP/stock/claude"
+  verdict() {
+    run env -u PRIVACY_JUDGE PATH="$TMP/stock" "$BASH" -c '. "$1"; ! command -v timeout && privacy_verdict <<<"$2"' _ \
+      "$REPO_ROOT/bin/claude_privacy_lib.sh" "$1"
+  }
+  verdict "fix: a typo"
+  [ "$status" -eq 0 ] || { echo "$output"; false; }
+  verdict "about the secretword"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"Why: limit 4"[0-9]* ]] || { echo "$output"; false; }
+}

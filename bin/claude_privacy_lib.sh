@@ -27,6 +27,24 @@ Answer with JSON only: {"private": true or false, "quotes": ["short exact excerp
 EOF
 PRIVACY_PROMPT=${PRIVACY_PROMPT%$'\n'}
 
+# timeout_cmd: GNU timeout by either name it is installed under; 1 where there
+# is none, as on stock macOS.
+timeout_cmd() {
+  command -v timeout || command -v gtimeout
+}
+
+# judge_limited <command...>: run it for at most 45 s. Without timeout, perl,
+# which macOS ships, sets the same limit: an alarm outlives exec, and ends the
+# command.
+judge_limited() {
+  local t
+  if t=$(timeout_cmd); then
+    "$t" 45 "$@"
+  else
+    perl -e 'alarm shift; exec @ARGV or exit 127' 45 "$@"
+  fi
+}
+
 judge() {
   if [ -n "${PRIVACY_JUDGE:-}" ]; then
     bash -c "$PRIVACY_JUDGE"
@@ -36,7 +54,7 @@ judge() {
   # No tools and no settings: the reviewer only reads, and loads none of the
   # hooks that would call these scripts again.
   { printf '%s\n<<<TEXT\n' "$PRIVACY_PROMPT"; cat; printf '\nTEXT>>>\n'; } |
-    timeout 45 claude -p --model haiku --tools "" --setting-sources "" --strict-mcp-config \
+    judge_limited claude -p --model haiku --tools "" --setting-sources "" --strict-mcp-config \
       --output-format json 2>/dev/null |
     jq -r '.result // empty' | sed -E '/^```/d'
 }
@@ -53,7 +71,7 @@ VISIBILITY_JQ='if .private == false then "public" elif .private == true then "pr
 gh_visibility() {
   command -v gh >/dev/null 2>&1 || return 0
   local t
-  t=$(command -v timeout || command -v gtimeout) || return 0
+  t=$(timeout_cmd) || return 0
   "$t" -k 1 3 gh api "repos/$1/$2" --jq "$VISIBILITY_JQ" 2>/dev/null | grep -xE 'public|private'
 }
 
