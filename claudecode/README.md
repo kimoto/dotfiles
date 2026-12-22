@@ -34,8 +34,12 @@ ignore rule would apply in every repo on the machine.
   buys something a skill cannot: a narrower tool set. `untrusted-reader`
   reads what someone else wrote (upstream code, issue bodies, fetched pages)
   with Read/Grep/Glob only, so text planted in it can sway the answer that
-  comes back but cannot write or run anything. ⚠️ Adding a write, network or
-  shell tool to such an agent undoes the point.
+  comes back but cannot write or run anything. `web-reader` does the same
+  for pages it finds itself, with WebSearch/WebFetch only and no `CLAUDE.md`:
+  it can reach the network, and only its instructions limit what it sends, so
+  ask it only what a stranger may read. ⚠️ Adding a write, shell or connector
+  tool to either, a network tool to the first or a file tool to the second,
+  undoes the point.
   ⚠️ In a cloud session a subagent has no Agent tool, so one subagent cannot
   start the reviewers; the main session starts them all.
 - Hooks — the text a hook injects names the rule it enforces rather than
