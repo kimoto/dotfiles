@@ -33,3 +33,16 @@ setup() {
   [ "${lines[2]}" -eq "${lines[3]}" ]
   [ "${lines[3]}" -eq "${lines[4]}" ]
 }
+
+@test "output marks pair up, carry the exit status, and skip an empty Enter" {
+  run zsh -f -c "
+    export ZDOTDIR='$REPO_ROOT'
+    export DOTFILES_NO_SYNC_CHECK=1
+    export DOTFILES_NO_BREW_CHECK=1
+    export TMUX=/tmp/fake-tmux-socket,1,0
+    source '$REPO_ROOT/.zshrc' >/dev/null 2>&1
+    { _tmux_output_start; (exit 3); _tmux_output_end; _tmux_output_end } | od -An -c | tr -d ' \n'
+  "
+  [ "$status" -eq 0 ]
+  [ "$output" = '033]133;C\a033]133;D;3\a' ]
+}
