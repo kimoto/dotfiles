@@ -165,6 +165,15 @@ section_head() {
   printf '\n=== %s ===\n' "$1"
 }
 
+# privacy_unreviewed: the refusal, on stderr, for text no review was made of.
+privacy_unreviewed() {
+  {
+    echo "This goes to a public repo (or one whose visibility GitHub did not answer), and it could not be"
+    echo "reviewed for the owner's private life: the reviewer did not run or gave no verdict."
+    echo "Try again later, or ask the owner to publish it; do not bypass this check."
+  } >&2
+}
+
 # privacy_verdict: judge the text on stdin. Prints the refusal to stderr and
 # returns 1 when it gives away private life, or when the judge cannot run or
 # answers no verdict: what goes to a public repo unread is what this guards.
@@ -177,11 +186,7 @@ privacy_verdict() {
   private=$(jq -r 'if .private == true then "yes" elif .private == false then "no" else empty end' \
     <<<"$verdict" 2>/dev/null | head -n 1)
   if [ -z "$private" ]; then
-    {
-      echo "This goes to a public repo (or one whose visibility GitHub did not answer), and it could not be"
-      echo "reviewed for the owner's private life: the reviewer did not run or gave no verdict."
-      echo "Try again later, or ask the owner to publish it; do not bypass this check."
-    } >&2
+    privacy_unreviewed
     return 1
   fi
   [ "$private" = yes ] || return 0

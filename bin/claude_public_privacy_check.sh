@@ -166,6 +166,36 @@ gh_write_targets() {
   done <<<"$calls"
 }
 
+# gh_dirs_to <command> <cwd>: REPLY is the directory each gh call in it runs
+# in, one a line: read by git_subs_to, which follows cd, with each gh taken for
+# a git subcommand of that name.
+gh_dirs_to() {
+  local kind d rest dirs="" c=" $1 "
+  git_subs_to "${c// gh / git gh }" "$2" gh
+  while IFS=$'\t' read -r kind d rest; do
+    [ -z "$d" ] || dirs+=$d$'\n'
+  done <<<"$GIT_SUBS"
+  REPLY=${dirs:-$2}
+  shell_cmd_chomp
+}
+
+# gh_default_targets <cwd> <dirs>: "owner repo" of the origin gh reads its repo
+# from when its words name none, for the session's checkout and each directory a
+# gh runs in; "? ?", which counts as public, for one of those in no repo.
+gh_default_targets() {
+  local d root seen=$'\n'
+  while IFS= read -r d; do
+    [[ $seen != *$'\n'"$d"$'\n'* ]] || continue
+    seen+=$d$'\n'
+    root=$(git -C "$d" rev-parse --show-toplevel 2>/dev/null)
+    if [ -n "$root" ]; then
+      owner_repo "$(git -C "$root" remote get-url origin 2>/dev/null)"
+    elif [[ $'\n'$2$'\n' == *$'\n'"$d"$'\n'* ]]; then
+      printf '? ?\n'
+    fi
+  done <<<"$1"$'\n'"$2"
+}
+
 # push_url_rewrite <root> <word> <dir>: for a word no remote has, a URL or
 # a path typed in its place, that, as git first rewrites it by the longest
 # url.<base>.pushInsteadOf it starts with, else by insteadOf. Nothing for a
@@ -256,7 +286,7 @@ pushed_text() {
 # collect: print the text this call would publish; exit 0 when it publishes
 # nothing to a public repo.
 collect() {
-  local payload=$1 tool ran cmd cwd dir root target owner repo f kind=""
+  local payload=$1 tool ran cmd cwd root target="" gh_dirs="" owner repo f d kind=""
   local ran_read=""
   if shell_cmd_json "$payload" cr:.tool_name cr:.cwd .tool_input.command; then
     tool=${SHELL_CMD_JSON[0]} cwd=${SHELL_CMD_JSON[1]} ran=${SHELL_CMD_JSON[2]} ran_read=1
@@ -336,9 +366,7 @@ collect() {
     git_sub_dir_to "$cmd" "${cwd:-.}" commit
     root=$(git -C "$REPLY" rev-parse --show-toplevel 2>/dev/null)
     [ -n "$root" ] || exit 0
-  elif [ "$kind" = gh ]; then
-    root=$(git -C "${cwd:-.}" rev-parse --show-toplevel 2>/dev/null)
-  else
+  elif [ "$kind" = push ]; then
     [ -n "$pushes" ] || exit 0
   fi
   # Left to git when every commit and push in the command reaches git's hook
@@ -362,16 +390,20 @@ collect() {
     fi
     [ -n "$judge_here" ] || exit 0
   fi
-  # A commit, and gh by default, go to the checkout's origin; a push to the
-  # remote it names.
-  if [ "$kind" != push ] && [ -n "$root" ]; then
+  # A commit goes to its repo's origin, a push to the remote it names, and a gh
+  # write to the repo its words name, else to where it runs.
+  if [ "$kind" = commit ]; then
     owner_repo_to "$(git -C "$root" remote get-url origin 2>/dev/null)"
     target=$REPLY
   fi
   while IFS=$'\x1c' read -r pkind proot r prest pdir; do
     [ -z "$pkind" ] || { push_targets_to "$proot" "$r" "$pdir"; target+=$'\n'$REPLY; }
   done <<<"$pushes"
-  [ "$kind" != gh ] || target=$(gh_write_targets "$cmd" "$target")
+  if [ "$kind" = gh ]; then
+    gh_dirs_to "$cmd" "${cwd:-.}"
+    gh_dirs=$REPLY
+    target=$(gh_write_targets "$cmd" "$(gh_default_targets "${cwd:-.}" "$gh_dirs")")
+  fi
   local public=""
   while read -r owner repo; do
     [ "$owner" = '?' ] && public=1 && break
@@ -397,12 +429,16 @@ collect() {
       pushed_text "$pushes"
       ;;
     gh)
-      # The body a PR or issue reads from a file.
+      # The body a PR or issue reads from a file, looked for in the session's
+      # directory and in each one a gh runs in.
       while IFS= read -r f; do
         f=${f//$'\x1f'/ }
-        case "$f" in /* | [A-Za-z]:[/\\]*) ;; *) f="${cwd:-.}/$f" ;; esac
-        # shellcheck disable=SC2094 # the name is only a heading; nothing writes $f
-        if [ -f "$f" ]; then section "$(basename "$f")" <"$f"; fi
+        while IFS= read -r d; do
+          case "$f" in /* | [A-Za-z]:[/\\]*) d="" ;; *) d+=/ ;; esac
+          # shellcheck disable=SC2094 # the name is only a heading; nothing writes $f
+          if [ -f "$d$f" ]; then section "$(basename "$f")" <"$d$f"; fi
+          [ -n "$d" ] || break
+        done < <(printf '%s\n' "${cwd:-.}" "$gh_dirs" | sort -u)
       done < <([[ $cmd == *--body-file* || $cmd == *-F* ]] || exit 0
         grep -oE '(--body-file|-F)[[:space:]=]+[^[:space:];&|]+' <<<"$cmd" |
         sed -E 's/^(--body-file|-F)[[:space:]=]+//')
@@ -420,8 +456,13 @@ shell_cmd_squeeze "$payload"
 shopt -s nocasematch
 case "$REPLY" in *git*commit* | *git*push* | *gh\ * | *gh.exe* | *mcp__*github*) ;; *) exit 0 ;; esac
 shopt -u nocasematch
-text=$(collect "$payload") || exit 0
-privacy_verdict <<<"$text" && exit 0
+# collect exits 0 whenever it has read the call; anything else is a review
+# that could not run.
+if text=$(collect "$payload"); then
+  privacy_verdict <<<"$text" && exit 0
+else
+  privacy_unreviewed
+fi
 "${0%/*}/claude_hook_report.sh" privacy_check private_text \
   "$(jq -r '.session_id // empty' <<<"$payload" 2>/dev/null | tr -d '\r')"
 exit 2

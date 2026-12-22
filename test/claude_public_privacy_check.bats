@@ -844,3 +844,41 @@ T -X POST -H 'X: secretword'"; do
   hook_on_git 2.54.0 "git commit -m \"the secretword\""
   [ "$status" -eq 0 ]
 }
+
+# outside_hook <command>: the hook on a Bash call run in a directory of no repo.
+outside_hook() {
+  rm -f "$ASKED"
+  hook "$(jq -nc --arg d "$TMP" --arg c "$1" '{tool_name: "Bash", cwd: $d, tool_input: {command: $c}}')"
+}
+
+@test "gh: a write from outside every repo is judged by the repo it goes to" {
+  mkrepo o/pub
+  visibility o pub public
+  visibility o priv private
+  printf 'secretword\n' >"$REPO/body.md"
+  # Named by -R, by the API path or by the checkout it moves to; one that names
+  # none counts as public.
+  for c in "gh pr create -R o/pub -t secretword" "gh api repos/o/pub/issues -f title=secretword" \
+    "cd $REPO && gh pr create -t secretword" "cd repo && gh pr create -t t --body-file body.md" \
+    "gh issue create -t secretword"; do
+    outside_hook "$c"
+    [ "$status" -eq 2 ] || { echo "not judged: $c"; false; }
+    grep -q secretword "$ASKED"
+  done
+  git -C "$REPO" remote set-url origin https://github.com/o/priv.git
+  for c in "gh pr create -R o/priv -t secretword" "cd $REPO && gh pr create -t secretword"; do
+    outside_hook "$c"
+    [ "$status" -eq 0 ] || { echo "judged: $c"; false; }
+    [ ! -e "$ASKED" ]
+  done
+}
+
+@test "a call the check fails to read is blocked, and says why" {
+  mkrepo o/pub
+  visibility o pub public
+  # HOME is where the check looks for git's own hook.
+  run env -u HOME bash -c 'printf "%s" "$1" | "$2"' _ \
+    "$(jq -nc --arg d "$REPO" '{tool_name: "Bash", cwd: $d, tool_input: {command: "git commit -m x"}}')" "$CHECK"
+  [ "$status" -eq 2 ]
+  [[ "$output" == *"could not be"*"reviewed"* ]]
+}
