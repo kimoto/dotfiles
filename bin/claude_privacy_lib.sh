@@ -11,6 +11,15 @@
 PRIVACY_MAX_BYTES=60000
 # Read on top of that when a push sends tags, so a large diff does not hide them.
 PRIVACY_TAG_BYTES=20000
+# Every visibility lookup of a call together, then a review, then the wait before one
+# that ignores its end is killed.
+PRIVACY_LOOKUP_SECONDS=8
+PRIVACY_JUDGE_SECONDS=45
+PRIVACY_KILL_SECONDS=2
+# When this call's lookups end, set by the first, and when its review has to, as
+# SECONDS counts; the second is for a caller that has a limit of its own. Never
+# taken from the environment.
+unset PRIVACY_LOOKUP_END PRIVACY_DEADLINE
 
 # read, not command substitution: bash 3.2 (macOS /bin/bash) parses a
 # here-document inside one as code, and the apostrophes below break the script.
@@ -35,38 +44,62 @@ timeout_cmd() {
 }
 
 # run_limited <seconds> <command...>: run it, and end it and all it started when
-# that time is up, or when this is told to end; 124 then, else its own status.
-# Without timeout, perl, which macOS ships, does the same as timeout: a process
-# group of its own, so no child is left holding the pipe the caller reads.
+# that time is up, or when this is told to end; 124 then (137 when it had to be
+# killed), else its own status. What is still there PRIVACY_KILL_SECONDS later is
+# killed. Without timeout, perl, which macOS ships, does the same as timeout: a
+# process group of its own, so no child is left holding the pipe the caller reads.
 run_limited() {
-  local t
+  local t pid status=0
   if t=$(timeout_cmd); then
-    "$t" "$@"
-    return
+    # In the background for its pid, which is its group's: timeout waits for the
+    # command alone, and one that command started may outlive it.
+    "$t" -k "$PRIVACY_KILL_SECONDS" "$@" <&0 &
+    pid=$!
+    wait "$pid" 2>/dev/null || status=$?
+    case $status in 124 | 137) kill -KILL -- "-$pid" 2>/dev/null ;; esac
+    return "$status"
   fi
   perl -e '
+    my $kill_after = shift;
     my $seconds = shift;
     my $pid = fork;
     defined $pid or exit 125;
     if (!$pid) { setpgrp 0, 0; exec { $ARGV[0] } @ARGV or exit 127 }
     setpgrp $pid, $pid;
-    $SIG{$_} = sub { kill "TERM", -$pid; exit 124 } for qw(ALRM HUP INT TERM);
+    $SIG{$_} = sub {
+      kill "TERM", -$pid;
+      for (1 .. $kill_after * 10) {
+        waitpid $pid, 1; # WNOHANG; a dead child not waited for keeps its group
+        kill 0, -$pid or last;
+        select undef, undef, undef, 0.1;
+      }
+      kill "KILL", -$pid;
+      exit 124;
+    } for qw(ALRM HUP INT TERM);
     alarm $seconds;
     waitpid $pid, 0;
     exit($? & 127 ? 128 + ($? & 127) : $? >> 8);
-  ' "$@"
+  ' "$PRIVACY_KILL_SECONDS" "$@"
+}
+
+# privacy_in_time: this call has time left before PRIVACY_DEADLINE.
+privacy_in_time() {
+  [ "$SECONDS" -lt "${PRIVACY_DEADLINE:-$((SECONDS + 1))}" ]
 }
 
 judge() {
+  privacy_in_time || return 1
   if [ -n "${PRIVACY_JUDGE:-}" ]; then
     bash -c "$PRIVACY_JUDGE"
     return
   fi
   command -v claude >/dev/null 2>&1 || return 1
+  local limit=$((${PRIVACY_DEADLINE:-$((SECONDS + PRIVACY_JUDGE_SECONDS))} - SECONDS))
+  [ "$limit" -le "$PRIVACY_JUDGE_SECONDS" ] || limit=$PRIVACY_JUDGE_SECONDS
   # No tools and no settings: the reviewer only reads, and loads none of the
   # hooks that would call these scripts again.
   { printf '%s\n<<<TEXT\n' "$PRIVACY_PROMPT"; cat; printf '\nTEXT>>>\n'; } |
-    run_limited 45 claude -p --model haiku --tools "" --setting-sources "" --strict-mcp-config \
+    run_limited "$limit" claude -p --model haiku --tools "" --setting-sources "" --strict-mcp-config \
       --output-format json 2>/dev/null |
     jq -r '.result // empty' | sed -E '/^```/d'
 }
@@ -84,7 +117,17 @@ gh_visibility() {
   command -v gh >/dev/null 2>&1 || return 0
   local t
   t=$(timeout_cmd) || return 0
-  "$t" -k 1 3 gh api "repos/$1/$2" --jq "$VISIBILITY_JQ" 2>/dev/null | grep -xE 'public|private'
+  lookup_seconds_to || return 0
+  "$t" -k 1 "$REPLY" gh api "repos/$1/$2" --jq "$VISIBILITY_JQ" 2>/dev/null | grep -xE 'public|private'
+}
+
+# lookup_seconds_to: REPLY is how long a lookup may take, 3 s or what is left of
+# this call's PRIVACY_LOOKUP_SECONDS; 1 when nothing is.
+lookup_seconds_to() {
+  : "${PRIVACY_LOOKUP_END:=$((SECONDS + PRIVACY_LOOKUP_SECONDS))}"
+  REPLY=$((PRIVACY_LOOKUP_END - SECONDS))
+  [ "$REPLY" -le 3 ] || REPLY=3
+  [ "$REPLY" -gt 0 ]
 }
 
 # is_public <owner> <repo>: whether GitHub shows the repo without credentials,
@@ -93,7 +136,8 @@ gh_visibility() {
 # since, answers the same. Any other answer asks gh_visibility; if that has
 # none either (offline, a timeout, the rate limit), it counts as public, so
 # what goes out is reviewed; it too is kept 10 minutes, or offline every
-# commit and push would wait again: up to 6 s, curl's 3 s then gh's.
+# commit and push would wait again: up to 6 s, curl's 3 s then gh's. Once the
+# call's lookups are out of time it counts as public too, and that is not kept.
 is_public() {
   local dir="${XDG_STATE_HOME:-$HOME/.local/state}/public-privacy-check" v reply code
   local cache="$dir/$1%$2"
@@ -104,7 +148,8 @@ is_public() {
   fi
   [ -z "$(find "$cache.hidden" -mmin -10 2>/dev/null)" ] || return 1
   [ -z "$(find "$cache.failed" -mmin -10 2>/dev/null)" ] || return 0
-  reply=$(curl -sS --max-time 3 -w '\n%{http_code}' "https://api.github.com/repos/$1/$2" 2>/dev/null)
+  lookup_seconds_to || return 0
+  reply=$(curl -sS --max-time "$REPLY" -w '\n%{http_code}' "https://api.github.com/repos/$1/$2" 2>/dev/null)
   code=${reply##*$'\n'}
   case $code in
     200) v=$(jq -r "$VISIBILITY_JQ" <<<"${reply%$'\n'*}" 2>/dev/null)
@@ -114,12 +159,19 @@ is_public() {
   esac
   mkdir -p "$dir" || return 0
   if [ -z "$v" ]; then
+    lookup_seconds_to || return 0
     : >"$cache.failed"
     return 0
   fi
   rm -f "$cache.failed"
   printf '%s\n' "$v" >"$cache"
   [ "$v" = public ]
+}
+
+# forget_visibility <owner> <repo>: ask again next time, as it is about to change.
+forget_visibility() {
+  local cache="${XDG_STATE_HOME:-$HOME/.local/state}/public-privacy-check/$1%$2"
+  rm -f "$cache" "$cache.hidden" "$cache.failed"
 }
 
 # privacy_read_file <file>: REPLY is what $(cat file) would be, read without

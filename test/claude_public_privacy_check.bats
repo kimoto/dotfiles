@@ -992,7 +992,7 @@ stock_path() {
   for t in bash cat grep head jq sed sleep; do ln -s "$(command -v "$t")" "$TMP/stock/$t"; done
   cat >"$TMP/stock/perl" <<EOF
 #!$BASH
-printf '%s ' "\${@:3}" >"$TMP/limit"
+printf '%s ' "\${@:4}" >"$TMP/limit"
 exec "$(command -v perl)" "\$@"
 EOF
   cat >"$TMP/stock/claude" <<EOF
@@ -1015,7 +1015,7 @@ on_stock() {
   for name in none timeout gtimeout; do
     rm -f "$TMP/limit" "$TMP/stock/timeout" "$TMP/stock/gtimeout"
     if [ "$name" != none ]; then
-      printf '#!%s\necho "$*" >"%s"\nshift\nexec "$@"\n' "$BASH" "$TMP/limit" >"$TMP/stock/$name"
+      printf '#!%s\nshift 2\necho "$*" >"%s"\nshift\nexec "$@"\n' "$BASH" "$TMP/limit" >"$TMP/stock/$name"
       chmod +x "$TMP/stock/$name"
     fi
     on_stock 'privacy_verdict <<<"$1"' "fix: a typo"
@@ -1241,4 +1241,307 @@ on_stock() {
   outside_hook "cd gh && gh pr create -t secretword"
   [ "$status" -eq 0 ] || { echo "$output"; false; }
   [ ! -e "$ASKED" ]
+}
+
+# judged <command>, refused <command>, passed <command>: the call was blocked by
+# the reviewer; blocked with no reviewer asked, as its text could not be read; let
+# through with no reviewer asked.
+judged() {
+  rm -f "$ASKED"
+  bash_hook "$1"
+  [ "$status" -eq 2 ] && [ -e "$ASKED" ] || { echo "not judged: $1: $output"; false; }
+}
+refused() {
+  rm -f "$ASKED"
+  bash_hook "$1"
+  [ "$status" -eq 2 ] && [ ! -e "$ASKED" ] && [[ "$output" == *"could not be"*"reviewed"* ]] ||
+    { echo "not refused: $1: $output"; false; }
+}
+passed() {
+  rm -f "$ASKED"
+  bash_hook "$1"
+  [ "$status" -eq 0 ] && [ ! -e "$ASKED" ] || { echo "stopped: $1: $output"; false; }
+}
+
+# two_repos: $REPO is o/pub, public, and $TMP/priv is o/priv, private.
+two_repos() {
+  mkrepo o/pub
+  visibility o pub public
+  visibility o priv private
+  git init -q "$TMP/priv"
+  git -C "$TMP/priv" remote add origin https://github.com/o/priv.git
+}
+
+@test "gh: a write is found wherever its gh and its options stand" {
+  two_repos
+  for c in "gh -R o/pub pr create -t secretword" "gh pr -R o/pub create -t secretword" \
+    "/usr/bin/gh pr create -t secretword" "timeout 60 gh pr create -t secretword" \
+    "env A=1 gh issue create -t secretword" "command gh pr comment 3 -b secretword" \
+    "echo 3 | xargs gh pr comment -b secretword" "flock lock gh pr create -t secretword" \
+    "if true; then /opt/bin/gh pr create -t secretword; fi"; do
+    judged "$c"
+  done
+}
+
+@test "gh: every subcommand that is not known to only read is a write" {
+  two_repos
+  for c in "gh repo edit --description secretword" "gh label create secretword" \
+    "gh workflow run ci.yml -f note=secretword" "gh newthing secretword"; do
+    judged "$c"
+  done
+  REPO="$TMP/priv"
+  for c in "gh gist create - <<<secretword" "gh repo create o/new --public -d secretword" \
+    "gh repo edit o/pub -d secretword" "gh project create --owner o --title secretword"; do
+    judged "$c"
+  done
+  for c in "gh repo create o/new --private -d secretword" "gh repo edit o/priv -d secretword" \
+    "gh repo edit -d secretword" "gh label create secretword" "gh workflow run ci.yml -f note=secretword"; do
+    passed "$c"
+  done
+}
+
+@test "gh: a repo made public and pushed in one call has its commits reviewed" {
+  two_repos
+  REPO="$TMP/priv"
+  git -C "$REPO" -c user.name=t -c user.email=t@example.com commit -q --allow-empty -m "about the secretword"
+  judged "gh repo create o/new --public --source=. --push"
+}
+
+@test "gh: a gist's files are reviewed, and one that cannot be read blocks it" {
+  two_repos
+  REPO="$TMP/priv"
+  printf 'secretword\n' >"$REPO/a.md"
+  judged "gh gist create -d note a.md"
+  judged "gh gist edit 0123abcd --add a.md"
+  refused "gh gist create missing.md"
+}
+
+@test "gh: a read, or a call that publishes no text, never asks the reviewer" {
+  two_repos
+  for r in "$REPO" "$TMP/priv"; do
+    REPO=$r
+    for c in "gh pr view 3 --json title -q .title" "gh pr view \"\$N\" --comments | head" "gh -R o/pub pr list" \
+      "gh run view 12 --log-failed" "gh run rerun 12" "gh repo view o/pub" "gh search issues secretword" \
+      "gh auth status" "gh --version" "gh pr create --help" "gh secret list" "which gh" "grep -n gh a.md" \
+      "timeout 20 gh pr checks 3 --watch" "gh workflow list" "gh release download v1 -p '*.zip'" \
+      "gh api repos/o/pub/pulls --paginate --jq '.[].title'" "gh api \"repos/\$R/pulls/3/comments\"" \
+      "gh api -H 'Accept: x' /repos/o/pub/readme" "gh api \"\$URL\" --jq .x" "gh api graphql -f query=\"\$Q\"" \
+      "gh api graphql -F query=@q.graphql -F n=3" "gh api user -q .login" \
+      "gh api graphql -F n=3 -f query='query(\$n:Int!) { repository(owner:\"o\", name:\"pub\") { id } }'"; do
+      passed "$c"
+    done
+  done
+}
+
+@test "a file given to a write by any option is reviewed" {
+  two_repos
+  printf 'secretword\n' >"$REPO/b.md"
+  git -C "$REPO" add b.md
+  git -C "$REPO" -c user.name=t -c user.email=t@example.com commit -q -m x
+  for c in "gh release create v1 --notes-file b.md" "gh api repos/o/pub/issues --input b.md" \
+    "gh api repos/o/pub/issues -F title=t -F body=@b.md" "gh api repos/o/pub/issues --field 'body=@b.md'" \
+    "gh pr create -t t -Fb.md" "gh pr create -t t -dF b.md" "gh pr create -t t --body-file=b.md" \
+    "gh pr create -t t -F - < b.md" "gh pr create -t t --body-file /dev/stdin <b.md" \
+    "cat b.md | gh pr comment 3 -F -" "head -5 b.md | sed s/x/y/ | gh api repos/o/pub/issues --input -" \
+    "jq -n --rawfile b b.md '{body:\$b}' | gh api repos/o/pub/issues --input -" \
+    "git commit --allow-empty -aF b.md" "git commit --allow-empty -Fb.md" "git commit --allow-empty -F - < b.md" \
+    "git commit --allow-empty --fil=b.md" "cat b.md | git commit --allow-empty -F -"; do
+    judged "$c"
+  done
+}
+
+@test "text that reaches a public write from where it cannot be read blocks it" {
+  two_repos
+  for c in "gh release create v1 --notes-file missing.md" "gh api repos/o/pub/issues --input missing.json" \
+    "gh api repos/o/pub/issues -F body=@missing.md" "gh pr create -t t -dF missing.md" \
+    "gh pr create -t t -F - < missing.md" "cat \"\$F\" | gh pr comment 3 -F -" \
+    "./notes.sh | gh pr comment 3 -F -" "(cat a.md; ./notes.sh) | gh pr comment 3 -F -" \
+    "gh pr comment 3 -F -" "git commit --allow-empty -Fmissing" "./notes.sh | git commit --allow-empty -F -"; do
+    refused "$c"
+  done
+}
+
+@test "a write whose text is in the command, or goes to a private repo, needs no file" {
+  two_repos
+  for c in "gh pr create -t t --body-file - <<'E'
+a note
+E" "cat <<'E' | gh pr comment 3 -F -
+a note
+E" "printf 'a note' | gh pr comment 3 -F -" "gh api repos/o/pub/issues -f body=@name" \
+    "gh pr comment 3 -b '-F missing.md'" "git commit --allow-empty -m '-F missing' -m x" \
+    "git commit --allow-empty -amF" "jq -n '{body:\"a note\"}' | gh api repos/o/pub/issues --input -"; do
+    bash_hook "$c"
+    [ "$status" -eq 0 ] || { echo "blocked: $c: $output"; false; }
+  done
+  for c in "gh pr create -R o/priv -t t -dF missing.md" "gh api repos/o/priv/issues --input missing.json" \
+    "./notes.sh | gh pr comment 3 -R o/priv -F -" "gh api repos/o/priv/issues -F body=@missing.md"; do
+    passed "$c"
+  done
+}
+
+@test "gh: a write to a place the check cannot name counts as public" {
+  two_repos
+  REPO="$TMP/priv"
+  for c in "gh api \"repos/\$R/issues\" -f title=secretword" "gh api \"\$URL\" -f title=secretword" \
+    "gh api repositories/123/issues -f title=secretword" "gh api gists -f description=secretword" \
+    "gh api graphql -f query='mutation { x(body:\"secretword\") }'" \
+    "gh api graphql -f query=\"\$Q\" -f body=secretword" \
+    "gh issue close \"https://github.com/\$R/issues/3\" -c secretword" \
+    "gh issue transfer 3 o/pub # secretword"; do
+    judged "$c"
+  done
+  for c in "gh pr comment \"\$N\" -R o/priv -b secretword" "gh pr comment 3 -b \"\$BODY secretword\"" \
+    "gh pr edit 3 --add-label \"\$L\" -t secretword" "gh api repos/o/priv/issues -f title=\"\$T secretword\"" \
+    "gh api 'repos/{owner}/{repo}/issues' -f title=secretword" "timeout 60 gh pr create -t secretword" \
+    "gh release create \"\$TAG\" -n secretword" "gh api -X PATCH repos/o/priv/pulls/3 -f body=secretword" \
+    "gh -R o/priv pr create -t secretword" "gh pr merge \"\$N\" --squash -b secretword" \
+    "for n in 3 4; do gh issue close \"\$n\" -c secretword; done" "gh pr comment \"\$N\" -b secretword" \
+    "echo 3 | xargs gh pr comment -b secretword" "git worktree add ../wt && cd ../wt && gh pr create -t secretword" \
+    'cd "$(git rev-parse --show-toplevel)" && gh pr create -t secretword'; do
+    passed "$c"
+  done
+}
+
+@test "gh: a repo named in a bundle of short options is the one judged" {
+  two_repos
+  passed "gh pr create -dR o/priv -t secretword"
+  REPO="$TMP/priv"
+  judged "gh pr create -dR o/pub -t secretword"
+  judged "gh pr create -dRo/pub -t secretword"
+}
+
+@test "gh: a write goes to the remote gh picks, not always origin" {
+  two_repos
+  REPO="$TMP/priv"
+  git -C "$REPO" remote add mirror https://github.com/o/pub.git
+  passed "gh pr create -t secretword"
+  # What gh was told to use, by a remote's name or by a repo.
+  git -C "$REPO" config remote.mirror.gh-resolved base
+  judged "gh pr create -t secretword"
+  git -C "$REPO" config --unset remote.mirror.gh-resolved
+  git -C "$REPO" config remote.origin.gh-resolved o/pub
+  judged "gh pr create -t secretword"
+  git -C "$REPO" config --unset remote.origin.gh-resolved
+  git -C "$REPO" remote rename mirror upstream
+  judged "gh pr create -t secretword"
+  git -C "$REPO" config remote.origin.gh-resolved base
+  passed "gh pr create -t secretword"
+}
+
+@test "commit and push: one in a directory the check cannot read is judged by the last it could" {
+  two_repos
+  REPO="$TMP/priv"
+  git -C "$TMP/priv" -c user.name=t -c user.email=t@example.com commit -q --allow-empty -m "about the secretword"
+  for c in 'cd "$(git rev-parse --show-toplevel)" && git commit -m secretword && git push' \
+    "git worktree add ../wt && cd ../wt && git commit -m secretword && git push -u origin HEAD" \
+    'cd "$DIR" && git push' 'git -C "$R" push origin HEAD' 'git -C "$R" commit -m secretword' \
+    "git init /tmp/zz; git push" "git init new && git -C new commit -m secretword" \
+    "mkdir new && cd new && git init && git commit -m secretword"; do
+    passed "$c"
+  done
+  REPO="$TMP/repo"
+  git -C "$REPO" -c user.name=t -c user.email=t@example.com commit -q --allow-empty -m "about the secretword"
+  judged 'cd "$DIR" && git push'
+  judged 'git -C "$R" push'
+  # From no repo at all, none is known to be private.
+  mkdir "$TMP/empty"
+  REPO="$TMP/empty"
+  for c in 'cd "$DIR" && git commit -m secretword' 'git -C "$DIR" push origin secretword' \
+    "git init && git remote add origin https://github.com/o/pub.git && git push origin secretword"; do
+    judged "$c"
+  done
+}
+
+@test "commit: each one in a command is judged, whatever comes after it" {
+  two_repos
+  printf 'secretword\n' >"$REPO/new.txt"
+  for c in 'git add . && git commit -m x; cd "$DIR" && git commit -m y' \
+    "git add . && git commit -m x; git init /tmp/zz; git -C /tmp/zz commit -m y" \
+    "git add . && git commit -m x; git -C $TMP/priv commit -m y"; do
+    judged "$c"
+  done
+}
+
+@test "commit: one that a repo made public in the same command pushes is reviewed" {
+  two_repos
+  git init -q "$TMP/new"
+  REPO="$TMP/new"
+  git -C "$REPO" -c user.name=t -c user.email=t@example.com commit -q --allow-empty -m x
+  printf 'secretword\n' >"$REPO/new.txt"
+  judged "git add . && git commit -m x && gh repo create o/new --public --source=. --push"
+}
+
+@test "gh: a call that makes a repo public is reviewed, and what was known of the repo is dropped" {
+  two_repos
+  REPO="$TMP/priv"
+  for c in "gh repo edit --visibility public -d secretword" "gh repo edit o/priv --visibility=public -d secretword" \
+    "gh api -X PATCH repos/o/priv -F private=false -f description=secretword"; do
+    visibility o priv private
+    judged "$c"
+    [ ! -e "$XDG_STATE_HOME/public-privacy-check/o%priv" ]
+  done
+  visibility o priv private
+  passed "gh repo edit --visibility private -d secretword"
+}
+
+@test "PowerShell: a string piped to a write is in the command" {
+  two_repos
+  printf 'secretword\n' >"$REPO/b.md"
+  export TOOL=PowerShell
+  for c in "'a secretword' | gh pr comment 3 -F -" "@'
+a secretword
+'@ | gh pr comment 3 -F -" "Get-Content b.md | gh pr comment 3 -F -"; do
+    judged "$c"
+  done
+}
+
+@test "a call that takes too long to read is refused in time" {
+  two_repos
+  local c="" i
+  printf 'a note\n' >"$REPO/b.md"
+  for ((i = 0; i < 60; i++)); do c+="cat b.md | gh pr comment $i -F -; "; done
+  SECONDS=0
+  bash_hook "$c"
+  [ "$status" -eq 0 ]
+  [ "$SECONDS" -lt 12 ]
+  # Past its time before the first file, and before the reviewer. SECONDS counts on
+  # from the environment's.
+  for c in "$c" "git commit --allow-empty -m x"; do
+    export SECONDS=55
+    refused "$c"
+  done
+}
+
+@test "the visibility lookups of one call share a time limit, and the rest count as public" {
+  # shellcheck source=/dev/null
+  . "$REPO_ROOT/bin/claude_privacy_lib.sh"
+  # The most a call can wait here, before the hook's own 60 s.
+  [ "$((PRIVACY_LOOKUP_SECONDS + 1 + PRIVACY_JUDGE_SECONDS + PRIVACY_KILL_SECONDS))" -le 57 ]
+  mkdir -p "$TMP/bin"
+  printf '#!/bin/sh\necho x >>"%s"\nsleep 1\nexit 28\n' "$TMP/lookups" >"$TMP/bin/curl"
+  chmod +x "$TMP/bin/curl"
+  PATH="$TMP/bin:$PATH" PRIVACY_LOOKUP_SECONDS=1
+  visibility o known private
+  for r in a b c d e; do is_public o "$r" || false; done
+  [ "$(wc -l <"$TMP/lookups")" -le 2 ]
+  # One not asked is not remembered as unanswered; one kept from before still answers.
+  [ ! -e "$XDG_STATE_HOME/public-privacy-check/o%e.failed" ]
+  if is_public o known; then false; fi
+}
+
+@test "the time limit ends a command that ignores the first signal, with timeout or without" {
+  stock_path
+  for name in none timeout; do
+    [ "$name" = none ] || ln -s "$(command -v timeout || command -v gtimeout || echo /missing)" "$TMP/stock/timeout"
+    [ "$name" = none ] || [ -x "$TMP/stock/timeout" ] || continue
+    # The command itself, then one it leaves behind, holds the pipe.
+    for c in 'trap "" TERM; sleep 20; :' '(trap "" TERM; exec sleep 20) & exec sleep 20'; do
+      # perl ends both the same way.
+      [[ "$name $c" != "none trap"* ]] || continue
+      SECONDS=0
+      on_stock 'PRIVACY_KILL_SECONDS=1; run_limited 1 bash -c "$1" | cat; echo "${PIPESTATUS[0]}"' "$c"
+      [ "$SECONDS" -lt 8 ] || { echo "$name waited for: $c"; false; }
+      [[ "$output" == 124 || "$output" == 137 ]] || { echo "$name: $output"; false; }
+    done
+  done
 }
