@@ -1,0 +1,52 @@
+# A PR from an author not listed below, or one on a branch the AI account may push to, reaches
+# main only with the owner's approval of its latest commit, so the AI account cannot merge its
+# own code. The check lives here, where the AI account cannot change it, not in a repo script.
+# A job apart from the tests, because it must run again on each review and the tests need not.
+name: owner-approval
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+  pull_request_review:
+    types: [submitted, dismissed]
+
+permissions:
+  pull-requests: read
+
+concurrency:
+  group: owner-approval-${{ github.event.pull_request.number }}
+  # A review and a push can arrive together; each run reads the PR as it is then, so none is cut short
+  # and the head never keeps a cancelled check.
+  cancel-in-progress: false
+
+jobs:
+  owner-approval:
+    runs-on: ubuntu-slim
+    # One API call; a hung job would otherwise bill the 6-hour default.
+    timeout-minutes: 2
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          AUTHOR: ${{ github.event.pull_request.user.login }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          HEAD_REF: ${{ github.event.pull_request.head.ref }}
+          PR: ${{ github.event.pull_request.number }}
+          OWNER: ${{ github.repository_owner }}
+          # Whose PRs need no approval: the owner's, and Renovate's version bumps.
+          TRUSTED_AUTHORS: ${{ github.repository_owner }} renovate[bot]
+          # The branches the AI account may push to (a ruleset keeps it off the rest), so a PR on
+          # one needs the approval whoever opened it.
+          AI_BRANCHES: bot/
+        run: |
+          set -f -o pipefail
+          trusted=false
+          for author in $TRUSTED_AUTHORS; do [[ $AUTHOR == "$author" ]] && trusted=true; done
+          for prefix in $AI_BRANCHES; do [[ $HEAD_REF == "$prefix"* ]] && trusted=false; done
+          if [[ $trusted == true ]]; then echo "written by $AUTHOR"; exit 0; fi
+          # The owner's last approving or blocking review of the head commit, as GitHub counts them: a
+          # comment does not undo an approval, and an approval of an earlier commit does not count.
+          counted=".[] | select(.user.login == \"$OWNER\" and .commit_id == \"$HEAD_SHA\" and .state != \"COMMENTED\")"
+          state=$(gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR/reviews" --jq "$counted | .state" | tail -n 1)
+          if [[ $state == APPROVED ]]; then echo "approved by $OWNER at $HEAD_SHA"; exit 0; fi
+          echo "::error::$AUTHOR's PR needs $OWNER's approval of $HEAD_SHA (last review there: ${state:-none})"
+          exit 1
