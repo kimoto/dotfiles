@@ -29,6 +29,14 @@ setup() {
   [ "$output" = "$(printf 'new\tlisten\tfoo:8080\t0.0.0.0')" ]
 }
 
+@test "an empty allow list allows nothing" {
+  printf 'login\trun:OneDrive\tx\nlisten\tfoo:8080\t0.0.0.0\n' >"$SNAP"
+  : >"$ALLOW"
+  run "$SCRIPT" "$SNAP" "$ALLOW"
+  [ "$status" -eq 1 ]
+  [ "$output" = "$(printf 'new\tlogin\trun:OneDrive\tx\nnew\tlisten\tfoo:8080\t0.0.0.0')" ]
+}
+
 @test "a changed setting value is new, the allowed value is gone" {
   printf 'setting\tfilevault=off\t\n' >"$SNAP"
   printf 'setting\tfilevault=on\tencrypted at rest\n' >"$ALLOW"

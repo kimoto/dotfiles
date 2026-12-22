@@ -27,8 +27,10 @@ if [ "$#" -ne 2 ] || [ ! -r "$1" ] || [ ! -r "$2" ]; then
     exit 2
 fi
 
+# reading_allow, not FNR == NR: an allow list with no lines in it, as on a machine
+# not audited yet, allows nothing, so all of the snapshot is new.
 awk -F'\t' '
-    FNR == NR {
+    reading_allow {
         if ($0 ~ /^[[:space:]]*(#|$)/) next
         if (NF < 3 || $3 ~ /^[[:space:]]*$/) {
             printf "allow line %d has no reason: %s\n", FNR, $0 > "/dev/stderr"
@@ -66,4 +68,4 @@ awk -F'\t' '
         for (i = 1; i <= n; i++) print "gone\t" gone[i]
         exit found ? 1 : 0
     }
-' "$2" "$1"
+' reading_allow=1 "$2" reading_allow=0 "$1"

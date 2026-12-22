@@ -125,9 +125,16 @@ repo_words() {
   case $1 in *repos/* | *-R* | *--repo* | *GH_REPO=*) ;; *) return 1 ;; esac
   grep -oE '[[:space:]](https://[^/[:space:]]+)?/?repos/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+' <<<"$1" |
     sed -E 's#^[[:space:]](https://[^/]+)?/?repos/##; s#/# #'
-  grep -oE '((-R|--repo)[[:space:]=]+|GH_REPO=)[^[:space:];&|()]+' <<<"$1" |
-    sed -E 's#^(-R|--repo)[[:space:]=]+##; s#^GH_REPO=##; s#^[a-z]+://##; s#/+$##
-      s#^[^/]*\.[^/]*/([^/]+/[^/]+)$#\1#; s#/# #'
+  repo_flags "$1"
+}
+
+# repo_flags <text>: in repo_words, those of -R/--repo and GH_REPO; "? ?", which
+# counts as public, for one that is no OWNER/REPO, as when the shell fills it in.
+repo_flags() {
+  grep -oE '((^|[[:space:]])(-R[[:space:]=]*|--repo[[:space:]=]+)|GH_REPO=)[^[:space:];&|()]+' <<<"$1" |
+    sed -E 's#^[[:space:]]*(-R[[:space:]=]*|--repo[[:space:]=]+|GH_REPO=)##; s#^[a-z]+://##; s#/+$##
+      s#^[^/]*\.[^/]*/([^/]+/[^/]+)$#\1#; s#/# #
+      /^[A-Za-z0-9_.-]+ [A-Za-z0-9_.-]+$/!s/.*/? ?/'
 }
 
 # url_repos <text>: "owner repo" of each github.com PR or issue URL in it.
@@ -154,16 +161,71 @@ gh_write_targets() {
     # Only gh api reads a repo from its words; a title or body may name one.
     t=""
     [[ $call =~ ^gh[[:space:]]+api[[:space:]] ]] && t=$(repo_words "$call" | head -n 1)
-    case $call in
-      *-R* | *--repo*)
-        [ -n "$t" ] || t=$(repo_words "$(grep -oE '(-R|--repo)[[:space:]=]+[^[:space:]]+' <<<"$call")" | head -n 1)
-        ;;
-    esac
+    case $call in *-R* | *--repo*) [ -n "$t" ] || t=$(repo_flags "$call") ;; esac
     printf '%s\n' "${t:-$2}"
     # A PR or issue named by URL is in that repo. Text may name one too, so it
     # adds a repo to judge and never takes one away.
     [[ $call =~ ^gh[[:space:]]+api[[:space:]] ]] || url_repos "$call"
   done <<<"$calls"
+}
+
+# gh_dirs_to <command> <cwd>: REPLY is the directory each gh call in it runs
+# in, one a line: read by git_subs_to, which follows cd, with each gh that starts
+# a command, or that another command runs, taken for a git subcommand of that
+# name. GIT_SUBS_LOST as it sets it.
+gh_dirs_to() {
+  local w d dirs="" as_git="" at=start
+  local -a words=()
+  read -ra words <<<"$1"
+  for w in ${words[@]+"${words[@]}"}; do
+    case $w in
+      ';' | '&' | '&&' | '|' | '|&' | '||' | '(' | ')' | '{' | '}' | ';;' | ';&' | ';;&') at=start ;;
+      gh) [ -z "$at" ] || as_git+=" git"; at="" ;;
+      [A-Za-z_]*=*) ;;
+      command | doas | env | exec | nice | nohup | stdbuf | sudo | time | timeout | xargs) [ -z "$at" ] || at=run ;;
+      # Of a command that runs another: an option, its value, or how long.
+      -*) [ "$at" != run ] || at=value ;;
+      [0-9]*) [ "$at" = run ] || [ "$at" = value ] && at=run || at="" ;;
+      *) [ "$at" = value ] && at=run || at="" ;;
+    esac
+    as_git+=" $w"
+  done
+  git_subs_to "$as_git" "$2" gh
+  while IFS=$'\t' read -r _ d _; do
+    [ -z "$d" ] || dirs+=$d$'\n'
+  done <<<"$GIT_SUBS"
+  REPLY=${dirs:-$2}
+  shell_cmd_chomp
+}
+
+# gh_default_targets <command> <cwd> <dirs>: "owner repo" of each repo gh may
+# write to when its words name none, after gh_dirs_to: the origin of the session's
+# checkout and of each directory a gh runs in, and what the command sets GH_REPO
+# to. "? ?", which counts as public, for a gh whose directory or GH_REPO is not
+# known, or whose directory has no origin owner_repo reads; the session's own
+# directory, when no gh runs there, adds nothing then.
+gh_default_targets() {
+  local d w seen=$'\n'
+  local -a words=()
+  [ -z "$GIT_SUBS_LOST" ] || printf '? ?\n'
+  read -ra words <<<"$1"
+  for w in ${words[@]+"${words[@]}"}; do
+    # shellcheck disable=SC2016 # PowerShell's spelling of it
+    case ${w#'$env:'} in
+      GH_REPO=?*) repo_flags "${w#'$env:'}" ;;
+      GH_REPO | GH_REPO=) printf '? ?\n' ;;
+    esac
+  done
+  while IFS= read -r d; do
+    [[ $seen != *$'\n'"$d"$'\n'* ]] || continue
+    seen+=$d$'\n'
+    owner_repo_to "$(git -C "$d" remote get-url origin 2>/dev/null)"
+    if [ -n "$REPLY" ]; then
+      printf '%s\n' "$REPLY"
+    elif [[ $'\n'$3$'\n' == *$'\n'"$d"$'\n'* ]]; then
+      printf '? ?\n'
+    fi
+  done <<<"$2"$'\n'"$3"
 }
 
 # push_url_rewrite <root> <word> <dir>: for a word no remote has, a URL or
@@ -228,7 +290,7 @@ pushed_text() {
         "$(git -C "$proot" remote get-url --all "$r" 2>/dev/null)" ]; then
       not=(--not "--remotes=$r")
     fi
-    # Tags as they are, with their messages; branches by name. Neither read
+    # Tags as they are; branches by name. Neither read
     # (a commit, a ref this cannot place): HEAD. One log for all of them, so
     # commits they share are read once and its cap holds for the push.
     git_push_tags_to "$rest" "$proot"
@@ -242,21 +304,165 @@ pushed_text() {
       refs+=("refs/heads/$b")
     done <<<"$REPLY"
     [ "${#refs[@]}" -gt 0 ] || refs=(HEAD)
-    if [ -n "$tags" ]; then
-      section_head "tags to push"
-      # shellcheck disable=SC2086 # one ref per line, and a ref has no space
-      git -C "$proot" for-each-ref --count=100 --format='tag %(refname:short)%0a%(contents)' $tags || true
-    fi
     section_head "commits to push"
     # No commit to show is no failure: grep -v finding no line returns 1.
     (cd "$proot" && commits_text "${refs[@]}" ${not[@]+"${not[@]}"}) || true
   done <<<"$1"
 }
 
+# follows_tags <words after push> <dir> <command>: the push adds the annotated
+# tags its commits have: by the last option that says, in any spelling of it git
+# takes, else by config, where one the command sets counts as on.
+follows_tags() {
+  local w said=""
+  local -a words=()
+  read -ra words <<<"$1"
+  for w in ${words[@]+"${words[@]}"}; do
+    case $w in --fol*) said=1 ;; --no-fol*) said=0 ;; esac
+  done
+  [ -z "$said" ] || { [ "$said" = 1 ]; return; }
+  case $3 in *[Pp][Uu][Ss][Hh].[Ff][Oo][Ll][Ll][Oo][Ww][Tt][Aa][Gg][Ss]*) return 0 ;; esac
+  [ "$(git -C "$2" config --type=bool push.followTags 2>/dev/null)" = true ]
+}
+
+# pushed_tags <pushes> <command>: the name of each tag those pushes send, and the
+# messages of the annotated ones. Which ones --follow-tags adds depends on what the remote has, so all count.
+pushed_tags() {
+  local proot rest tags
+  while IFS=$'\x1c' read -r _ proot _ rest _; do
+    [ -n "$proot" ] || continue
+    git_push_tags_to "$rest" "$proot"
+    tags=$REPLY
+    # A tag's name is published too, and a lightweight one has nothing else.
+    # shellcheck disable=SC2086 # one ref per line, and a ref has no space
+    [ -z "$tags" ] || git -C "$proot" for-each-ref --count=100 --sort=-creatordate --format='%(refname)' $tags
+    ! follows_tags "$rest" "$proot" "$2" || tags=refs/tags/
+    [ -n "$tags" ] || continue
+    # shellcheck disable=SC2086 # one ref per line, and a ref has no space
+    git -C "$proot" for-each-ref --format='%(objectname)' $tags | (cd "$proot" && tag_messages 100)
+  done <<<"$1"
+  return 0
+}
+
+# section_file <file>: it under its name; 1 when there is none to read.
+section_file() {
+  # shellcheck disable=SC2094 # the name is only a heading; nothing writes $1
+  [ -f "$1" ] && [ -r "$1" ] && section "$(basename "$1")" <"$1"
+}
+
+# any_public <targets>: one of those "owner repo" lines is public, or "? ?".
+any_public() {
+  local owner repo
+  while read -r owner repo; do
+    [ "$owner" != '?' ] || return 0
+    [ -z "$repo" ] || ! is_public "$owner" "$repo" || return 0
+  done <<<"$1"
+  return 1
+}
+
+# gh_public_writes_to <command> <cwd>: in collect, gh_public is each gh call that
+# writes to a public repo, one a line, or the whole command where its calls cannot
+# be told apart; gh_dirs is where they run.
+gh_public_writes_to() {
+  local default call calls
+  gh_dirs_to "$1" "$2"
+  gh_dirs=$REPLY
+  default=$(gh_default_targets "$1" "$2" "$gh_dirs")
+  gh_calls_to "$1"
+  calls=$GH_CALLS
+  [ "$GH_CALLS_N" -eq "$GH_WORDS" ] || calls=$1
+  while IFS= read -r call; do
+    ! any_public "$(gh_write_targets "$call" "$default")" || gh_public+=$call$'\n'
+  done <<<"$calls"
+}
+
+# same_repo <checkout> <checkout>: they are one repo, or worktrees of one.
+same_repo() {
+  [ "$1" != "$2" ] || return 0
+  [ "$(repo_common_dir "$1")" = "$(repo_common_dir "$2")" ]
+}
+repo_common_dir() {
+  cd "$1" && cd "$(git rev-parse --git-common-dir)" && pwd -P
+}
+
+# text_files <option> <words> <dirs>: each file those words name with -F or
+# <option>, looked for in each directory. 1, and says so, for one that cannot be
+# read: its text would go out unreviewed. Not for stdin, a process substitution
+# (\x1e), or a file the command writes itself, whose text is in the command where
+# the command holds it.
+text_files() {
+  local raw f d found
+  while IFS= read -r raw; do
+    case $raw in '' | - | /dev/stdin | $'\x1e') continue ;; esac
+    resolve_to "$raw"
+    f=${REPLY:-${raw//$'\x1f'/ }} found=""
+    case $f in
+      /* | [A-Za-z]:[/\\]*) ! section_file "$f" || found=1 ;;
+      *)
+        while IFS= read -r d; do
+          ! section_file "$d/$f" || found=1
+        done < <(sort -u <<<"$3")
+        ;;
+    esac
+    if [ -z "$found" ] && ! cmd_writes "$raw"; then
+      echo "Not reviewed: $f, which this command publishes, could not be read. Write it in an earlier command." >&2
+      return 1
+    fi
+  done < <(grep -oE "(^|[[:space:]])($1|-F)[[:space:]=]+[^[:space:];&|]+" <<<"$2" |
+    sed -E "s/^[[:space:]]*($1|-F)[[:space:]=]+//")
+  return 0
+}
+
+# cmd_writes <name>: the command in collect sends output to a file of that name.
+cmd_writes() {
+  local w next=""
+  local -a words=()
+  read -ra words <<<"$cmd"
+  for w in ${words[@]+"${words[@]}"}; do
+    [ -z "$next" ] || [ "$w" != "$1" ] || return 0
+    case $w in
+      tee | *'>' | '>|') next=1 ;;
+      -a) ;;
+      *'>'*) [ "${w##*>}" != "$1" ] || return 0 ;;
+      *) next="" ;;
+    esac
+  done
+  return 1
+}
+
+# publish_text: in collect, the command and what its commit, pushes and gh
+# writes send, but for the tags' messages.
+publish_text() {
+  local d rest
+  section_head "command"
+  printf '%s\n' "$ran"
+  # The body a PR, an issue or a release reads from a file, looked for in the
+  # session's directory and in each one a gh runs in. Before what git publishes,
+  # whose size could push it past what the reviewer reads. gh api's -F is a field.
+  text_files --body-file "$(grep -oE 'gh[[:space:]]+(pr|issue|release)[[:space:]][^;&|)]*' <<<"$gh_public")" \
+    "${cwd:-.}$SHELL_CMD_NL$gh_dirs" || return 1
+  if [ -n "$commit" ]; then
+    git_subs_to "$cmd" "${cwd:-.}" commit
+    while IFS=$'\t' read -r _ d rest; do
+      [ "$d" = "$commit_dir" ] || [ "$(git -C "$d" rev-parse --show-toplevel 2>/dev/null)" = "$root" ] || continue
+      text_files --file "$rest" "$d" || return 1
+    done <<<"${GIT_SUBS%"$SHELL_CMD_NL"}"
+    # Against HEAD, not only the index: `git add x && git commit` arrives as
+    # one command, before x is staged.
+    section_head "change to commit"
+    git -C "$root" diff --no-color --no-ext-diff HEAD 2>/dev/null | grep '^[+@]'
+    section_head "untracked files"
+    (cd "$root" && git ls-files -z --others --exclude-standard | xargs -0 -r head -c 20000 2>/dev/null)
+  fi
+  # Beside a commit too: a push carries what is already committed.
+  pushed_text "$pushes"
+  return 0
+}
+
 # collect: print the text this call would publish; exit 0 when it publishes
 # nothing to a public repo.
 collect() {
-  local payload=$1 tool ran cmd cwd dir root target owner repo f kind=""
+  local payload=$1 tool ran cmd cwd root="" owner repo
   local ran_read=""
   if shell_cmd_json "$payload" cr:.tool_name cr:.cwd .tool_input.command; then
     tool=${SHELL_CMD_JSON[0]} cwd=${SHELL_CMD_JSON[1]} ran=${SHELL_CMD_JSON[2]} ran_read=1
@@ -303,15 +509,12 @@ collect() {
     git_subs_to "$cmd" "${cwd:-.}" "$1"
     [ -n "$GIT_SUBS" ]
   }
-  if has_git_sub commit; then
-    kind=commit
-  elif has_git_sub push; then
-    kind=push
-  elif shell_cmd_grep_q "${starts}gh[[:space:]]+(pr|issue|release|api)[[:space:]]" "$cmd" &&
+  local commit="" commit_dir="" pushes="" gh=""
+  ! has_git_sub commit || commit=1
+  if shell_cmd_grep_q "${starts}gh[[:space:]]+(pr|issue|release|api)[[:space:]]" "$cmd" &&
     ! gh_reads_only "$cmd"; then
-    kind=gh
+    gh=1
   fi
-  [ -n "$kind" ] || exit 0
 
   # pushes: a line for each push in the command, which may leave from
   # different repos to different remotes: git or ? (git_subs_to), its repo, its
@@ -320,7 +523,7 @@ collect() {
   # unsure of the push, the shell picks it at run time, or the command sets
   # git's config or repo in its environment. Those are judged, and not left
   # to git's hook.
-  local pushes="" pkind pdir prest proot r overridden=""
+  local pkind pdir prest proot r overridden=""
   [[ $cmd =~ GIT_(CONFIG|DIR) ]] && overridden=1
   git_subs_to "$cmd" "${cwd:-.}" push
   [ -z "$GIT_SUBS" ] || while IFS=$'\t' read -r pkind pdir prest; do
@@ -331,24 +534,21 @@ collect() {
     pushes+="$pkind"$'\x1c'"$proot"$'\x1c'"$r"$'\x1c'"$prest"$'\x1c'"$pdir"$'\n'
   done <<<"${GIT_SUBS%"$SHELL_CMD_NL"}"
 
-  # A commit is judged in its own repo, even when a push elsewhere follows.
-  if [ "$kind" = commit ]; then
+  if [ -n "$commit" ]; then
     git_sub_dir_to "$cmd" "${cwd:-.}" commit
-    root=$(git -C "$REPLY" rev-parse --show-toplevel 2>/dev/null)
-    [ -n "$root" ] || exit 0
-  elif [ "$kind" = gh ]; then
-    root=$(git -C "${cwd:-.}" rev-parse --show-toplevel 2>/dev/null)
-  else
-    [ -n "$pushes" ] || exit 0
+    commit_dir=$REPLY
+    root=$(git -C "$commit_dir" rev-parse --show-toplevel 2>/dev/null)
+    # In no repo it makes no commit, and hides no push after it.
+    [ -n "$root" ] || commit=""
   fi
   # Left to git when every commit and push in the command reaches git's hook
   # for it untouched, in the repo it runs in; otherwise judged here, from the
   # text. Options are read with their quotes taken off, not dropped:
   # '--no-verify' still skips hooks. .gitconfig runs the hook from ~/bin, and
   # does nothing where that is missing.
-  if [ "$kind" != gh ] && [ -x "$HOME/bin/git_hook_claude_privacy.sh" ] && ! git_hooks_tampered "$cmd"; then
+  if [ -n "$commit$pushes" ] && [ -x "$HOME/bin/git_hook_claude_privacy.sh" ] && ! git_hooks_tampered "$cmd"; then
     local judge_here=""
-    if [ "$kind" = commit ]; then
+    if [ -n "$commit" ]; then
       git_skips_hooks "$cmd" commit && judge_here=1
       git_config_hook_runs "$root" git_hook_claude_privacy.sh commit-msg enabled || judge_here=1
     fi
@@ -360,54 +560,36 @@ collect() {
           judge_here=1
       done <<<"$pushes"
     fi
-    [ -n "$judge_here" ] || exit 0
+    [ -n "$judge_here" ] || commit="" pushes=""
   fi
-  # A commit, and gh by default, go to the checkout's origin; a push to the
-  # remote it names.
-  if [ "$kind" != push ] && [ -n "$root" ]; then
-    owner_repo_to "$(git -C "$root" remote get-url origin 2>/dev/null)"
-    target=$REPLY
-  fi
+  # What is left is judged here, each part by its own destination: only one bound
+  # for a public repo is read. The command is one text, and is read whole.
+  local public_pushes="" pushed_public=""
   while IFS=$'\x1c' read -r pkind proot r prest pdir; do
-    [ -z "$pkind" ] || { push_targets_to "$proot" "$r" "$pdir"; target+=$'\n'$REPLY; }
+    [ -n "$pkind" ] || continue
+    push_targets_to "$proot" "$r" "$pdir"
+    any_public "$REPLY" || continue
+    public_pushes+="$pkind"$'\x1c'"$proot"$'\x1c'"$r"$'\x1c'"$prest"$'\x1c'"$pdir"$'\n'
+    # One git_subs_to cannot place may leave from the commit's repo.
+    if [ -n "$commit" ] &&
+      { [ "$pkind" = '?' ] || [ -z "$proot" ] || same_repo "$proot" "$root"; }; then
+      pushed_public=1
+    fi
   done <<<"$pushes"
-  [ "$kind" != gh ] || target=$(gh_write_targets "$cmd" "$target")
-  local public=""
-  while read -r owner repo; do
-    [ "$owner" = '?' ] && public=1 && break
-    [ -n "$repo" ] && is_public "$owner" "$repo" && public=1 && break
-  done <<<"$target"
-  [ -n "$public" ] || exit 0
+  pushes=$public_pushes
+  # A commit goes to its repo's origin, and where a push beside it sends it.
+  if [ -n "$commit" ] && [ -z "$pushed_public" ]; then
+    any_public "$(owner_repo "$(git -C "$root" remote get-url origin 2>/dev/null)")" || commit=""
+  fi
+  local gh_dirs="" gh_public=""
+  [ -z "$gh" ] || gh_public_writes_to "$cmd" "${cwd:-.}"
+  [ -n "$commit$pushes$gh_public" ] || exit 0
 
-  section_head "command"
-  printf '%s\n' "$ran"
-  case "$kind" in
-    commit)
-      # Against HEAD, not only the index: `git add x && git commit` arrives as
-      # one command, before x is staged.
-      section_head "change to commit"
-      git -C "$root" diff --no-color --no-ext-diff HEAD 2>/dev/null | grep '^[+@]'
-      section_head "untracked files"
-      (cd "$root" && git ls-files -z --others --exclude-standard | xargs -0 -r head -c 20000 2>/dev/null)
-      # A commit and a push in one command: the push carries what is already
-      # committed, too.
-      pushed_text "$pushes"
-      ;;
-    push)
-      pushed_text "$pushes"
-      ;;
-    gh)
-      # The body a PR or issue reads from a file.
-      while IFS= read -r f; do
-        f=${f//$'\x1f'/ }
-        case "$f" in /* | [A-Za-z]:[/\\]*) ;; *) f="${cwd:-.}/$f" ;; esac
-        # shellcheck disable=SC2094 # the name is only a heading; nothing writes $f
-        if [ -f "$f" ]; then section "$(basename "$f")" <"$f"; fi
-      done < <([[ $cmd == *--body-file* || $cmd == *-F* ]] || exit 0
-        grep -oE '(--body-file|-F)[[:space:]=]+[^[:space:];&|]+' <<<"$cmd" |
-        sed -E 's/^(--body-file|-F)[[:space:]=]+//')
-      ;;
-  esac
+  # Capped here, so the reviewer's limit falls on each part and not on the last.
+  local text tags
+  text=$(publish_text) || exit 1
+  tags=$(pushed_tags "$pushes" "$cmd") || exit 1
+  review_text "$text" "$tags"
 }
 
 payload=$(cat) || exit 0
@@ -420,8 +602,13 @@ shell_cmd_squeeze "$payload"
 shopt -s nocasematch
 case "$REPLY" in *git*commit* | *git*push* | *gh\ * | *gh.exe* | *mcp__*github*) ;; *) exit 0 ;; esac
 shopt -u nocasematch
-text=$(collect "$payload") || exit 0
-privacy_verdict <<<"$text" && exit 0
+# collect exits 0 whenever it has read the call; anything else is a review
+# that could not run.
+if text=$(collect "$payload"); then
+  privacy_verdict <<<"$text" && exit 0
+else
+  privacy_unreviewed
+fi
 "${0%/*}/claude_hook_report.sh" privacy_check private_text \
   "$(jq -r '.session_id // empty' <<<"$payload" 2>/dev/null | tr -d '\r')"
 exit 2

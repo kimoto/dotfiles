@@ -571,14 +571,15 @@ resolve_to() {
 # walk_to <dir> <p>: REPLY is dir after a cd or git -C to p: an absolute p
 # replaces it, a relative one is taken from it, and one resolve cannot read
 # leaves it as it was. Absolute is /… or, on Windows, a drive: C:/… or C:\….
+# WALKED says which: unread, absolute or relative.
 walk_to() {
   local p
   resolve_to "$2"
   p=$REPLY
   case $p in
-    '') REPLY=$1 ;;
-    /* | [A-Za-z]:[/\\]*) REPLY=$p ;;
-    *) REPLY="$1/$p" ;;
+    '') REPLY=$1 WALKED=unread ;;
+    /* | [A-Za-z]:[/\\]*) REPLY=$p WALKED=absolute ;;
+    *) REPLY="$1/$p" WALKED=relative ;;
   esac
   shell_cmd_chomp
 }
@@ -600,16 +601,18 @@ walk_to() {
 # shell of its own and moves nothing. A bare cd goes home; cd -, a pushd or
 # popd with +N or -N, and a path the hook cannot read leave the directory as
 # it was, and so does a move to a directory that does not exist. Not followed:
-# a cd inside a function.
+# a cd inside a function. GIT_SUBS_LOST is 1 when a git <sub> runs after a move
+# that left the directory as it was for one of those reasons, so where it runs is
+# not known; a later move to an absolute path ends that.
 git_subs_to() {
-  GIT_SUBS=""
-  local dir=$2 w t depth=0 piped="" cases="" i
+  GIT_SUBS="" GIT_SUBS_LOST=""
+  local dir=$2 lost="" was_lost="" w t depth=0 piped="" cases="" i
   local re="^([A-Za-z_][A-Za-z0-9_]*=[^[:space:]]*[[:space:]]+)*"
   re+="git(${SHELL_CMD_GIT_OPTS})[[:space:]]+($3)([[:space:]]|\$)"
   # The pushd stack, and what each open ( saved of the shell outside it.
   # \x1d joins a saved stack: no path a hook reads holds it. cases holds a
   # letter for each open case: p while a pattern is read, b in its body.
-  local -a words=() seg=() stack=() saved_dir=() saved_stack=() saved_piped=()
+  local -a words=() seg=() stack=() saved_dir=() saved_stack=() saved_piped=() saved_lost=()
   read -ra words <<<"$1"
   # One past the end, a ; ends the last command.
   for ((i = 0; i <= ${#words[@]}; i++)); do
@@ -639,14 +642,14 @@ git_subs_to() {
     seg=()
     case $t in
       '(')
-        saved_dir[depth]=$dir saved_piped[depth]=$piped
+        saved_dir[depth]=$dir saved_piped[depth]=$piped saved_lost[depth]=$lost
         git_subs_save_stack
         depth=$((depth + 1)) piped=""
         ;;
       ')')
         if [ "$depth" -gt 0 ]; then
           depth=$((depth - 1))
-          dir=${saved_dir[depth]} piped=${saved_piped[depth]}
+          dir=${saved_dir[depth]} piped=${saved_piped[depth]} lost=${saved_lost[depth]}
           IFS=$'\x1d' read -ra stack <<<"${saved_stack[depth]}"
         fi
         ;;
@@ -774,6 +777,8 @@ git_subs_emit() {
       --exec-path | --namespace) skip=c ;;
     esac
   done
+  # shellcheck disable=SC2034 # read by the hooks that source this file
+  [ -z "$lost" ] || GIT_SUBS_LOST=1
   GIT_SUBS+="$kind"$'\t'"${gdir:-.}"$'\t'"$rest"$'\n'
 }
 
@@ -799,17 +804,19 @@ dir_move() {
   if [ "$cmd" = cd ]; then
     cd_target_to "$dir" "$@"
     t=$REPLY
-    [ -d "$t" ] && dir=$t
+    dir_move_lands "$t" && dir=$t
     return 0
   fi
   while [ $# -gt 0 ]; do
     case $1 in
       --) shift; break ;;
       -n) only_stack=1; shift ;;
-      [+-]?*) return 0 ;;
+      [+-]?*) lost=1 was_lost=1; return 0 ;;
       *) break ;;
     esac
   done
+  # The stack may hold a directory from before a move that was not read.
+  if [ -n "$was_lost" ] && { [ "$cmd" = popd ] || [ $# -eq 0 ] || [ -n "$only_stack" ]; }; then lost=1; fi
   case $cmd in
     pushd)
       if [ $# -eq 0 ]; then
@@ -820,7 +827,7 @@ dir_move() {
       fi
       walk_to "$dir" "$1"
       t=$REPLY
-      [ -d "$t" ] || return 0
+      dir_move_lands "$t" || return 0
       if [ -n "$only_stack" ]; then stack+=("$t"); else stack+=("$dir") dir=$t; fi
       ;;
     popd)
@@ -829,6 +836,17 @@ dir_move() {
       unset "stack[${#stack[@]} - 1]"
       ;;
   esac
+}
+
+# dir_move_lands <dir>: in dir_move, the move walk_to just read ends in that
+# directory; lost, in git_subs_to, is set when it was not read or is not there.
+dir_move_lands() {
+  if [ "$WALKED" = unread ] || [ ! -d "$1" ]; then
+    lost=1 was_lost=1
+  elif [ "$WALKED" = absolute ]; then
+    lost=""
+  fi
+  [ -d "$1" ]
 }
 
 # git_push_remote_to <words after push> <dir>: REPLY is the remote that push
@@ -976,7 +994,7 @@ cd_target_to() {
   while [ $# -gt 0 ]; do
     case $1 in --) shift; break ;; -?*) shift ;; *) break ;; esac
   done
-  case ${1:-} in '') REPLY=$HOME ;; -) REPLY=$dir ;; *) walk_to "$dir" "$1" ;; esac
+  case ${1:-} in '') REPLY=$HOME WALKED=absolute ;; -) REPLY=$dir WALKED=unread ;; *) walk_to "$dir" "$1" ;; esac
   shell_cmd_chomp
 }
 

@@ -8,8 +8,9 @@
 
 # What the model reads past this is cut: a large diff is rarely where a
 # personal remark hides, and the call has to stay quick.
-# shellcheck disable=SC2034 # read by the scripts that source this
 PRIVACY_MAX_BYTES=60000
+# Read on top of that when a push sends tags, so a large diff does not hide them.
+PRIVACY_TAG_BYTES=20000
 
 # read, not command substitution: bash 3.2 (macOS /bin/bash) parses a
 # here-document inside one as code, and the apostrophes below break the script.
@@ -27,6 +28,35 @@ Answer with JSON only: {"private": true or false, "quotes": ["short exact excerp
 EOF
 PRIVACY_PROMPT=${PRIVACY_PROMPT%$'\n'}
 
+# timeout_cmd: GNU timeout by either name it is installed under; 1 where there
+# is none, as on stock macOS.
+timeout_cmd() {
+  command -v timeout || command -v gtimeout
+}
+
+# run_limited <seconds> <command...>: run it, and end it and all it started when
+# that time is up, or when this is told to end; 124 then, else its own status.
+# Without timeout, perl, which macOS ships, does the same as timeout: a process
+# group of its own, so no child is left holding the pipe the caller reads.
+run_limited() {
+  local t
+  if t=$(timeout_cmd); then
+    "$t" "$@"
+    return
+  fi
+  perl -e '
+    my $seconds = shift;
+    my $pid = fork;
+    defined $pid or exit 125;
+    if (!$pid) { setpgrp 0, 0; exec { $ARGV[0] } @ARGV or exit 127 }
+    setpgrp $pid, $pid;
+    $SIG{$_} = sub { kill "TERM", -$pid; exit 124 } for qw(ALRM HUP INT TERM);
+    alarm $seconds;
+    waitpid $pid, 0;
+    exit($? & 127 ? 128 + ($? & 127) : $? >> 8);
+  ' "$@"
+}
+
 judge() {
   if [ -n "${PRIVACY_JUDGE:-}" ]; then
     bash -c "$PRIVACY_JUDGE"
@@ -36,7 +66,7 @@ judge() {
   # No tools and no settings: the reviewer only reads, and loads none of the
   # hooks that would call these scripts again.
   { printf '%s\n<<<TEXT\n' "$PRIVACY_PROMPT"; cat; printf '\nTEXT>>>\n'; } |
-    timeout 45 claude -p --model haiku --tools "" --setting-sources "" --strict-mcp-config \
+    run_limited 45 claude -p --model haiku --tools "" --setting-sources "" --strict-mcp-config \
       --output-format json 2>/dev/null |
     jq -r '.result // empty' | sed -E '/^```/d'
 }
@@ -53,7 +83,7 @@ VISIBILITY_JQ='if .private == false then "public" elif .private == true then "pr
 gh_visibility() {
   command -v gh >/dev/null 2>&1 || return 0
   local t
-  t=$(command -v timeout || command -v gtimeout) || return 0
+  t=$(timeout_cmd) || return 0
   "$t" -k 1 3 gh api "repos/$1/$2" --jq "$VISIBILITY_JQ" 2>/dev/null | grep -xE 'public|private'
 }
 
@@ -155,6 +185,41 @@ commits_text() {
     grep -vE '^(-|index |diff --git)'
 }
 
+# tag_messages [most]: the name and message of each annotated tag among the
+# objects on stdin, one a line, newest first, so what the reviewer's limit cuts is
+# the oldest; then of the tags those point at. No more than <most> at each step,
+# where one is given.
+tag_messages() {
+  local -x LC_ALL=C
+  local tags read_tags
+  tags=$(git cat-file --batch-check='%(objecttype) %(objectname)' 2>/dev/null | sed -n 's/^tag //p')
+  while [ -n "$tags" ]; do
+    # Read as "<sha> tag <size>", then that many bytes and a line break. Made one
+    # line each, to sort: its time, the tag it points at or -, name and message.
+    read_tags=$(git cat-file --batch <<<"$tags" | awk '
+      function flush() { if (text != "") print when + 0, inner, text }
+      left <= 0 { flush(); left = $3 + 1; header = 1; when = 0; inner = "-"; text = ""; next }
+      { left -= length($0) + 1 }
+      header && /^object / { object = $2 }
+      header && /^type tag$/ { inner = object }
+      header && /^tag / { text = $0 }
+      header && /^tagger / { when = $(NF - 1) }
+      header { if ($0 == "") header = 0; next }
+      { text = text "\036" $0 }
+      END { flush() }
+    ' | sort -rn | sed -n "1,${1:-\$}p")
+    cut -d ' ' -f 3- <<<"$read_tags" | tr '\036' '\n'
+    tags=$(sed -n 's/^[0-9]* \([0-9a-f]\{1,\}\) .*/\1/p' <<<"$read_tags")
+  done
+}
+
+# review_text <text> <tags>: both for privacy_verdict, the tags from
+# tag_messages after a text cut to its own limit: neither pushes the other out.
+review_text() {
+  head -c "$PRIVACY_MAX_BYTES" <<<"$1"
+  [ -z "$2" ] || section "tags to push" <<<"$2"
+}
+
 # section <title>: stdin under a heading, so the model can say where.
 # section_head prints the heading alone, for text that needs no cat to pass.
 section() {
@@ -163,6 +228,15 @@ section() {
 }
 section_head() {
   printf '\n=== %s ===\n' "$1"
+}
+
+# privacy_unreviewed: the refusal, on stderr, for text no review was made of.
+privacy_unreviewed() {
+  {
+    echo "This goes to a public repo (or one whose visibility GitHub did not answer), and it could not be"
+    echo "reviewed for the owner's private life: the reviewer did not run or gave no verdict."
+    echo "Try again later, or ask the owner to publish it; do not bypass this check."
+  } >&2
 }
 
 # The line that lets the owner trace a PR to the project thread it came from.
@@ -178,7 +252,7 @@ PRIVACY_TRACE_LINE+='\(https://claude\.ai/code/project/chan_[A-Za-z0-9]+\?thread
 # It runs only for Claude, so the owner can still publish by hand.
 privacy_verdict() {
   local text verdict private untraced
-  text=$(head -c "$PRIVACY_MAX_BYTES")
+  text=$(head -c "$((PRIVACY_MAX_BYTES + PRIVACY_TAG_BYTES))")
   [ -n "$text" ] || return 0
   # A failed sed leaves the text whole, so it is judged and not passed unread.
   untraced=$(LC_ALL=C sed -E "s#$PRIVACY_TRACE_LINE#_Requested by **\\1**_#g" <<<"$text") && text=$untraced
@@ -186,11 +260,7 @@ privacy_verdict() {
   private=$(jq -r 'if .private == true then "yes" elif .private == false then "no" else empty end' \
     <<<"$verdict" 2>/dev/null | head -n 1)
   if [ -z "$private" ]; then
-    {
-      echo "This goes to a public repo (or one whose visibility GitHub did not answer), and it could not be"
-      echo "reviewed for the owner's private life: the reviewer did not run or gave no verdict."
-      echo "Try again later, or ask the owner to publish it; do not bypass this check."
-    } >&2
+    privacy_unreviewed
     return 1
   fi
   [ "$private" = yes ] || return 0

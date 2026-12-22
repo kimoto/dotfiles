@@ -780,6 +780,50 @@ T -X POST -H 'X: secretword'"; do
   [ "$status" -eq 2 ]
 }
 
+@test "push: the message of a tag that goes along with its branch is reviewed" {
+  mkrepo o/pub
+  visibility o pub public
+  git -C "$REPO" update-ref refs/remotes/origin/main HEAD
+  git -C "$REPO" -c user.name=t -c user.email=t@example.com tag -a -m 'about the secretword' v1
+  for c in "git push --follow-tag origin HEAD" "git push --no-follow-tags --fol" \
+    "git -c push.followTags=true push" "git config push.followtags true && git push"; do
+    bash_hook "$c"
+    [ "$status" -eq 2 ] || { echo "not judged: $c"; false; }
+  done
+  for v in yes 1; do
+    git -C "$REPO" config push.followTags "$v"
+    bash_hook "git push origin HEAD"
+    [ "$status" -eq 2 ] || { echo "not judged: $v"; false; }
+  done
+  bash_hook "git push --no-follow-tags"
+  [ "$status" -eq 0 ]
+  git -C "$REPO" config push.followTags no
+  bash_hook "git push origin HEAD"
+  [ "$status" -eq 0 ]
+}
+
+@test "push: tags read from the command come newest first, by name, behind the commits" {
+  mkrepo o/pub
+  visibility o pub public
+  local u="-c user.name=t -c user.email=t@example.com"
+  git -C "$REPO" $u commit -q --allow-empty -m "about the secretword"
+  head -c 90000 /dev/zero | tr '\0' a | GIT_COMMITTER_DATE="1700000000 +0000" git -C "$REPO" $u tag -a -F - older
+  GIT_COMMITTER_DATE="1800000000 +0000" git -C "$REPO" $u tag -a -m "a note" newer
+  bash_hook "git push --tags origin HEAD"
+  [ "$status" -eq 2 ]
+  [ "$(grep '^tag ' "$ASKED" | tr '\n' ' ')" = "tag newer tag older " ]
+}
+
+@test "push: a tag that points at another has both read from the command" {
+  mkrepo o/pub
+  visibility o pub public
+  local u="-c user.name=t -c user.email=t@example.com -c advice.nestedTag=false"
+  git -C "$REPO" $u tag -a -m "about the secretword" inner
+  git -C "$REPO" $u tag -a -m "a note" outer inner
+  bash_hook "git push origin outer"
+  [ "$status" -eq 2 ]
+}
+
 # Payloads Claude Code never sends, read the way one jq per field reads them:
 # an escaped NUL is dropped, every document counts, and what parses before a
 # broken one still does.
@@ -864,4 +908,337 @@ T -X POST -H 'X: secretword'"; do
   git -C "$REPO" config --add hook.claude-privacy-commit.event commit-msg
   hook_on_git 2.54.0 "git commit -m \"the secretword\""
   [ "$status" -eq 0 ]
+}
+
+# outside_hook <command>: the hook on a Bash call run in a directory of no repo.
+outside_hook() {
+  rm -f "$ASKED"
+  hook "$(jq -nc --arg d "$TMP" --arg c "$1" '{tool_name: "Bash", cwd: $d, tool_input: {command: $c}}')"
+}
+
+@test "gh: a write from outside every repo is judged by the repo it goes to" {
+  mkrepo o/pub
+  visibility o pub public
+  visibility o priv private
+  printf 'secretword\n' >"$REPO/body.md"
+  # Named by -R, by the API path or by the checkout it moves to; one that names
+  # none counts as public.
+  for c in "gh pr create -R o/pub -t secretword" "gh api repos/o/pub/issues -f title=secretword" \
+    "cd $REPO && gh pr create -t secretword" "cd repo && gh pr create -t t --body-file body.md" \
+    "gh issue create -t secretword"; do
+    outside_hook "$c"
+    [ "$status" -eq 2 ] || { echo "not judged: $c"; false; }
+    grep -q secretword "$ASKED"
+  done
+  git -C "$REPO" remote set-url origin https://github.com/o/priv.git
+  for c in "gh pr create -R o/priv -t secretword" "cd $REPO && gh pr create -t secretword"; do
+    outside_hook "$c"
+    [ "$status" -eq 0 ] || { echo "judged: $c"; false; }
+    [ ! -e "$ASKED" ]
+  done
+}
+
+@test "a call the check fails to read is blocked, and says why" {
+  mkrepo o/pub
+  visibility o pub public
+  case "$(uname -s)" in MINGW* | MSYS*) skip "sets HOME when it is unset" ;; esac
+  # HOME is where the check looks for git's own hook.
+  run env -u HOME bash -c 'printf "%s" "$1" | "$2"' _ \
+    "$(jq -nc --arg d "$REPO" '{tool_name: "Bash", cwd: $d, tool_input: {command: "git commit -m x"}}')" "$CHECK"
+  [ "$status" -eq 2 ]
+  [[ "$output" == *"could not be"*"reviewed"* ]]
+}
+
+@test "gh: a write is judged whatever git runs in the same command" {
+  mkrepo o/pub
+  visibility o pub public
+  printf 'secretword\n' >"$TMP/body.md"
+  git_hooks_on commit-msg pre-push
+  for c in "git push && gh pr create -t t --body-file $TMP/body.md" \
+    "gh pr comment 3 --body-file $TMP/body.md; git push" \
+    "git commit --allow-empty -m x && git push && gh pr create -t t --body-file $TMP/body.md"; do
+    rm -f "$ASKED"
+    hook_on_git 2.54.0 "$c"
+    [ "$status" -eq 2 ] || { echo "not judged: $c"; false; }
+    grep -q "=== body.md ===" "$ASKED"
+  done
+  # Judged by its own repo, not by where the push goes, and beside a push read here.
+  git -C "$REPO" remote set-url origin https://github.com/o/priv.git
+  visibility o priv private
+  hook_on_git 2.54.0 "git push && gh issue create -R o/pub -t secretword"
+  [ "$status" -eq 2 ]
+  rm -f "$ASKED"
+  head -c 70000 /dev/zero | tr '\0' a >"$REPO/large.txt"
+  git -C "$REPO" add large.txt
+  # --no-verify: a git new enough to run the hook set above would judge this one too.
+  git -C "$REPO" -c user.name=t -c user.email=t@example.com commit -q --no-verify -m "add a large file"
+  bash_hook "git push --no-verify && gh issue create -R o/pub -t t --body-file $TMP/body.md"
+  [ "$status" -eq 2 ]
+  grep -q "=== body.md ===" "$ASKED"
+  # A read beside the push still leaves the push to git, and asks nobody.
+  rm -f "$ASKED"
+  git -C "$REPO" remote set-url origin https://github.com/o/pub.git
+  hook_on_git 2.54.0 "git push && gh pr view 3"
+  [ "$status" -eq 0 ]
+  [ ! -e "$ASKED" ]
+}
+
+# stock_path: $TMP/stock, a PATH of only what is linked into it, with no timeout,
+# where perl first notes its last arguments and a stand-in for claude flags
+# "secretword". Git Bash copies where it should link, and a copy finds no DLL.
+stock_path() {
+  case "$(uname -s)" in MINGW* | MSYS*) skip "ln -s copies" ;; esac
+  mkdir -p "$TMP/stock"
+  for t in bash cat grep head jq sed sleep; do ln -s "$(command -v "$t")" "$TMP/stock/$t"; done
+  cat >"$TMP/stock/perl" <<EOF
+#!$BASH
+printf '%s ' "\${@:3}" >"$TMP/limit"
+exec "$(command -v perl)" "\$@"
+EOF
+  cat >"$TMP/stock/claude" <<EOF
+#!$BASH
+grep -q '^about the secretword' && p=true || p=false
+echo "{\\"result\\":\\"{\\\\\\"private\\\\\\":\$p}\\"}"
+EOF
+  chmod +x "$TMP/stock/perl" "$TMP/stock/claude"
+}
+
+# on_stock <script> [args]: that bash script, with the library read, on that PATH.
+on_stock() {
+  local script=$1
+  shift
+  run env -u PRIVACY_JUDGE PATH="$TMP/stock" "$BASH" -c ". \"$REPO_ROOT/bin/claude_privacy_lib.sh\"; $script" _ "$@"
+}
+
+@test "the reviewer runs, under a time limit, with timeout, gtimeout or neither" {
+  stock_path
+  for name in none timeout gtimeout; do
+    rm -f "$TMP/limit" "$TMP/stock/timeout" "$TMP/stock/gtimeout"
+    if [ "$name" != none ]; then
+      printf '#!%s\necho "$*" >"%s"\nshift\nexec "$@"\n' "$BASH" "$TMP/limit" >"$TMP/stock/$name"
+      chmod +x "$TMP/stock/$name"
+    fi
+    on_stock 'privacy_verdict <<<"$1"' "fix: a typo"
+    [ "$status" -eq 0 ] || { echo "$name: $output"; false; }
+    [[ "$(cat "$TMP/limit")" == "45 claude -p "* ]] || { echo "$name: $(cat "$TMP/limit")"; false; }
+    on_stock 'privacy_verdict <<<"$1"' "about the secretword"
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"found the owner's private life"* ]] || { echo "$name: $output"; false; }
+  done
+}
+
+@test "the time limit without timeout ends every process, and passes a status on" {
+  stock_path
+  SECONDS=0
+  on_stock 'run_limited 1 bash -c "sleep 20 & sleep 20" | cat; echo "${PIPESTATUS[0]}"'
+  [ "$output" = 124 ]
+  [ "$SECONDS" -lt 10 ]
+  on_stock 'run_limited 5 bash -c "exit 7"'
+  [ "$status" -eq 7 ]
+}
+
+@test "each part of a command is judged by where it goes itself" {
+  mkrepo o/priv
+  visibility o priv private
+  visibility o pub public
+  local u="-c user.name=t -c user.email=t@example.com"
+  git -C "$REPO" $u commit -q --allow-empty -m "about the secretword"
+  git -C "$REPO" $u tag -a -m "about the secretword" v1
+  printf 'secretword\n' >"$REPO/new.txt"
+  # What stays in the private repo is left out: its commit, push, tag and body.
+  for c in "git add . && git commit -m x && gh issue create -R o/pub -t t" \
+    "git push && gh issue create -R o/pub -t t" "git push origin v1; gh issue create -R o/pub -t t" \
+    "gh issue create -R o/priv --body-file new.txt && gh issue create -R o/pub -t t"; do
+    rm -f "$ASKED"
+    bash_hook "$c"
+    [ "$status" -eq 0 ] || { echo "judged: $c"; false; }
+    grep -q "=== command ===" "$ASKED"
+  done
+  # A commit goes where a push beside it sends it, whatever its origin.
+  git -C "$REPO" remote add pub https://github.com/o/pub.git
+  bash_hook "git add . && git commit -m x && git push pub HEAD"
+  [ "$status" -eq 2 ]
+  git -C "$REPO" $u commit -q --amend --allow-empty -m "a note"
+  bash_hook "git add . && git commit -m x && git push pub HEAD"
+  [ "$status" -eq 2 ]
+}
+
+@test "commit: one in no repo is no change to read, and hides neither a push nor a gh write" {
+  mkrepo o/pub
+  visibility o pub public
+  outside_hook "git commit -m x; gh issue create -R o/pub -t secretword"
+  [ "$status" -eq 2 ]
+  ! grep -q "change to commit" "$ASKED"
+  git -C "$REPO" -c user.name=t -c user.email=t@example.com commit -q --allow-empty -m "about the secretword"
+  for c in "git commit -m x; git -C $REPO push" "git commit -m secretword; sudo git push"; do
+    outside_hook "$c"
+    [ "$status" -eq 2 ] || { echo "not judged: $c"; false; }
+    ! grep -q "change to commit" "$ASKED" || { echo "read a change: $c"; false; }
+  done
+}
+
+@test "gh: a write whose repo the check cannot know counts as public" {
+  mkrepo o/priv
+  visibility o priv private
+  mkdir "$REPO/gh" "$TMP/plain"
+  git init -q "$TMP/gitlab"
+  git -C "$TMP/gitlab" remote add origin https://gitlab.com/o/r.git
+  git init -q "$TMP/noremote"
+  for c in 'cd "$DIR" && gh pr create -t secretword' "gh repo clone o/new && cd new && gh pr create -t secretword" \
+    'pushd +1; gh pr create -t secretword' 'cd "$DIR"; pushd /; popd; gh pr create -t secretword' \
+    'cd "$DIR"; pushd /; pushd; gh pr create -t secretword' 'cd "$DIR"; cd gh; gh pr create -t secretword' \
+    'export GH_REPO="$R"; gh pr create -t secretword' "read -r GH_REPO; export GH_REPO; gh pr create -t secretword" \
+    'gh pr create -R "$R" -t secretword' 'gh pr create -R "o/$R" -t secretword' \
+    'gh pr create --repo "$(cat repo)" -t secretword' "cd $TMP/gitlab && gh pr create -t secretword" \
+    "cd $TMP/noremote && gh pr create -t secretword" "cd $TMP/plain && gh pr create -t secretword"; do
+    rm -f "$ASKED"
+    bash_hook "$c"
+    [ "$status" -eq 2 ] || { echo "not judged: $c"; false; }
+  done
+  # Known to be private, from the session's own checkout and from elsewhere.
+  for c in "gh pr create -t secretword" "gh pr create -R o/priv -t secretword" "gh pr create -Ro/priv -t secretword" \
+    "cd gh && gh pr create -t secretword" '(cd "$DIR" && ls); gh pr create -t secretword' \
+    "cd \"\$DIR\"; cd $REPO && gh pr create -t secretword" 'cd "$DIR"; gh pr create -R o/priv -t secretword' \
+    "export GH_REPO=o/priv; gh pr create -t secretword" "gh pr create -t 'the GH_REPO secretword' -b gh"; do
+    rm -f "$ASKED"
+    bash_hook "$c"
+    [ "$status" -eq 0 ] || { echo "judged: $c"; false; }
+    [ ! -e "$ASKED" ]
+  done
+}
+
+@test "gh: a repo named by a glued -R or an exported GH_REPO is judged" {
+  mkrepo o/priv
+  visibility o priv private
+  visibility o pub public
+  for c in "gh pr create -Ro/pub -t secretword" "gh pr create -R=o/pub -t secretword" \
+    "export GH_REPO=o/pub; gh pr create -t secretword" "gh pr create -R o/priv -R o/pub -t secretword"; do
+    rm -f "$ASKED"
+    bash_hook "$c"
+    [ "$status" -eq 2 ] || { echo "not judged: $c"; false; }
+  done
+  TOOL=PowerShell bash_hook "\$env:GH_REPO = 'o/pub'; gh pr create -t secretword"
+  [ "$status" -eq 2 ]
+}
+
+@test "gh: the session's own checkout counts, also when gh moves to another" {
+  mkrepo o/pub
+  visibility o pub public
+  visibility o priv private
+  git init -q "$TMP/priv"
+  git -C "$TMP/priv" remote add origin https://github.com/o/priv.git
+  bash_hook "cd $TMP/priv && gh pr create -t secretword"
+  [ "$status" -eq 2 ]
+}
+
+@test "gh: one run by another command is judged where it runs" {
+  mkrepo o/priv
+  visibility o priv private
+  visibility o pub public
+  git init -q "$TMP/pub"
+  git -C "$TMP/pub" remote add origin https://github.com/o/pub.git
+  for c in "timeout 60 gh pr create -t secretword" "sudo -u me env A=1 gh pr create -t secretword" \
+    "echo 1 | xargs -I {} gh pr close {} -c secretword"; do
+    bash_hook "gh pr list; cd $TMP/pub && $c"
+    [ "$status" -eq 2 ] || { echo "not judged: $c"; false; }
+  done
+}
+
+@test "gh: the word gh among another command's arguments runs nothing there" {
+  mkrepo o/priv
+  visibility o priv private
+  for c in "which gh" "brew install gh" "timeout 60 brew install gh"; do
+    bash_hook "cd $TMP; $c; cd $REPO && gh pr create -t secretword"
+    [ "$status" -eq 0 ] || { echo "judged: $c"; false; }
+    [ ! -e "$ASKED" ]
+  done
+}
+
+@test "a file under the home directory, or a process substitution, is read where it is" {
+  mkrepo o/pub
+  visibility o pub public
+  printf 'a note\n' >"$HOME/body.md"
+  for c in 'gh pr create -t t -F ~/body.md' 'gh pr create -t t --body-file "$HOME/body.md"' \
+    'git commit --allow-empty -F ~/body.md' 'gh pr create -t t --body-file <(echo "a note")'; do
+    rm -f "$ASKED"
+    bash_hook "$c"
+    [ "$status" -eq 0 ] || { echo "refused: $c: $output"; false; }
+    grep -q "a note" "$ASKED"
+  done
+  bash_hook 'gh pr create -t t --body-file <(echo secretword)'
+  [ "$status" -eq 2 ]
+  [[ "$output" == *'"secretword"'* ]]
+}
+
+@test "commit: one beside a push of unknown place is reviewed" {
+  mkrepo o/priv
+  visibility o priv private
+  printf 'secretword\n' >"$REPO/new.txt"
+  git init -q "$TMP/other"
+  for c in "cd $TMP; sudo git push" "cd $TMP/other; sudo git push"; do
+    bash_hook "git add . && git commit -m x; $c"
+    [ "$status" -eq 2 ] || { echo "not judged: $c"; false; }
+  done
+}
+
+@test "a file named for the text that cannot be read blocks a write to a public repo" {
+  mkrepo o/pub
+  visibility o pub public
+  visibility o priv private
+  for c in 'cd "$DIR" && gh pr create -R o/pub -t t --body-file body.md' "gh issue create -t t -F ~/body.md" \
+    'gh release create v1 -F "$NOTES"' "git commit --allow-empty -F msg.txt"; do
+    bash_hook "$c"
+    [ "$status" -eq 2 ] || { echo "passed: $c"; false; }
+    [[ "$output" == *"could not be read"*"could not be"*"reviewed"* ]] || { echo "$output"; false; }
+  done
+  # Nothing to read: stdin, a file the command writes from its own text, a field
+  # of gh api, and a write to a private repo.
+  for c in "echo x | gh pr create -t t --body-file -" "echo x > body.md; gh pr create -t t -F body.md" \
+    "gh api repos/o/pub/issues -F title=t" "gh pr create -R o/priv -t t -F body.md"; do
+    bash_hook "$c"
+    [ "$status" -eq 0 ] || { echo "blocked: $c"; false; }
+  done
+}
+
+@test "commit: a message file is reviewed" {
+  mkrepo o/pub
+  visibility o pub public
+  printf 'secretword\n' >"$TMP/msg.txt"
+  for c in "git commit --no-verify --allow-empty -F $TMP/msg.txt" "git -C $TMP/repo commit --file=../msg.txt"; do
+    bash_hook "$c"
+    [ "$status" -eq 2 ] || { echo "not judged: $c"; false; }
+    [[ "$output" == *'"secretword"'* ]]
+  done
+}
+
+@test "commit: one made in a worktree goes where its repo is pushed" {
+  mkrepo o/priv
+  visibility o priv private
+  visibility o pub public
+  git -C "$REPO" remote add pub https://github.com/o/pub.git
+  git -C "$REPO" worktree add -q "$TMP/tree"
+  printf 'secretword\n' >"$TMP/tree/new.txt"
+  bash_hook "cd $TMP/tree && git add . && git commit -m x; cd $REPO && git push pub tree"
+  [ "$status" -eq 2 ]
+}
+
+@test "push: the name of a lightweight tag is reviewed" {
+  mkrepo o/pub
+  visibility o pub public
+  git -C "$REPO" update-ref refs/remotes/origin/main HEAD
+  git -C "$REPO" tag secretword
+  for c in "git push --tags" "git push origin 'refs/tags/*'"; do
+    bash_hook "$c"
+    [ "$status" -eq 2 ] || { echo "not judged: $c"; false; }
+  done
+}
+
+@test "gh: a directory named gh is a directory" {
+  mkrepo o/priv
+  visibility o priv private
+  git init -q "$TMP/gh"
+  git -C "$TMP/gh" remote add origin https://github.com/o/priv.git
+  outside_hook "cd gh && gh pr create -t secretword"
+  [ "$status" -eq 0 ] || { echo "$output"; false; }
+  [ ! -e "$ASKED" ]
 }
