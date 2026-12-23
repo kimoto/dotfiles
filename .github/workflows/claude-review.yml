@@ -6,6 +6,8 @@ name: claude-review
 # Whoever opened the PR answers each finding: a push that fixes it, or a reply
 # on its line saying why not. A reply runs the review again with the earlier
 # findings and their replies, and the reviewer drops what the reply settles.
+# When the API gives no review, the gate stays red until someone who can push
+# posts one by hand (docs/routine-prs.md#when-no-claude-review-comes-back).
 on:
   # pull_request, never pull_request_target: a fork PR then gets no OIDC
   # token, and the review job skips forks before that matters.
@@ -167,11 +169,17 @@ jobs:
             echo "::notice::GitHub would not return this diff; skipping the review."
             exit 0
           fi
-          size="$(wc -c <"$RUNNER_TEMP/pr.diff")"
+          # A cut diff would pass the gate with its tail unread, so a large one
+          # is left to a review by hand.
           # 70 kB of diff, 20 kB of replies and the viewpoints stay under the
           # 128 kB Linux allows one environment variable, which is how the
           # next step gets its prompt.
           limit=70000
+          size="$(wc -c <"$RUNNER_TEMP/pr.diff")"
+          if [ "$size" -gt "$limit" ]; then
+            echo "::notice::The diff is $size bytes, over the $limit this review reads; skipping the review."
+            exit 0
+          fi
           # The diff's fence, unknown to whoever wrote the diff.
           fence="DIFF_$(openssl rand -hex 16)"
           delim="EOF_$(openssl rand -hex 16)"
@@ -224,13 +232,10 @@ jobs:
               echo
             fi
             echo "$fence"
-            # iconv -c drops a multibyte character the byte cut split.
-            # It exits 1 whenever it dropped something, which is expected here.
-            head -c "$limit" "$RUNNER_TEMP/pr.diff" | { iconv -c -f UTF-8 -t UTF-8 || true; }
+            # iconv -c drops bytes that are not UTF-8, and exits 1 whenever it
+            # dropped something, which is expected here.
+            iconv -c -f UTF-8 -t UTF-8 "$RUNNER_TEMP/pr.diff" || true
             echo
-            if [ "$size" -gt "$limit" ]; then
-              echo "[diff cut at $limit of $size bytes; review only what is shown]"
-            fi
             echo "$fence"
             echo "$delim"
           } >>"$GITHUB_OUTPUT"
@@ -292,7 +297,8 @@ jobs:
                   raise SystemExit(0)
               except (OSError, ValueError) as err:
                   # A timeout, a dropped connection or a body that is not JSON
-                  # ends like a refusal: no review, a warning, a green job.
+                  # ends like a refusal: no review, a warning, a green job. The
+                  # gate job is what holds the merge then.
                   print(f"::warning::The reviewer could not be reached: {type(err).__name__}")
                   raise SystemExit(0)
 
@@ -396,7 +402,10 @@ jobs:
           STATUS: ${{ needs.review.outputs.status }}
           RESULT: ${{ needs.review.outputs.result }}
           EVENT: ${{ github.event_name }}
+          DOC: docs/routine-prs.md#when-no-claude-review-comes-back
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         run: |
+          HAND_REVIEW="https://github.com/$REPO/blob/$DEFAULT_BRANCH/$DOC"
           # A reply that brought no new review leaves the last one standing,
           # so an outage or a stray reply never clears a must-fix finding.
           if [ "$EVENT" = pull_request_review ] && [ "$STATUS" != ok ]; then
@@ -443,7 +452,9 @@ jobs:
               | join("\n")' <<<"$RESULT")"
           else
             body="$marker"$'\n'"No Claude review of ${HEAD_SHA:0:7} (${STATUS:-failed});"
-            body+=" an earlier review of this PR no longer applies."$'\n\n'"$footer"
+            body+=" an earlier review of this PR no longer applies."
+            body+=" claude-review-gate stays red until this commit is"
+            body+=" [reviewed by hand]($HAND_REVIEW)."$'\n\n'"$footer"
           fi
           # A backstop for a token the model was talked into copying out. Full
           # shapes, so a finding that merely names a token kind still posts.
@@ -459,9 +470,7 @@ jobs:
           id="${ids%%$'\n'*}"
           if [ -n "$id" ]; then
             gh api -X PATCH "repos/$REPO/issues/comments/$id" -f body="$body" >/dev/null
-          # Without a review there is nothing to say on a PR that has no
-          # comment yet, so missing federation settings never add one.
-          elif [ "$STATUS" = ok ]; then
+          else
             gh api -X POST "repos/$REPO/issues/$PR/comments" -f body="$body" >/dev/null
           fi
 
@@ -576,23 +585,25 @@ jobs:
                   raise
               print("::warning::GitHub refused a line comment (422); the summary comment lists every finding.")
 
-  # The required check that holds a must-fix finding's merge. Its own job, so
-  # a failed comment post never turns it red, and it runs even when the review
-  # was skipped: a title-only edit makes a new check run on the same head, and
-  # a skipped job would pass the required check while the finding still stands.
-  # Fails open: with no review of this head (no federation, a refusal, no
-  # credit) nothing is held, so an outage never blocks every merge. Model
-  # output is only counted here, never run.
+  # The required check on a class C PR: it passes once a review of this head
+  # stands with no must-fix finding. Its own job, so a failed comment post
+  # never turns it red, and it runs even when the review was skipped: a
+  # title-only edit makes a new check run on the same head, and a skipped job
+  # would pass the required check while the finding still stands.
+  # Fails closed, but only where the box is: those PRs wait for the owner
+  # anyway, so an outage never stops the ones that merge themselves. Red, not
+  # pending, because a failed check is what wakes the agent that opened the PR.
+  # Model output is only counted here, never run.
   gate:
     name: claude-review-gate
     needs: [review, post]
     if: always()
     runs-on: ubuntu-24.04
-    timeout-minutes: 5  # one API call at most; only a hang reaches this
+    timeout-minutes: 5  # a few API calls; only a hang reaches this
     permissions:
       pull-requests: read
     steps:
-      - name: Hold the merge while a must-fix finding stands
+      - name: Hold the merge until a review leaves no must-fix finding
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
@@ -600,7 +611,11 @@ jobs:
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           STATUS: ${{ needs.review.outputs.status }}
           RESULT: ${{ needs.review.outputs.result }}
+        # Named, so pipefail is on: a failed API call must not read as "no finding".
+        shell: bash
         run: |
+          must_fix=
+          counts='Correctness: [0-9]+ \(must-fix: ([0-9]+)\)$'
           if [ "$STATUS" = ok ]; then
             must_fix="$(jq '[.correctness[] | select(.severity == "must-fix")] | length' <<<"$RESULT")"
           else
@@ -612,14 +627,41 @@ jobs:
             header="$(gh api --paginate "repos/$REPO/issues/$PR/comments" \
               --jq ".[] | select($mine and (.body | startswith(\"$marker\"))) | .body" \
               | sed -n 2p)"
-            must_fix=0
-            re='^Claude review of ([0-9a-f]{7}) · Correctness: [0-9]+ \(must-fix: ([0-9]+)\)$'
+            re="^Claude review of ([0-9a-f]{7}) · $counts"
             if [[ "$header" =~ $re ]] && [ "${BASH_REMATCH[1]}" = "${HEAD_SHA:0:7}" ]; then
               must_fix="${BASH_REMATCH[2]}"
             fi
           fi
-          if [ "$must_fix" -gt 0 ]; then
-            echo "::error::$must_fix must-fix finding(s) in the review comment;" \
+
+          # A review by hand stands in only when the API gave none, so it
+          # cannot talk away a finding. GitHub ties it to the commit it was
+          # posted on; the newest one counts.
+          if [ -z "$must_fix" ]; then
+            trusted='(.author_association | IN("OWNER", "MEMBER", "COLLABORATOR")) and .user.type != "Bot"'
+            first_lines="$(gh api --paginate "repos/$REPO/pulls/$PR/reviews" \
+              --jq ".[] | select(.commit_id == \"$HEAD_SHA\" and .state != \"DISMISSED\" and $trusted)
+                    | .body // \"\" | split(\"\\n\")[0] // \"\" | rtrimstr(\"\\r\")")"
+            re="^Hand review of ([0-9a-f]{7}) · $counts"
+            while IFS= read -r line; do
+              if [[ "$line" =~ $re ]] && [ "${BASH_REMATCH[1]}" = "${HEAD_SHA:0:7}" ]; then
+                must_fix="${BASH_REMATCH[2]}"
+              fi
+            done <<<"$first_lines"
+          fi
+
+          if [ -z "$must_fix" ]; then
+            # Read now, not from the event: a rerun carries the body of its first run.
+            pr="$(gh api "repos/$REPO/pulls/$PR")"
+            box='^[[:space:]]*[-*] \[[ xX]\] Owner read the diff'
+            if [ "$(jq -r .draft <<<"$pr")" = true ]; then
+              echo "::notice::A draft cannot merge; the review runs when it is marked ready."
+            elif jq -r '.body // ""' <<<"$pr" | grep -E "$box" >/dev/null; then
+              echo "::error::No review of ${HEAD_SHA:0:7} came back (${STATUS:-not run}). Review it by hand and" \
+                "post the result: docs/routine-prs.md, \"When no Claude review comes back\"."
+              exit 1
+            fi
+          elif [ "$must_fix" -gt 0 ]; then
+            echo "::error::$must_fix must-fix finding(s) in the review of this commit;" \
               "push a fix or reply on its line with why not."
             exit 1
           fi

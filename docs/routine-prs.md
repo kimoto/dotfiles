@@ -72,10 +72,32 @@ workspace; no API key is stored). Each finding is `must-fix` or `nit`: while a m
 `claude-review-gate` is red and the merge waits even after the box is ticked. Whoever opened the PR answers every
 finding, nits included: a push that fixes it, or a reply on its line saying why not. A reply runs the review again
 with the earlier findings and their replies, and the reviewer drops a finding the reply settles.
-When no review of the head comes back (no variables, a refusal, no credit left) the gate passes, as it does on PRs
-without the box and on PRs from bots and forks. Each
+The gate passes on PRs without the box. Each
 run is one billed review: opening, each push, reopening, marking ready, a new base, the edit that adds the box, and
 each reply to a finding.
+
+#### When no Claude review comes back
+
+The gate also stays red on a PR with the box when no review of its latest commit exists: no credit left, a refusal, a
+diff over 70 kB, or a PR from a bot or a fork, which the job never reviews. Only those PRs wait; the rest keep merging
+themselves. Whoever opened the PR, or the Claude that checks it, then:
+
+1. Has a reviewer that did not write the change read the whole diff: the `review-correctness` agent, or another
+   vendor's model. It runs on the subscription, not on API credit.
+2. Fixes what it finds, and has the new commit read again.
+3. Posts the outcome as a PR review on that commit. The first line is read by the gate; the lines below it name the
+   reviewer and list the findings, because nothing can check that the review took place.
+
+```bash
+sha=$(git rev-parse HEAD)
+gh api "repos/kimoto/dotfiles/pulls/<n>/reviews" -f event=COMMENT -f commit_id="$sha" \
+  -f body="Hand review of ${sha:0:7} · Correctness: <findings> (must-fix: <left>)
+Reviewer: <agent or model>
+<one line per finding>"
+```
+
+It counts only from an account that can push, only for that commit, and only while no Claude review of it exists. A push
+needs a new one.
 
 - Security or workflow changes that *loosen*: widen a permission, drop a check,
   unpin, add a network fetch.
