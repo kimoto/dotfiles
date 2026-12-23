@@ -91,6 +91,26 @@ failing_askpass() {
   type -P false
 }
 
+resolve_conflicts() {
+  local log=$1 tap cask
+  # Keep stdin available for confirm while reading names on fd 3.
+  # New Homebrew refuses casks from third-party taps until they are trusted.
+  while IFS= read -r tap <&3; do
+    [ -n "$tap" ] || continue
+    if confirm "Trust tap $tap?"; then
+      brew trust "$tap"
+    fi
+  done 3< <(parse_untrusted_taps "$log")
+
+  # Casks whose app self-updated or was moved: overwrite it with brew's copy.
+  while IFS= read -r cask <&3; do
+    [ -n "$cask" ] || continue
+    if confirm "Force-upgrade cask $cask? (overwrites the app in /Applications)"; then
+      brew upgrade --cask --force "$cask"
+    fi
+  done 3< <(parse_app_conflicts "$log")
+}
+
 # Sourced by test/brew_bundle_install.bats to unit-test the parsers.
 [ "${BASH_SOURCE[0]}" = "$0" ] || return 0
 
@@ -163,21 +183,7 @@ echo "==> Interactive phase: ${#failed_files[@]} bundle(s) had failures"
 echo "Failed items:"
 parse_failed_deps "$log" | sed 's/^/  - /'
 
-# New Homebrew refuses casks from third-party taps until they are trusted.
-while IFS= read -r tap; do
-  [ -n "$tap" ] || continue
-  if confirm "Trust tap $tap?"; then
-    brew trust "$tap"
-  fi
-done < <(parse_untrusted_taps "$log")
-
-# Casks whose app self-updated or was moved: overwrite it with brew's copy.
-while IFS= read -r cask; do
-  [ -n "$cask" ] || continue
-  if confirm "Force-upgrade cask $cask? (overwrites the app in /Applications)"; then
-    brew upgrade --cask --force "$cask"
-  fi
-done < <(parse_app_conflicts "$log")
+resolve_conflicts "$log"
 
 # Catch-all: re-run the failed bundles with the terminal attached, so sudo
 # password prompts (and anything else interactive) can now be answered.

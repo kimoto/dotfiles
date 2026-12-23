@@ -56,3 +56,8 @@ teardown() {
   run "$SCRIPT" HEAD..HEAD
   [ "$status" -eq 0 ]
 }
+
+@test "a missing origin/main fails the default range check" {
+  run "$SCRIPT"
+  [ "$status" -ne 0 ]
+}
