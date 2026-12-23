@@ -75,5 +75,17 @@ if { [ "${#targets[@]}" -gt 1 ] || [ -d "${targets[0]}" ]; } &&
     [ "$cpus" -gt 1 ] && jobs=(--jobs "$((cpus * 2))" --no-parallelize-within-files)
 fi
 
+# Largest file first: one file runs on one core, so a long one started late
+# leaves the others idle until it ends. Size stands in for run time, so there
+# is no list of slow files to keep.
+if [ "${#jobs[@]}" -gt 0 ]; then
+    [ -d "${targets[0]}" ] && targets=("${targets[0]%/}"/*.bats)
+    largest_first=()
+    while IFS= read -r bats_file; do
+        largest_first+=("$bats_file")
+    done < <(ls -S -- "${targets[@]}")
+    targets=("${largest_first[@]}")
+fi
+
 # ${jobs[@]+...}: macOS's bash 3.2 calls an empty array unbound under set -u.
 bats ${jobs[@]+"${jobs[@]}"} --print-output-on-failure "${targets[@]}"
