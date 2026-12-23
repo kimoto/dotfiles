@@ -53,7 +53,8 @@ pr() { jq -n --argjson draft "$1" --arg body "$2" \
 
 # hand_review COUNTS [COMMIT] [ASSOCIATION] [STATE] [ONTO]
 hand_review() {
-  jq --arg b "Hand review of $HEAD_SHA onto ${5:-0123456789} · Correctness: $1"$'\r\nReviewer: x' --arg c "${2:-$HEAD_SHA}" \
+  local first="Hand review of $HEAD_SHA onto ${5:-0123456789} · Correctness: $1"
+  jq --arg b "$first"$'\r\nReviewer: x' --arg c "${2:-$HEAD_SHA}" \
     --arg a "${3:-OWNER}" --arg s "${4:-COMMENTED}" \
     '. + [{commit_id: $c, state: $s, author_association: $a, user: {type: "User"}, body: $b}]' \
     "$DATA/reviews" >"$DATA/new"
@@ -62,7 +63,8 @@ hand_review() {
 
 # summary HEAD MUST_FIX [ONTO]
 summary() {
-  jq -n --arg b "<!-- claude-review -->"$'\n'"Claude review of $1 onto ${3:-0123456789} · Correctness: 3 (must-fix: $2)" \
+  local second="Claude review of $1 onto ${3:-0123456789} · Correctness: 3 (must-fix: $2)"
+  jq -n --arg b "<!-- claude-review -->"$'\n'"$second" \
     '[{id: 1, user: {login: "github-actions[bot]"}, body: $b}]' >"$DATA/comments"
 }
 
