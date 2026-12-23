@@ -30,7 +30,8 @@ payload=$(cat 2>/dev/null) || exit 0
 
 fields=$(printf '%s' "$payload" | jq -r '[
   (.hook_event_name // ""), (.session_id // ""), (.transcript_path // ""),
-  (.tool_input.initiation // ""), (.tool_input.delay_minutes // "" | tostring),
+  (.tool_input.initiation // ""), (.tool_input.delay_minutes // ""
+    | if type == "number" then ceil else . end | tostring),
   (.tool_input.at // "")] | join("\u001f")' 2>/dev/null) || exit 0
 set -f
 old_ifs=$IFS

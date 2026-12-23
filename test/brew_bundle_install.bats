@@ -164,3 +164,16 @@ teardown() {
   [ "$status" -eq 0 ]
   [ "${lines[2]}" = "==> Installing or upgrading 1 in one batch now: codex" ]
 }
+
+@test "each tap and cask gets its own answer from stdin" {
+  cat >>"$LOG" <<'LOGEOF'
+Error: Refusing to load cask x from untrusted tap alpha/tools.
+Error: stats: It seems there is already an App at '/Applications/Stats.app'.
+LOGEOF
+  run bash -c 'source "$1"; resolve_conflicts "$2"; read -r end; [[ $end == done ]]' \
+    _ "$SCRIPT" "$LOG" <<< $'n\nn\nn\nn\ndone'
+  [ "$status" -eq 0 ]
+  [ ! -e "$TMP/brew_was_called" ]
+  [[ "$output" == *"Trust tap alpha/tools?"*"Trust tap nikitabobko/tap?"* ]]
+  [[ "$output" == *"Force-upgrade cask rectangle?"*"Force-upgrade cask stats?"* ]]
+}
