@@ -327,7 +327,7 @@ seal() {
     # sealed file lands beside it, not inside the tree being read. The trailing
     # "x" keeps $(...) from dropping newlines at the end of a name.
     if [ -d "$path" ]; then
-        abs=$(CDPATH= cd -- "$path" && pwd -P && printf x)
+        abs=$(CDPATH='' cd -- "$path" && pwd -P && printf x)
         abs=${abs%x}
         abs=${abs%"$nl"}
         parent="${abs%/*}"
@@ -345,7 +345,7 @@ seal() {
                 base="$path"
                 ;;
         esac
-        parent=$(CDPATH= cd -- "$parent" && pwd -P && printf x)
+        parent=$(CDPATH='' cd -- "$parent" && pwd -P && printf x)
         parent=${parent%x}
         parent=${parent%"$nl"}
         abs="${parent%/}/$base"
