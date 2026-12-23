@@ -406,6 +406,7 @@ jobs:
           EVENT: ${{ github.event_name }}
           DOC: docs/routine-prs.md#when-no-claude-review-comes-back
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        shell: bash
         run: |
           HAND_REVIEW="https://github.com/$REPO/blob/$DEFAULT_BRANCH/$DOC"
           # A reply that brought no new review leaves the last one standing,
