@@ -24,11 +24,18 @@ cd "$HOME" || exit 1
 "$BASE_DIR/bin/install_claude_pr_hooks.sh" --uninstall || true
 
 # このリポジトリを指すシンボリックリンクのときだけ外す (実ファイルは消さない)。
-# Only remove the entry if it is a symlink (never touch real files).
+# Resolve relative links and require a complete checkout path component.
 unlink_if_symlink() {
     if [ -L "$1" ]; then
-        rm "$1"
-        echo "removed symlink: $1"
+        case "$(readlink -f "$1" 2>/dev/null)" in
+            "$BASE_DIR"/*)
+                rm "$1"
+                echo "removed symlink: $1"
+                ;;
+            *)
+                printf 'Keeping symlink outside this checkout: %s -> %s\n' "$1" "$(readlink "$1")" >&2
+                ;;
+        esac
     fi
 }
 
@@ -54,7 +61,9 @@ unlink_if_symlink "./.zshrc"
 # zsh reads that wordcode as the startup file even after ~/.zshrc is gone, so
 # unlinking only the symlink would leave the removed config still loading.
 # Generated artefacts, never a real file the user wrote: rm outright.
-rm -f "./.zshrc.zwc" "./.zshrc.new.zwc"
+if [ ! -L "./.zshrc" ] && [ ! -e "./.zshrc" ]; then
+    rm -f "./.zshrc.zwc" "./.zshrc.new.zwc"
+fi
 unlink_if_symlink "./.irbrc"
 unlink_if_symlink "./.vimrc"
 unlink_if_symlink "./.aerospace.toml"
