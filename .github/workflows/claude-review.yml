@@ -463,7 +463,7 @@ jobs:
               | join("\n")' <<<"$RESULT")"
           else
             body="$marker"$'\n'"No Claude review of ${HEAD_SHA:0:7} (${STATUS:-failed});"
-            body+=" an earlier review of this PR no longer applies."
+            body+=" any earlier review of this PR no longer applies."
             body+=" claude-review-gate stays red until this commit is"
             body+=" [reviewed by hand]($HAND_REVIEW)."$'\n\n'"$footer"
           fi
