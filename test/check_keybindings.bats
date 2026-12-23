@@ -5,7 +5,8 @@
 # Pins KEYBINDINGS.md's "Terminal" table against
 # config/ghostty/config's `keybind = ` lines, its "AeroSpace" /
 # "Service mode" tables against .aerospace.toml's `key = command` bindings,
-# its tmux "With prefix" / "Copy mode" tables against .tmux.conf, and
+# its tmux tables against .tmux.conf (the no-prefix ones through the keys
+# Ghostty sends), and
 # hammerspoon/init.lua's remaps against its "Text editing" table, and its
 # zsh / "Abbreviations" tables against .zshrc's `bindkey` lines and
 # config/zsh/abbr.zsh's ABBR_MAP, so a
@@ -69,6 +70,7 @@ keybind = super+digit_2=text:\x1b2
 keybind = super+alt+arrow_left=text:\x1b[1;3D
 keybind = super+alt+arrow_right=text:\x1b[1;3C
 keybind = super+shift+o=toggle_background_opacity
+keybind = ctrl+alt+bracket_left=csi:91;7u
 keybind = alt+digit_0=unbind
 EOF
   cat >"$CHECK_KEYBINDINGS_AEROSPACE_CONFIG" <<'EOF'
@@ -98,6 +100,17 @@ unbind-key -T copy-mode-vi v
 bind-key -N "Start a selection" -T copy-mode-vi v send-keys -X begin-selection
 bind-key -N "Jump to the previous shell prompt" -T copy-mode-vi '[' send-keys -X previous-prompt
 bind-key -N "New window" -n M-t new-window
+bind-key -N "Go to window 1" -n M-1 select-window -t 1
+bind-key -N "Go to window 2" -n M-2 select-window -t 2
+bind-key -N "Previous window" -n M-Left previous-window
+bind-key -N "Next window" -n M-Right next-window
+bind-key -N "Select the pane to the left" -n M-h select-pane -L
+bind-key -N "Select the pane to the right" -n M-l select-pane -R
+bind-key -N "Toggle pane zoom" -n M-z resize-pane -Z
+bind-key -N "Float to the left half" -n C-M-a resize-pane -x 50%
+bind-key -N "Float to the top-left quarter" -n 'C-M-[' resize-pane -x 50%
+bind-key -N "Wheel up" -n WheelUpPane copy-mode -e
+bind-key -N "Wheel down" -n WheelDownPane send-keys -M
 bind-key -N "Reload" r source-file ~/.tmux.conf \; display-message "config reloaded"
 bind-key -N "Split right across the window" '\' split-window -fh
 if-shell -F '#{>=:#{version},3.7}' \
@@ -125,6 +138,7 @@ EOF
 | F12 | Toggle quick terminal (Mac only) |
 | ⌘+⇧+O | Toggle background opacity (Mac only) |
 | ¥ | Insert `\` (Mac only) |
+| ⌃+⌥+[ | Float to the top-left quarter |
 
 - Mac: ⌥ is Meta; ⌥+0 go to AeroSpace.
 
@@ -149,6 +163,22 @@ EOF
 
 ## tmux (prefix: C-t)
 
+### Windows / sessions (no prefix)
+
+| Key | Action |
+|-----|--------|
+| ⌘+1~2 | Switch to window 1~2 |
+| ⌥+T (M-t) | New window |
+| ⌥+←/→ (or ⌥⌘+←/→) | Previous / next window |
+
+### Panes (no prefix)
+
+| Key | Action |
+|-----|--------|
+| ⌥⌘+h/l | Select pane left / right |
+| ⌥+Z (M-z) | Toggle pane zoom |
+| Mouse wheel | Scroll pane |
+
 ### With prefix (C-t)
 
 | Key | Action |
@@ -161,6 +191,13 @@ EOF
 | prefix + \ (or prefix + Enter) | tmux-menus |
 | prefix + Ctrl-s | Save session state |
 | prefix + g, then 1–4 / arrows | Move the floating pane |
+
+### Floating pane (no prefix, tmux 3.8+)
+
+| Key | Action |
+|-----|--------|
+| ⌃⌥+A | Left half |
+| ⌃⌥+[ | Top-left quarter |
 
 ### Copy mode (vi)
 
@@ -257,7 +294,6 @@ teardown() {
 
 @test "a physical punctuation key name matches the symbol the doc shows" {
   cat >>"$CHECK_KEYBINDINGS_GHOSTTY_CONFIG" <<'EOF'
-keybind = ctrl+alt+bracket_left=csi:91;7u
 keybind = ctrl+alt+bracket_right=csi:93;7u
 keybind = ctrl+alt+quote=csi:39;7u
 keybind = ctrl+alt+backslash=csi:92;7u
@@ -265,7 +301,7 @@ keybind = ctrl+alt+semicolon=csi:59;7u
 keybind = ctrl+alt+minus=csi:45;7u
 EOF
   cat >"$TMP/rows" <<'EOF'
-| ⌃+⌥+[ / ] | Top-left / top-right quarter |
+| ⌃+⌥+] | Top-right quarter |
 | ⌃+⌥+' / \ | Bottom-left / bottom-right quarter |
 | ⌃+⌥+; / - | Larger / smaller |
 EOF
@@ -396,6 +432,96 @@ EOF
   grep -qxF '| prefix + " | Split below |' "$CHECK_KEYBINDINGS_DOC"
   run "$SCRIPT"
   [ "$status" -eq 0 ]
+}
+
+@test "fails when tmux.conf loses the no-prefix bind a row names" {
+  sed -i.bak '/-n M-z/d' "$CHECK_KEYBINDINGS_TMUX_CONFIG"
+  run "$SCRIPT"
+  [ "$status" -eq 1 ]
+  [ "$output" = "x KEYBINDINGS.md's tmux no-prefix tables names 'M-z' but no .tmux.conf's root table binds it" ]
+}
+
+@test "fails when a no-prefix bind has no row" {
+  echo 'bind-key -N "Previous session" -n M-Up switch-client -p' >>"$CHECK_KEYBINDINGS_TMUX_CONFIG"
+  run "$SCRIPT"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"root table binds 'M-Up'"* ]]
+}
+
+@test "a command-digit row stops matching tmux's bind once Ghostty stops sending it" {
+  sed -i.bak '/super+digit_1=/d' "$CHECK_KEYBINDINGS_GHOSTTY_CONFIG"
+  run "$SCRIPT"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"no-prefix tables names 'cmd+1'"* ]]
+  [[ "$output" == *"root table binds 'M-1'"* ]]
+}
+
+@test "fails when Ghostty sends a different arrow than the row's tmux bind" {
+  sed -i.bak 's/\[1;3D/[1;3A/' "$CHECK_KEYBINDINGS_GHOSTTY_CONFIG"
+  run "$SCRIPT"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"no-prefix tables names 'M-Up'"* ]]
+}
+
+@test "fails when Ghostty sends a CSI u code for another key than the float bind" {
+  sed -i.bak 's/csi:91;7u/csi:93;7u/' "$CHECK_KEYBINDINGS_GHOSTTY_CONFIG"
+  run "$SCRIPT"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"no-prefix tables names 'C-M-]'"* ]]
+  [[ "$output" == *"root table binds 'C-M-['"* ]]
+}
+
+@test "a no-prefix key Ghostty keeps for itself does not reach tmux's bind" {
+  echo 'keybind = super+alt+h=goto_split:left' >>"$CHECK_KEYBINDINGS_GHOSTTY_CONFIG"
+  run "$SCRIPT"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"no-prefix tables names 'cmd+alt+h'"* ]]
+}
+
+@test "a later Ghostty line for the same key overrides the one that sends it" {
+  local action
+  cp "$CHECK_KEYBINDINGS_GHOSTTY_CONFIG" "$TMP/ghostty_first"
+  for action in next_tab unbind; do
+    cp "$TMP/ghostty_first" "$CHECK_KEYBINDINGS_GHOSTTY_CONFIG"
+    echo "keybind = super+alt+arrow_left=$action" >>"$CHECK_KEYBINDINGS_GHOSTTY_CONFIG"
+    run "$SCRIPT"
+    [ "$status" -eq 1 ] || { echo "passed: $action"; false; }
+    [[ "$output" == *"no-prefix tables names 'cmd+alt+left'"* ]]
+  done
+}
+
+@test "an unbound no-prefix key, or one sent as Alt alone, still reaches tmux's bind" {
+  local action
+  cp "$CHECK_KEYBINDINGS_GHOSTTY_CONFIG" "$TMP/ghostty_first"
+  for action in unbind 'csi:104;3u'; do
+    cp "$TMP/ghostty_first" "$CHECK_KEYBINDINGS_GHOSTTY_CONFIG"
+    echo "keybind = super+alt+h=$action" >>"$CHECK_KEYBINDINGS_GHOSTTY_CONFIG"
+    run "$SCRIPT"
+    # Only the Terminal table complains, of a keybind with no row there.
+    [[ "$output" == *"binds 'cmd+alt+h'"*"Terminal table has no row"* ]]
+    [[ "$output" != *"no-prefix tables"* ]] || { echo "failed: $action: $output"; false; }
+  done
+}
+
+@test "a control-option symbol needs Ghostty to send it" {
+  sed -i.bak '/csi:91;7u/d' "$CHECK_KEYBINDINGS_GHOSTTY_CONFIG"
+  run "$SCRIPT"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"no-prefix tables names 'alt+ctrl+['"* ]]
+}
+
+@test "the tmux name in a no-prefix row's brackets is checked too" {
+  sed -i.bak 's/(M-t)/(M-y)/' "$CHECK_KEYBINDINGS_DOC"
+  run "$SCRIPT"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"no-prefix tables names 'M-y'"* ]]
+}
+
+@test "fails when the mouse wheel row's tmux binds are gone" {
+  sed -i.bak '/-n WheelDownPane/d' "$CHECK_KEYBINDINGS_TMUX_CONFIG"
+  run "$SCRIPT"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"no-prefix tables names 'WheelDownPane'"* ]]
 }
 
 @test "an unbind-key is not a binding" {
