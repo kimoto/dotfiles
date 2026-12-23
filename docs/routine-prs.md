@@ -101,15 +101,17 @@ keep merging themselves. Whoever opened the PR, or the Claude that checks it, th
 2. Fixes what it finds, and has the new commit read again.
 3. Posts the outcome as a PR review on that commit. The gate reads the first line, and its error message gives that line
    to copy; the lines below name the reviewer and list the findings, because nothing can check that the review took
-   place.
+   place. Correctness only: a security finding goes to the private tracker, never here.
 
-```bash
-# Through a file, so nothing quoted from the diff reaches the shell.
-cat >review.md <<'EOF'
-Hand review of <head, 7 digits> onto <merge base, 7 digits> · Correctness: <findings> (must-fix: <left>)
+Write the file with an editing tool, not a shell command, so nothing quoted from the diff reaches the shell:
+
+```text
+Hand review of <head> onto <merge base> · Correctness: <findings> (must-fix: <left>)
 Reviewer: <agent or model>
 <one line per finding>
-EOF
+```
+
+```bash
 gh api "repos/kimoto/dotfiles/pulls/<n>/reviews" -f event=COMMENT -f commit_id="$(git rev-parse HEAD)" -F body=@review.md
 ```
 

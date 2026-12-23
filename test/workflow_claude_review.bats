@@ -16,6 +16,7 @@ while [ $# -gt 0 ]; do
     --jq) filter=$2; shift ;;
     -X) method=$2; shift ;;
     body=*) body=${1#body=} ;;
+    repos/*/compare/01dba5e...*) file=compare_old ;;
     repos/*/compare/*) file=compare ;;
     repos/*/check-runs*) file=checks ;;
     repos/*/contents/*) file=contents ;;
@@ -42,6 +43,7 @@ EOF
   echo '[]' >"$DATA/comments"
   echo '[]' >"$DATA/reviews"
   echo '{"merge_base_commit": {"sha": "0123456789"}}' >"$DATA/compare"
+  echo '{"merge_base_commit": {"sha": "9999999999"}}' >"$DATA/compare_old"
   echo '{"check_runs": [{"status": "completed"}]}' >"$DATA/checks"
   pr false '- [ ] Owner read the diff'
 }
@@ -51,7 +53,7 @@ pr() { jq -n --argjson draft "$1" --arg body "$2" \
 
 # hand_review COUNTS [COMMIT] [ASSOCIATION] [STATE] [ONTO]
 hand_review() {
-  jq --arg b "Hand review of abc1234 onto ${5:-0123456} · Correctness: $1"$'\r\nReviewer: x' --arg c "${2:-$HEAD_SHA}" \
+  jq --arg b "Hand review of $HEAD_SHA onto ${5:-0123456789} · Correctness: $1"$'\r\nReviewer: x' --arg c "${2:-$HEAD_SHA}" \
     --arg a "${3:-OWNER}" --arg s "${4:-COMMENTED}" \
     '. + [{commit_id: $c, state: $s, author_association: $a, user: {type: "User"}, body: $b}]' \
     "$DATA/reviews" >"$DATA/new"
@@ -60,7 +62,7 @@ hand_review() {
 
 # summary HEAD MUST_FIX [ONTO]
 summary() {
-  jq -n --arg b "<!-- claude-review -->"$'\n'"Claude review of $1 onto ${3:-0123456} · Correctness: 3 (must-fix: $2)" \
+  jq -n --arg b "<!-- claude-review -->"$'\n'"Claude review of $1 onto ${3:-0123456789} · Correctness: 3 (must-fix: $2)" \
     '[{id: 1, user: {login: "github-actions[bot]"}, body: $b}]' >"$DATA/comments"
 }
 
@@ -77,7 +79,7 @@ post() { step post 'Post or update the review comment'; }
   for STATUS in no-result no-federation no-prompt no-diff ''; do
     gate
     [ "$status" -eq 1 ] || { echo "passed: '$STATUS'"; false; }
-    [[ "$output" == *"Hand review of abc1234 onto 0123456 · Correctness: "* ]]
+    [[ "$output" == *"Hand review of abc1234def onto 0123456789 · Correctness: "* ]]
   done
 }
 
@@ -89,13 +91,14 @@ post() { step post 'Post or update the review comment'; }
   done
 }
 
-@test "a PR without the box, and a draft, pass with no review" {
+@test "a PR without the box passes with no review; a draft with it does not" {
   pr false 'plain body'
   gate
   [ "$status" -eq 0 ]
   pr true '- [ ] Owner read the diff'
   gate
-  [ "$status" -eq 0 ]
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"while a draft"* ]]
 }
 
 @test "a Claude review decides by its must-fix findings" {
@@ -108,13 +111,13 @@ post() { step post 'Post or update the review comment'; }
 }
 
 @test "the summary comment counts for its own commit and base only" {
-  summary abc1234 0
+  summary abc1234def 0
   gate
   [ "$status" -eq 0 ]
-  summary 9999999 0
+  summary abc1234999 0
   gate
   [ "$status" -eq 1 ]
-  summary abc1234 0 9999999
+  summary abc1234def 0 9999999
   gate
   [ "$status" -eq 1 ]
 }
@@ -143,7 +146,7 @@ post() { step post 'Post or update the review comment'; }
 }
 
 @test "a hand review cannot clear a finding of the Claude review" {
-  summary abc1234 1
+  summary abc1234def 1
   hand_review '0 (must-fix: 0)'
   gate
   [ "$status" -eq 1 ]
@@ -166,11 +169,11 @@ post() { step post 'Post or update the review comment'; }
 }
 
 @test "a failed rerun keeps the review of the same diff, and replaces any other" {
-  summary abc1234 1
+  summary abc1234def 1
   EVENT=pull_request post
   [ "$status" -eq 0 ]
   [ ! -e "$DATA/posted" ]
-  summary abc1234 1 9999999
+  summary abc1234def 1 9999999
   EVENT=pull_request post
   [ "$status" -eq 0 ]
   grep -q '^No Claude review of abc1234 (no-result);' "$DATA/posted"
@@ -198,4 +201,13 @@ post() { step post 'Post or update the review comment'; }
     [ "$status" -eq 0 ]
     if [ "$bytes" -eq 70000 ]; then [ -s "$GITHUB_OUTPUT" ]; else [ ! -s "$GITHUB_OUTPUT" ]; fi
   done
+}
+
+@test "a rerun that reviewed the diff onto an old base opens and posts nothing" {
+  export STATUS=ok RESULT='{"correctness":[],"looked_at":[]}' BASE_SHA=01dba5e
+  gate
+  [ "$status" -eq 1 ]
+  EVENT=pull_request post
+  [ "$status" -eq 0 ]
+  [ ! -e "$DATA/posted" ]
 }
