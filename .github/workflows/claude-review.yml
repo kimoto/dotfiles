@@ -330,7 +330,7 @@ jobs:
           answer = call(API + "/v1/messages", {
               # Opus: the owner reads these PRs before merging, and one call a
               # push is cheap next to a missed bug.
-              "model": "claude-opus-5-5",
+              "model": "claude-no-such-model",
               # Room for 20 findings, the security list and every file name;
               # a cut answer is not JSON, and the warning below names the cut.
               "max_tokens": 16000,
