@@ -77,7 +77,38 @@ path_without_parallel() {
   fake_tools parallel
   RUN_TESTS_LIST= PATH="$BIN:$PATH" run "$SCRIPT"
   [ "$status" -eq 0 ]
-  [[ "$(cat "$BIN/args")" == "--jobs "*" --no-parallelize-within-files "*"test/" ]]
+  [[ "$(cat "$BIN/args")" == "--jobs "*" --no-parallelize-within-files "*"test/"* ]]
+  rm -rf "$BIN"
+}
+
+@test "in parallel every file still runs, once, the largest first" {
+  [ "$(getconf _NPROCESSORS_ONLN)" -gt 1 ] || skip "one CPU"
+  local ran prev size f
+  fake_tools parallel
+  RUN_TESTS_LIST= PATH="$BIN:$PATH" run "$SCRIPT"
+  [ "$status" -eq 0 ]
+  ran="$(tr ' ' '\n' <"$BIN/args" | grep '^test/')"
+  rm -rf "$BIN"
+  cd "$REPO_ROOT"
+  [ "$(sort <<<"$ran")" = "$(printf '%s\n' test/*.bats | sort)" ]
+  prev=
+  while IFS= read -r f; do
+    size=$(($(wc -c <"$f"))) # arithmetic drops the padding macOS's wc adds
+    [ -z "$prev" ] || [ "$size" -le "$prev" ]
+    prev=$size
+  done <<<"$ran"
+}
+
+@test "in parallel only the named files run, the largest first" {
+  [ "$(getconf _NPROCESSORS_ONLN)" -gt 1 ] || skip "one CPU"
+  local by_size small large
+  by_size="$(cd "$REPO_ROOT" && ls -S test/*.bats)"
+  large="$(head -1 <<<"$by_size")"
+  small="$(tail -1 <<<"$by_size")"
+  fake_tools parallel
+  RUN_TESTS_LIST= PATH="$BIN:$PATH" run "$SCRIPT" "$small" "$large"
+  [ "$status" -eq 0 ]
+  [[ "$(cat "$BIN/args")" == *"-output-on-failure $large $small" ]]
   rm -rf "$BIN"
 }
 
