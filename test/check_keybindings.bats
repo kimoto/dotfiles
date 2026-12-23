@@ -490,6 +490,19 @@ EOF
   done
 }
 
+@test "an unbound no-prefix key, or one sent as Alt alone, still reaches tmux's bind" {
+  local action
+  cp "$CHECK_KEYBINDINGS_GHOSTTY_CONFIG" "$TMP/ghostty_first"
+  for action in unbind 'csi:104;3u'; do
+    cp "$TMP/ghostty_first" "$CHECK_KEYBINDINGS_GHOSTTY_CONFIG"
+    echo "keybind = super+alt+h=$action" >>"$CHECK_KEYBINDINGS_GHOSTTY_CONFIG"
+    run "$SCRIPT"
+    # Only the Terminal table complains, of a keybind with no row there.
+    [[ "$output" == *"binds 'cmd+alt+h'"*"Terminal table has no row"* ]]
+    [[ "$output" != *"no-prefix tables"* ]] || { echo "failed: $action: $output"; false; }
+  done
+}
+
 @test "a control-option symbol needs Ghostty to send it" {
   sed -i.bak '/csi:91;7u/d' "$CHECK_KEYBINDINGS_GHOSTTY_CONFIG"
   run "$SCRIPT"
