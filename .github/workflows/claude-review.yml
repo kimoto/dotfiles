@@ -423,7 +423,8 @@ jobs:
           # changes it without a new head, and leaves the comment like a new head.
           merge_base() { gh api "repos/$REPO/compare/$1...$HEAD_SHA" --jq .merge_base_commit.sha; }
           onto="$(merge_base "$BASE_SHA")"
-          if [ "$(merge_base "${now#* }")" != "$onto" ]; then
+          onto_now="$(merge_base "${now#* }")"
+          if [ "$onto_now" != "$onto" ]; then
             exit 0
           fi
           reviewed="review of $HEAD_SHA onto $onto"
@@ -479,10 +480,11 @@ jobs:
           ids="$(gh api --paginate "repos/$REPO/issues/$PR/comments" \
             --jq ".[] | select($mine and (.body | startswith(\"$marker\"))) | .id")"
           id="${ids%%$'\n'*}"
-          if [ "$STATUS" != ok ] && [ -n "$id" ] && gh api "repos/$REPO/issues/comments/$id" --jq .body \
-            | sed -n 2p | grep -F "Claude $reviewed · " >/dev/null; then
+          if [ "$STATUS" != ok ] && [ -n "$id" ]; then
             # A rerun that failed takes nothing back from the review of this same diff.
-            exit 0
+            # Read on its own line, so a failed read stops here instead of overwriting.
+            standing="$(gh api "repos/$REPO/issues/comments/$id" --jq .body)"
+            [[ "$standing" != *$'\n'"Claude $reviewed · "* ]] || exit 0
           fi
           if [ -n "$id" ]; then
             gh api -X PATCH "repos/$REPO/issues/comments/$id" -f body="$body" >/dev/null

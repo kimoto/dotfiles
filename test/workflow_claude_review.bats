@@ -20,7 +20,7 @@ while [ $# -gt 0 ]; do
     repos/*/compare/*) file=compare ;;
     repos/*/check-runs*) file=checks ;;
     repos/*/contents/*) file=contents ;;
-    repos/*/issues/comments/1) file=comment ;;
+    repos/*/issues/comments/1) file=standing ;;
     repos/*/comments) file=comments ;;
     repos/*/reviews) file=reviews ;;
     repos/*/pulls/7) file=pr ;;
@@ -32,7 +32,7 @@ if [ -n "$method" ]; then
   printf '%s' "$body" >"$DATA/posted"
   exit 0
 fi
-[ "$file" = comment ] && { file=comments; filter=".[0] | $filter"; }
+[ "$file" = standing ] && { file=comments; filter=".[0] | $filter"; }
 [ "$file" = compare ] && [ "$filter" = . ] && exec cat "$DATA/pr.diff"
 [ "$file" = contents ] && exec cat "$DATA/contents"
 jq -r "$filter" "$DATA/$file"
@@ -174,6 +174,9 @@ post() { step post 'Post or update the review comment'; }
   summary abc1234def 1
   EVENT=pull_request post
   [ "$status" -eq 0 ]
+  [ ! -e "$DATA/posted" ]
+  DOWN=standing EVENT=pull_request post
+  [ "$status" -ne 0 ]
   [ ! -e "$DATA/posted" ]
   summary abc1234def 1 9999999
   EVENT=pull_request post

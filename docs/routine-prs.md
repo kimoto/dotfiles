@@ -112,7 +112,7 @@ Reviewer: <agent or model>
 ```
 
 ```bash
-gh api "repos/kimoto/dotfiles/pulls/<n>/reviews" -f event=COMMENT -f commit_id="$(git rev-parse HEAD)" -F body=@review.md
+gh api "repos/kimoto/dotfiles/pulls/<n>/reviews" -f event=COMMENT -f commit_id=<head> -F body=@review.md
 ```
 
 It counts only from an account that can push, only for that diff, and only while no Claude review of it exists. A push
