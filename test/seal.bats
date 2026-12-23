@@ -18,9 +18,18 @@ exit 1
 STUB
   cat >"$TMP/bin/age" <<'STUB'
 #!/bin/bash
+wait_for() {
+  local f="$1" alt="${2:-}" i=0
+  while [ ! -e "$f" ] && { [ -z "$alt" ] || [ ! -e "$alt" ]; } && [ "$i" -lt 50 ]; do
+    sleep 0.1
+    i=$((i + 1))
+  done
+}
 if [ "$1" = -d ]; then
   # age -d -i IDENTITY FILE; "-i -" reads the key from stdin.
   if [ "$3" = - ]; then grep -q AGE-SECRET-KEY || exit 1; fi
+  [ -z "${STUB_DEC_TOUCH:-}" ] || : >"$STUB_DEC_TOUCH"
+  [ -z "${STUB_DEC_WAIT:-}" ] || wait_for "$STUB_DEC_WAIT"
   tail -n +2 "$4"
   [ "${STUB_CORRUPT:-0}" = 1 ] && printf x
   exit 0
@@ -28,7 +37,10 @@ fi
 # age -r RECIPIENT, ciphertext on stdout behind age's own header line.
 [ "${STUB_FAIL:-0}" = 1 ] && { cat >/dev/null; exit 1; }
 [ "${STUB_NO_HEADER:-0}" = 1 ] && { cat; exit 0; }
-echo "age-encryption.org/v1 stub-age $1 $2"
+[ -z "${STUB_ENC_WAIT_BEFORE:-}" ] || wait_for "$STUB_ENC_WAIT_BEFORE" "${STUB_ENC_ABORT:-}"
+echo "age-encryption.org/v1 stub-age $1 $2${STUB_HEADER_NOTE:+ $STUB_HEADER_NOTE}"
+[ -z "${STUB_ENC_TOUCH:-}" ] || : >"$STUB_ENC_TOUCH"
+[ -z "${STUB_ENC_WAIT_AFTER:-}" ] || wait_for "$STUB_ENC_WAIT_AFTER" "${STUB_ENC_ABORT:-}"
 cat
 # A file appearing in the folder while it is being sealed. Only once stdin has
 # ended, so tar is done reading the folder: written earlier, GNU tar sometimes
@@ -400,4 +412,112 @@ teardown() {
   [ "$status" -eq 0 ]
   [[ "$output" == *"no contents list"* ]]
   diff -r "$TMP/work/album" "$TMP/out/album"
+}
+
+@test "a pre-existing .part file is kept with its contents after a failed run" {
+  echo keep >"$TMP/work/album.tar.age.part"
+  STUB_FAIL=1 run "$SCRIPT" "$TMP/work/album"
+  [ "$status" -ne 0 ]
+  [ -f "$TMP/work/album.tar.age.part" ]
+  [ "$(cat "$TMP/work/album.tar.age.part")" = keep ]
+  [ ! -e "$TMP/work/album.tar.age" ]
+  [ "$(ls -A "$TMP/work")" = "$(printf 'album\nalbum.tar.age.part')" ]
+}
+
+@test "a pre-existing .part folder is kept with its contents after a failed run" {
+  mkdir "$TMP/work/album.tar.age.part"
+  echo keep >"$TMP/work/album.tar.age.part/inside.txt"
+  STUB_FAIL=1 run "$SCRIPT" "$TMP/work/album"
+  [ "$status" -ne 0 ]
+  [ -d "$TMP/work/album.tar.age.part" ]
+  [ "$(cat "$TMP/work/album.tar.age.part/inside.txt")" = keep ]
+  [ ! -e "$TMP/work/album.tar.age" ]
+  [ "$(ls -A "$TMP/work")" = "$(printf 'album\nalbum.tar.age.part')" ]
+}
+
+@test "two runs sealing the same path at once: one seals, the other fails, and the archive opens" {
+  mkdir "$TMP/sync"
+  (
+    rc=0
+    STUB_HEADER_NOTE=longer-header \
+      STUB_ENC_WAIT_BEFORE="$TMP/sync/enc2" \
+      STUB_ENC_ABORT="$TMP/sync/done2" \
+      STUB_DEC_TOUCH="$TMP/sync/dec1" \
+      STUB_DEC_WAIT="$TMP/sync/done2" \
+      "$SCRIPT" "$TMP/work/album" >"$TMP/run1.out" 2>&1 || rc=$?
+    : >"$TMP/sync/done1"
+    exit "$rc"
+  ) 3>&- &
+  p1=$!
+  (
+    rc=0
+    STUB_ENC_TOUCH="$TMP/sync/enc2" \
+      STUB_ENC_WAIT_AFTER="$TMP/sync/dec1" \
+      STUB_ENC_ABORT="$TMP/sync/done1" \
+      "$SCRIPT" "$TMP/work/album" >"$TMP/run2.out" 2>&1 || rc=$?
+    : >"$TMP/sync/done2"
+    exit "$rc"
+  ) 3>&- &
+  p2=$!
+  s1=0
+  wait "$p1" || s1=$?
+  s2=0
+  wait "$p2" || s2=$?
+  if [ "$s1" -eq 0 ]; then
+    [ "$s2" -ne 0 ]
+  else
+    [ "$s2" -eq 0 ]
+  fi
+  [ "$(ls -A "$TMP/work")" = "$(printf 'album\nalbum.tar.age')" ]
+  mkdir "$TMP/out"
+  run "$SCRIPT" --open "$TMP/work/album.tar.age" "$TMP/out"
+  [ "$status" -eq 0 ]
+  diff -r "$TMP/work/album" "$TMP/out/album"
+}
+
+@test "a file whose name ends in a newline is sealed under its real name, leaving the file without one alone" {
+  nl=$'\n'
+  echo plain >"$TMP/work/note"
+  echo trailing >"$TMP/work/note$nl"
+  run "$SCRIPT" --remove "$TMP/work/note$nl"
+  [ "$status" -eq 0 ]
+  [ -f "$TMP/work/note" ]
+  [ "$(cat "$TMP/work/note")" = plain ]
+  [ ! -e "$TMP/work/note.tar.age" ]
+  [ ! -e "$TMP/work/note$nl" ]
+  [ -f "$TMP/work/note$nl.tar.age" ]
+  mkdir "$TMP/out"
+  tail -n +2 "$TMP/work/note$nl.tar.age" | tar -xf - -C "$TMP/out"
+  [ "$(cat "$TMP/out/note$nl")" = trailing ]
+}
+
+@test "a folder whose name ends in a newline is sealed under its real name, leaving the folder without one alone" {
+  nl=$'\n'
+  mkdir "$TMP/work/album$nl"
+  echo trailing >"$TMP/work/album$nl/c.txt"
+  run "$SCRIPT" --remove "$TMP/work/album$nl"
+  [ "$status" -eq 0 ]
+  [ -d "$TMP/work/album" ]
+  [ "$(cat "$TMP/work/album/a.mp4")" = one ]
+  [ ! -e "$TMP/work/album.tar.age" ]
+  [ ! -e "$TMP/work/album$nl" ]
+  [ -f "$TMP/work/album$nl.tar.age" ]
+  mkdir "$TMP/out"
+  run "$SCRIPT" --open "$TMP/work/album$nl.tar.age" "$TMP/out"
+  [ "$status" -eq 0 ]
+  [ "$(cat "$TMP/out/album$nl/c.txt")" = trailing ]
+}
+
+@test "a file inside a folder whose name ends in a newline leaves the sibling folder without one alone" {
+  nl=$'\n'
+  mkdir "$TMP/work/box" "$TMP/work/box$nl"
+  echo plain >"$TMP/work/box/f.txt"
+  echo trailing >"$TMP/work/box$nl/f.txt"
+  run "$SCRIPT" --remove "$TMP/work/box$nl/f.txt"
+  [ "$status" -eq 0 ]
+  [ -f "$TMP/work/box/f.txt" ]
+  [ "$(cat "$TMP/work/box/f.txt")" = plain ]
+  [ ! -e "$TMP/work/box/f.txt.tar.age" ]
+  [ ! -e "$TMP/work/box$nl/f.txt" ]
+  [ -f "$TMP/work/box$nl/f.txt.tar.age" ]
 }
