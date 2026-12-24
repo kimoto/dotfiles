@@ -17,13 +17,13 @@ setup() {
   RMWORLD="$REPO_ROOT/bin/rmworld.sh"
 }
 
-# The $HOME entry names mklink.sh creates. Each `ln` line is either
+# The $HOME entry names mklink.sh creates. Each `link_home` or `ln` line is either
 #   ln ... "$BASE_DIR/<src>" ./<name>   -> link name is <name>
 #   ln ... "$BASE_DIR/<src>" ./         -> link name is basename(<src>)
 # (e.g. `... "$BASE_DIR/config" ./.config` links .config, not config), so the
 # destination wins when it is named and the source basename is used otherwise.
 mklink_targets() {
-  awk '/ln -/ {
+  awk '/^link_home |ln -/ {
     s = $0
     sub(/^[^"]*"/, "", s); src = s; sub(/".*/, "", src)   # src = $BASE_DIR/...
     if (src !~ /^\$BASE_DIR\//) next   # the skills/agents loops: see the header
