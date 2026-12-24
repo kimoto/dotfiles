@@ -24,6 +24,7 @@ sensitive+='|claudecode/settings[^/]*\.json$' # user-wide agent permissions
 sensitive+='|claudecode/agents/'          # subagents' tool lists
 sensitive+='|codex/config\.toml$'         # Codex sandbox and approval policy
 sensitive+='|bin/(install_)?claude_[^/]*\.sh$' # agent hooks and their installers
+sensitive+='|bin/git_hook_(gitleaks|claude_privacy)\.sh$' # the verdicts the secret-scan and privacy hooks defer to
 sensitive+='|lefthook\.yml$'              # which local checks run before commit and push
 sensitive+='|\.gitconfig\.agent$'         # the identity agent commits carry
 sensitive+=')'

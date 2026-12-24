@@ -197,13 +197,13 @@ jobs:
     needs: scope
     if: ${{ !cancelled() && github.event_name != 'schedule' && needs.scope.outputs.e2e != 'false' }}
     runs-on: windows-2025
-    timeout-minutes: 10
+    # Each shard takes 5 to 8 minutes: Git Bash starts a process about ten times slower than Linux.
+    timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
-        # Two shards keep each one under the bare Ubuntu bootstrap, which sets
-        # the run's length; a third would add a runner and shorten nothing.
-        shard: [0, 1]
+        # Three, because the privacy tests alone take about 9 minutes here, in two files.
+        shard: [0, 1, 2]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -214,7 +214,7 @@ jobs:
         shell: bash
         env:
           SHARD: ${{ matrix.shard }}
-          SHARDS: 2
+          SHARDS: 3
         run: |
           # RUNNER_TEMP is D:\a\_temp, and its colon would split PATH.
           bats_dir="$(cygpath -u "$RUNNER_TEMP")/bats"

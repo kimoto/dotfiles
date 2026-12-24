@@ -190,3 +190,13 @@ denied() {
   run sh -c "'$HANDLER' <'$TMP/p.json'"
   passed
 }
+
+@test "decimal delays round up to whole minutes" {
+  turn 240000
+  gate '{"delay_minutes":120.0,"initiation":"own_followup"}'
+  denied
+  [[ "$output" == *"120 分後"* ]]
+  gate '{"delay_minutes":90.5,"initiation":"own_followup"}'
+  denied
+  [[ "$output" == *"91 分後"* ]]
+}

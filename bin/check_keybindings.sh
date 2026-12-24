@@ -3,7 +3,8 @@
 # Pins these KEYBINDINGS.md tables against the configs that bind their
 # keys: Terminal (config/ghostty/config's `keybind = ` lines), AeroSpace and
 # Service mode (.aerospace.toml's `key = command` bindings), tmux's With
-# prefix and Copy mode (.tmux.conf), Text editing (hammerspoon/init.lua's
+# prefix and Copy mode (.tmux.conf), tmux's no-prefix tables (.tmux.conf's -n
+# binds, through the keys Ghostty sends), Text editing (hammerspoon/init.lua's
 # remaps, in one direction: the rest of that table is macOS built-in), and
 # zsh's keys (.zshrc's `bindkey` lines) and Abbreviations
 # (config/zsh/abbr.zsh's ABBR_MAP), and Neovim's Space (leader) keys
@@ -12,11 +13,9 @@
 # quietly wrong — the failure mode claudecode/rules/tooling.md names: a rule
 # held up by remembering.
 #
-# Not covered yet: tmux's root table, whose rows name the Mac keys
-# (⌘, ⌥⌘) that Ghostty translates before tmux sees them, so checking it needs
-# that translation, not just .tmux.conf; Neovim's non-leader keys (Ctrl,
-# Tab, g-prefixed LSP maps, insert-mode completion), whose cells mix
-# plugin defaults and builtins with maps;
+# Not covered yet: Neovim's non-leader keys (Ctrl, Tab, g-prefixed LSP maps,
+# insert-mode completion), whose cells mix plugin defaults and builtins with
+# maps;
 # and the tables no config here binds.
 
 set -euo pipefail
@@ -360,6 +359,100 @@ tmux_copy_mode_documented_keys() {
     done | sort -u
 }
 
+# What Ghostty sends in place of the keys it binds, one "<canonical key>=<tmux
+# key>" per line: `super+digit_1=text:\x1b1` gives "cmd+1=M-1". A keybind that
+# keeps the key for itself, or sends something else, gives "<canonical key>=":
+# that key never reaches tmux. `unbind` gives "<canonical key>=unbind".
+ghostty_tmux_keys() {
+  local line trig action key char
+  local meta='^text:\\x1b([^[])$'
+  local arrow='^text:\\x1b\[1;3([ABCD])$'
+  local csi_u='^csi:([0-9]+);(3|7)u$'
+  grep -E '^keybind = ' "$GHOSTTY_CONFIG" |
+    while IFS= read -r line; do
+      trig="${line#keybind = }"
+      action="${trig#*=}"
+      trig="${trig%%=*}"
+      if [[ "$action" =~ $meta ]]; then
+        key="M-${BASH_REMATCH[1]}"
+      elif [[ "$action" =~ $arrow ]]; then
+        case "${BASH_REMATCH[1]}" in
+          A) key="M-Up" ;;
+          B) key="M-Down" ;;
+          C) key="M-Right" ;;
+          D) key="M-Left" ;;
+        esac
+      elif [[ "$action" =~ $csi_u ]]; then
+        printf -v char '%03o' "${BASH_REMATCH[1]}"
+        printf -v char '%b' "\\0$char"
+        # The modifier number is 1 + Alt 2 + Ctrl 4.
+        key="M-$char"
+        [ "${BASH_REMATCH[2]}" -eq 7 ] && key="C-$key"
+      elif [ "$action" = unbind ]; then
+        key=unbind
+      else
+        key=""
+      fi
+      printf '%s=%s\n' "$(canon "$trig")" "$key"
+    done
+}
+
+# The keys of tmux's no-prefix tables as tmux receives them, one per line. A
+# cell names the Mac key ("⌘+1~9", "⌃⌥+A / D"), its alternates in brackets
+# ("(or ⌥⌘+←/→)"), or tmux's own name for it ("(M-t)").
+tmux_root_documented_keys() {
+  local cell part key tmux_key sent base nl=$'\n'
+  sent="$nl$(ghostty_tmux_keys)$nl"
+  {
+    table_cells '^## tmux' '^### With prefix'
+    table_cells '^### Floating pane' '^### '
+  } |
+    sed -e 's/⌥⌘/⌥+⌘/g; s/⌃⌥/⌃+⌥/g; s/)$//' -e 's/ (or / (/' |
+    while IFS= read -r cell; do
+      # Not a key: tmux reports the wheel as these two mouse events.
+      if [ "$cell" = "Mouse wheel" ]; then
+        printf '%s\n' WheelUpPane WheelDownPane
+        continue
+      fi
+      while IFS= read -r part; do
+        case "$part" in
+          M-* | C-*) printf '%s\n' "$part" ;;
+          *) expand_cell "$part" ;;
+        esac
+      done <<<"${cell// (/$nl}"
+    done |
+    while IFS= read -r key; do
+      if [[ "$sent" == *"$nl$key="* ]]; then
+        # Ghostty takes the last line for a key, so ## and not #.
+        tmux_key="${sent##*"$nl$key="}"
+        tmux_key="${tmux_key%%"$nl"*}"
+        if [ "$tmux_key" != unbind ]; then
+          # With nothing sent, the doc's own name stays, which no tmux bind matches.
+          printf '%s\n' "${tmux_key:-$key}"
+          continue
+        fi
+      fi
+      base="${key##*+}"
+      case "$base" in
+        left) base="Left" ;;
+        right) base="Right" ;;
+        up) base="Up" ;;
+        down) base="Down" ;;
+      esac
+      # What a key with no keybind of its own arrives as. Any other ⌘ key, and a
+      # symbol with Ctrl, has no plain encoding: it stays as the doc names it.
+      case "$key" in
+        alt+ctrl+[a-z] | alt+ctrl+left | alt+ctrl+right | alt+ctrl+up | alt+ctrl+down)
+          printf 'C-M-%s\n' "$base"
+          ;;
+        alt+ctrl+*) printf '%s\n' "$key" ;;
+        # ⌥⌘ and a letter: the plain Meta encoding drops the ⌘.
+        cmd+alt+[a-z] | alt+*) printf 'M-%s\n' "$base" ;;
+        *) printf '%s\n' "$key" ;;
+      esac
+    done | sort -u
+}
+
 # One zsh key sequence as bindkey reads it ("^X^N", "^\\", "^[d", "\ef") in
 # the doc's canonical form: each keystroke through canon(), chords joined by
 # a space ("ctrl+x ctrl+n"). "^[" and "\e" are Escape, the Alt prefix.
@@ -588,6 +681,9 @@ compare_keys ".tmux.conf's prefix table" "$(tmux_configured_keys prefix)" \
 
 compare_keys ".tmux.conf's copy-mode-vi table" "$(tmux_configured_keys copy-mode-vi)" \
   "KEYBINDINGS.md's tmux Copy mode table" "$(tmux_copy_mode_documented_keys)" || rc=1
+
+compare_keys ".tmux.conf's root table" "$(tmux_configured_keys root)" \
+  "KEYBINDINGS.md's tmux no-prefix tables" "$(tmux_root_documented_keys)" || rc=1
 
 # One direction only: the rest of that table is macOS built-in, which no
 # config here binds, as its Source line declares.
