@@ -296,19 +296,35 @@ cleanup() {
 # Moves SRC to DST without overwriting an existing DST, returning 2 if DST
 # already exists. Hard-link + unlink is atomic on POSIX filesystems, refuses
 # an existing file, symlink or directory alike, and reports collision unlike
-# mv -n (which can exit 0 on collision).
+# mv -n (which can exit 0 on collision). When link() fails with anything other
+# than EEXIST (for example on a network mount or filesystem without hard
+# links), falls back to claiming DST with O_WRONLY|O_CREAT|O_EXCL and renaming
+# SRC over that empty file.
 publish_part() {
     perl -e '
         use strict;
         use warnings;
         use Errno qw(EEXIST);
+        use Fcntl qw(O_WRONLY O_CREAT O_EXCL);
         my ($src, $dst) = @ARGV;
         if (link($src, $dst)) {
             unlink($src) or die "seal: could not remove $src: $!\n";
             exit 0;
         }
         exit 2 if $! == EEXIST;
-        die "seal: could not move $src to $dst: $!\n";
+        my $fh;
+        if (!sysopen($fh, $dst, O_WRONLY | O_CREAT | O_EXCL, 0600)) {
+            exit 2 if $! == EEXIST;
+            die "seal: could not move $src to $dst: $!\n";
+        }
+        close($fh);
+        if (!rename($src, $dst)) {
+            my $err = $!;
+            unlink($dst);
+            $! = $err;
+            die "seal: could not move $src to $dst: $err\n";
+        }
+        exit 0;
     ' -- "$1" "$2"
 }
 

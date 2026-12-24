@@ -521,3 +521,53 @@ teardown() {
   [ ! -e "$TMP/work/box$nl/f.txt" ]
   [ -f "$TMP/work/box$nl/f.txt.tar.age" ]
 }
+
+@test "without hard links, a folder is sealed and opens, and an existing archive is kept" {
+  REAL_PERL=$(command -v perl)
+  export REAL_PERL
+  cat >"$TMP/bin/perl" <<'STUB'
+#!/bin/bash
+if [ "${1:-}" = -e ]; then
+  exec "$REAL_PERL" -e 'BEGIN {
+    require Errno;
+    *CORE::GLOBAL::link = sub ($$) {
+      if ($ENV{STUB_LINK_TOUCH}) { open my $f, ">", $ENV{STUB_LINK_TOUCH}; }
+      $! = Errno::EOPNOTSUPP();
+      0;
+    };
+    if ($ENV{STUB_RENAME_FAIL}) {
+      *CORE::GLOBAL::rename = sub ($$) { $! = Errno::EACCES(); 0 };
+    }
+  }' "$@"
+fi
+exec "$REAL_PERL" "$@"
+STUB
+  chmod +x "$TMP/bin/perl"
+
+  STUB_LINK_TOUCH="$TMP/link-called" run "$SCRIPT" "$TMP/work/album"
+  [ "$status" -eq 0 ]
+  [ -e "$TMP/link-called" ]
+  [ -f "$TMP/work/album.tar.age" ]
+  [ "$(ls -A "$TMP/work")" = "$(printf 'album\nalbum.tar.age')" ]
+  mkdir "$TMP/out"
+  run "$SCRIPT" --open "$TMP/work/album.tar.age" "$TMP/out"
+  [ "$status" -eq 0 ]
+  diff -r "$TMP/work/album" "$TMP/out/album"
+
+  rm "$TMP/work/album.tar.age" "$TMP/link-called"
+  STUB_LINK_TOUCH="$TMP/link-called" STUB_WRITE_DURING="$TMP/work/album.tar.age" \
+    run "$SCRIPT" "$TMP/work/album"
+  [ "$status" -ne 0 ]
+  [ -e "$TMP/link-called" ]
+  [[ "$output" == *"already exists"* ]]
+  [ "$(cat "$TMP/work/album.tar.age")" = late ]
+  [ "$(ls -A "$TMP/work")" = "$(printf 'album\nalbum.tar.age')" ]
+
+  rm "$TMP/work/album.tar.age" "$TMP/link-called"
+  STUB_LINK_TOUCH="$TMP/link-called" STUB_RENAME_FAIL=1 run "$SCRIPT" "$TMP/work/album"
+  [ "$status" -ne 0 ]
+  [ -e "$TMP/link-called" ]
+  [[ "$output" == *"could not move"* ]]
+  [ ! -e "$TMP/work/album.tar.age" ]
+  [ "$(ls -A "$TMP/work")" = album ]
+}
