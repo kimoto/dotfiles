@@ -355,3 +355,56 @@ teardown() {
   [ "$(cat "$HOME_SANDBOX/.codex/config.toml")" = mine ]
   [ "$(readlink "$HOME_SANDBOX/.codex/AGENTS.md")" = /nonexistent-other-instructions ]
 }
+
+# All top-level links, including directories with a different source name.
+home_links=(
+  bin .config .hammerspoon .mysqlsh .vim
+  .inputrc .editrc .bashrc .gdbinit .gitconfig .gitconfig.default_user
+  .gitignore .gitmessage .tmux.conf .zshrc .irbrc .vimrc .aerospace.toml
+)
+
+@test "mklink.sh reports and preserves every original HOME file exactly once" {
+  for name in "${home_links[@]}"; do
+    echo "$name" >"$HOME_SANDBOX/$name"
+  done
+
+  HOME="$HOME_SANDBOX" run sh "$MKLINK"
+  [ "$status" -eq 0 ]
+  first_output=$output
+  HOME="$HOME_SANDBOX" run sh "$MKLINK"
+  [ "$status" -eq 0 ]
+  for name in "${home_links[@]}"; do
+    path="$HOME_SANDBOX/$name"
+    [ -L "$path" ]
+    backups=("$path".bak.*)
+    [ "${#backups[@]}" -eq 1 ]
+    [[ "${backups[0]}" =~ \.bak\.[0-9]{14}$ ]]
+    [ ! -L "${backups[0]}" ]
+    [ "$(cat "${backups[0]}")" = "$name" ]
+    [[ "$first_output" == *"${backups[0]}"* ]]
+  done
+
+  HOME="$HOME_SANDBOX" run sh "$RMWORLD"
+  [ "$status" -eq 0 ]
+  for name in "${home_links[@]}"; do
+    [ ! -L "$HOME_SANDBOX/$name" ]
+  done
+}
+
+@test "rmworld.sh keeps and reports foreign HOME links including stale checkouts" {
+  mkdir "$HOME_SANDBOX/other"
+  for name in "${home_links[@]}"; do
+    touch "$HOME_SANDBOX/other/$name"
+    ln -s "other/$name" "$HOME_SANDBOX/$name"
+  done
+  rm "$HOME_SANDBOX/other/.vimrc"
+  echo keep >"$HOME_SANDBOX/.zshrc.zwc"
+
+  HOME="$HOME_SANDBOX" run sh "$RMWORLD"
+  [ "$status" -eq 0 ]
+  for name in "${home_links[@]}"; do
+    [ "$(readlink "$HOME_SANDBOX/$name")" = "other/$name" ]
+    [[ "$output" == *"other/$name"* ]]
+  done
+  [ "$(cat "$HOME_SANDBOX/.zshrc.zwc")" = keep ]
+}
