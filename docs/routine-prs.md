@@ -70,8 +70,11 @@ once the owner has set the workload identity federation variables (`ANTHROPIC_FE
 `ANTHROPIC_ORGANIZATION_ID`, `ANTHROPIC_SERVICE_ACCOUNT_ID`, and `ANTHROPIC_WORKSPACE_ID` unless the rule targets one
 workspace; no API key is stored). Each finding is `must-fix` or `nit`: while a must-fix finding stands,
 `claude-review-gate` is red and the merge waits even after the box is ticked. For two rounds, whoever opened the
-PR answers every finding, nits included: a push that fixes it, or a reply on its line saying why not. Later rounds go
-to the leftover issue instead (`claudecode/rules/pull-requests.md`). A reply runs the review again
+PR answers every finding, nits included: a push that fixes it, or a reply on its line saying why not. A round is one
+review's findings answered. After the second, push nothing and reply to none for them: list what is left, from later
+pushes too, in the repo's open issue `AI review findings left over` (open it if absent), one comment per PR, edited
+when more arrive. A wrong must-fix still holding the gate gets one reply saying why. If the gate still holds after
+that, or a finding really breaks something, leave the PR unmerged and tell the owner. A reply runs the review again
 with the earlier findings and their replies, and the reviewer drops a finding the reply settles.
 The gate passes on PRs without the box. Each
 run is one billed review: opening, each push, reopening, marking ready, a new base, the edit that adds the box, and
