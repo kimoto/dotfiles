@@ -6,6 +6,7 @@ on the Claude API: images work without a separate OCR step, and the style
 of the translation can be steered (instructions file below).
 
 Usage:
+  translate.py --save-key anthropic  store the key from stdin (or use --save-key openai)
   translate.py --clipboard          translate the clipboard
   translate.py --screen             select a region, translate the text in it
   translate.py --image foo.png      translate the text in an image file
@@ -57,7 +58,8 @@ A model per job, where speed matters more than the voice (the job names are the 
 "openai" comes from the same requirements file, and needs its key under
 its own account: security add-generic-password -s desktop-translate -a openai -w
 
-The key is read from the Keychain only, inside this process. Never from the
+On Windows install keyring for Credential Manager. Data lives under %LOCALAPPDATA%/desktop-translate.
+The key is read from the OS key store only, inside this process. Never from the
 environment: every child this script starts would see it there, and an
 exported ANTHROPIC_API_KEY also switches Claude Code to API billing.
 With no key in the Keychain, the sign-in `ant auth login` left on disk is used
@@ -94,7 +96,6 @@ import shutil
 import signal
 import subprocess
 import sys
-import tempfile
 import threading
 import time
 import tomllib
@@ -102,9 +103,9 @@ import urllib.parse
 from dataclasses import dataclass
 from pathlib import Path
 
-KEYCHAIN_SERVICE = "desktop-translate"
-# What stays on the machine; not ~/.config, which is this repo's config/.
-DATA_DIR = Path.home() / ".local/share/desktop-translate"
+import translate_os as desktop
+from translate_os import DATA_DIR, Failed, fail
+
 CONFIG = DATA_DIR / "config.toml"
 PROVIDERS = ("anthropic", "openai")
 ANTHROPIC_API = "https://api.anthropic.com"
@@ -262,13 +263,13 @@ def load_config() -> dict:
 
 
 def api_key(provider: str, sign_in_hint: bool = False) -> str:
-    key = stored_key(provider)
+    key = desktop.stored_key(provider)
     if key:
         return key
     # The command, not just the place: -w with no value asks for the key, so
     # it never lands in argv or the shell history.
-    fail(f"API キーが未設定です。右上の歯車から入れるか、ターミナルで次を実行してキーを貼ってください。\n\n"
-         f"security add-generic-password -s {KEYCHAIN_SERVICE} -a {provider} -w"
+    fail("API キーが未設定です。右上の歯車から入れるか、ターミナルで次を実行してキーを貼ってください。\n\n"
+         + desktop.key_command(provider)
          + ("\n\nキーを使わないなら、歯車の「ブラウザでサインイン」か、ターミナルで: ant auth login" if sign_in_hint else ""))
 
 
@@ -300,28 +301,6 @@ def can_sign_in(config: dict) -> bool:
     """The sign-in may stand in for the key: Anthropic's API, at its own address."""
     return config.get("provider", "anthropic") in ("", "anthropic") and not config.get("base_url") \
         and not os.environ.get("ANTHROPIC_BASE_URL")
-
-
-def find_key(provider: str, *flags: str) -> subprocess.CompletedProcess | None:
-    # The account names the provider: with only -s, the first of several
-    # entries under the service would answer, whichever provider it was for.
-    try:
-        return subprocess.run(["security", "find-generic-password", "-s", KEYCHAIN_SERVICE, "-a", provider, *flags],
-                              capture_output=True, text=True, check=False)
-    except FileNotFoundError:
-        return None
-
-
-def stored_key(provider: str) -> str:
-    """The key in the Keychain, or "" when there is none."""
-    found = find_key(provider, "-w")
-    return found.stdout.strip() if found and found.returncode == 0 else ""
-
-
-def has_key(provider: str) -> bool:
-    # Without -w or -g, security prints the item's attributes, never the key.
-    found = find_key(provider)
-    return bool(found and found.returncode == 0)
 
 
 # The popup's settings form: these keys only, each left out to take the default.
@@ -356,7 +335,7 @@ def current_settings() -> dict:
     except tomllib.TOMLDecodeError:
         config = {}  # the form can still write a fresh one; a run says what is wrong
     settings = {k: str(config.get(k, "")) for k in SETTINGS_KEYS}
-    settings["keys"] = {p: has_key(p) for p in PROVIDERS}
+    settings["keys"] = {p: desktop.has_key(p) for p in PROVIDERS}
     # Whether a sign-in is there, used or not: the form names its button and the PAT/OAuth choice from it.
     settings["signed_in"] = signed_in() is not None
     settings["default_model"] = ANTHROPIC_MODEL
@@ -398,16 +377,6 @@ def with_top_level(text: str, values: dict) -> str:
     return "\n".join(head + rest) + "\n"
 
 
-def store_key(provider: str, key: str) -> None:
-    # On stdin, not in argv, where any process listing could read it.
-    command = f'add-generic-password -U -s {KEYCHAIN_SERVICE} -a {provider} -w "{key}"\n'
-    subprocess.run(["security", "-i"], input=command, capture_output=True, text=True, check=False)
-    # security -i exits 0 whether or not its commands worked, and an entry
-    # that was there before proves nothing: read the key back.
-    if stored_key(provider) != key:
-        fail("PAT を Keychain に保存できませんでした。")
-
-
 def check_endpoint(url: str) -> None:
     parts = urllib.parse.urlsplit(url)
     if parts.scheme == "https" and parts.hostname:
@@ -447,10 +416,10 @@ def save_settings(form: dict) -> None:
     # Only with no key stored: a stored key would be what goes to the new address.
     # With auth = sign-in the stored key is not sent at all, so it moves nowhere.
     sign_in = (values["auth"] == "sign-in" and not key) or \
-        (not key and not has_key(provider) and can_sign_in(values) and signed_in() is not None)
+        (not key and not desktop.has_key(provider) and can_sign_in(values) and signed_in() is not None)
     if not key and moved and not sign_in:
         fail("API か endpoint を変えるときは、PAT も入れ直してください。")
-    if not key and not has_key(provider) and not sign_in:
+    if not key and not desktop.has_key(provider) and not sign_in:
         fail("PAT を入れてください。")
     old = CONFIG.read_text(encoding="utf-8") if CONFIG.exists() else ""
     new = with_top_level(old, values)
@@ -463,9 +432,9 @@ def save_settings(form: dict) -> None:
     part = CONFIG.with_name(CONFIG.name + ".part")
     try:
         DATA_DIR.mkdir(parents=True, exist_ok=True)
-        write_private(part, new)
+        desktop.write_private(part, new)
         if key:
-            store_key(provider, key)
+            desktop.store_key(provider, key)
         part.replace(CONFIG)  # whole, so a run reading it meanwhile never sees half
     except OSError as e:
         fail(f"設定ファイルを書けません（{CONFIG}）: {e}")
@@ -565,14 +534,6 @@ def task_system_prompt(task: Task, language: str = DEFAULT_LANGUAGE) -> str:
     return prompt
 
 
-def write_private(path: Path, text: str, append: bool = False) -> None:
-    """Write a file only the user can read: it holds their own messages."""
-    fd = os.open(path, os.O_WRONLY | os.O_CREAT | (os.O_APPEND if append else os.O_TRUNC), 0o600)
-    os.fchmod(fd, 0o600)  # a file that already existed keeps its old mode otherwise
-    with os.fdopen(fd, "w", encoding="utf-8") as f:
-        f.write(text)
-
-
 def recent_edits() -> list[dict]:
     if not REWRITE_EDITS.exists():
         return []
@@ -600,7 +561,7 @@ def record_edit(final: str) -> None:
     if not final or final == draft:
         return
     entry = {"notes": last.get("notes", ""), "draft": draft, "final": final}
-    write_private(REWRITE_EDITS, json.dumps(entry, ensure_ascii=False) + "\n", append=True)
+    desktop.write_private(REWRITE_EDITS, json.dumps(entry, ensure_ascii=False) + "\n", append=True)
 
 
 def system_prompt() -> str:
@@ -637,7 +598,7 @@ def connect(config: dict):
         if not profile:
             fail("ant のサインインがありません。歯車の「ブラウザでサインイン」を押すか、ターミナルで ant auth login。")
     else:
-        key = stored_key("anthropic")
+        key = desktop.stored_key("anthropic")
         sign_in = not key and can_sign_in(config)
         profile = signed_in() if sign_in else None
     if profile:
@@ -802,18 +763,6 @@ def translate(content: list, system: str, ready: Prepared, job: str, best: bool 
     return text
 
 
-def screenshot() -> Path | None:
-    fd, name = tempfile.mkstemp(suffix=".png")
-    os.close(fd)
-    path = Path(name)
-    # -i: interactive region (Esc cancels), -x: no shutter sound
-    subprocess.run(["screencapture", "-i", "-x", str(path)], check=False)
-    if path.stat().st_size == 0:
-        path.unlink()
-        return None
-    return path
-
-
 def image_block(path: Path) -> dict:
     media = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg",
              ".gif": "image/gif", ".webp": "image/webp"}.get(path.suffix.lower())
@@ -830,37 +779,12 @@ def read_text(args) -> str:
         piped = sys.stdin.read()
         if piped.strip():
             return piped
-    return subprocess.run(["pbpaste"], capture_output=True, text=True, check=False).stdout
-
-
-def show(text: str, quiet: bool, title: str) -> None:
-    """Copy the result, which translate() already wrote to stdout."""
-    subprocess.run(["pbcopy"], input=text, text=True, check=False)
-    if not quiet:
-        # The text goes in as argv, so AppleScript string escaping never applies.
-        subprocess.run([
-            "osascript",
-            "-e", "on run argv",
-            "-e", 'display dialog (item 1 of argv) with title (item 2 of argv) buttons {"OK"} default button 1',
-            "-e", "end run",
-            text, f"{title}（コピー済み）",
-        ], capture_output=True, check=False)
-
-
-class Failed(Exception):
-    """A reason for the user; raised rather than exiting, so a failure on
-    Prepared's thread is told only if the main thread gets that far."""
-
-
-def fail(message: str):
-    raise Failed(message)
+    return desktop.paste()
 
 
 def report(message: str):
     print(message, file=sys.stderr)
-    subprocess.run(["osascript", "-e", "on run argv", "-e",
-                    'display notification (item 1 of argv) with title "翻訳"',
-                    "-e", "end run", message], capture_output=True, check=False)
+    desktop.notify(message)
     sys.exit(1)
 
 
@@ -910,8 +834,16 @@ def main() -> None:
     if args.settings:
         print(json.dumps(current_settings()))
         return
-    if args.save_settings or args.sign_in:
+    if args.save_key or args.save_settings or args.sign_in:
         try:
+            if args.save_key:
+                if args.text:
+                    p.error("--save-key reads the key only from stdin")
+                key = sys.stdin.read().strip()
+                if not KEY_PATTERN.fullmatch(key):
+                    fail("有効な PAT を標準入力から指定してください。")
+                desktop.store_key(args.save_key, key)
+                return
             if args.sign_in:
                 print(sign_in())
                 return
@@ -965,6 +897,7 @@ def parser() -> argparse.ArgumentParser:
                    help="log the last rewrite as the user edited it (the edited text on stdin)")
     p.add_argument("--settings", action="store_true",
                    help="print provider, base_url and model as JSON, and whether each provider's key is stored")
+    p.add_argument("--save-key", choices=PROVIDERS, help="store the provider's API key from stdin")
     p.add_argument("--save-settings", action="store_true",
                    help="save the JSON on stdin: provider, base_url, model (empty: the default), key (empty: keep)")
     p.add_argument("--sign-in", action="store_true",
@@ -985,7 +918,8 @@ def run(args, ready: Prepared) -> None:
         content = [{"type": "text", "text": f"{task.instruction}\n\n{text}"}]
         result = translate(content, system, ready, args.task, args.best)
         if task.learns_edits:
-            write_private(LAST_REWRITE, json.dumps({"notes": text.strip(), "draft": result}, ensure_ascii=False))
+            draft = json.dumps({"notes": text.strip(), "draft": result}, ensure_ascii=False)
+            desktop.write_private(LAST_REWRITE, draft)
         if task.svg:
             # Checked here, not in the popup: anything else would be shown as
             # a broken image instead of a reason.
@@ -994,11 +928,11 @@ def run(args, ready: Prepared) -> None:
             if not (result.startswith("<svg") and result.endswith("</svg>")):
                 fail("図になりませんでした（SVG 以外が返りました）。")
             return
-        show(result, args.quiet, task.title)
+        desktop.show(result, args.quiet, task.title)
         return
 
     if args.screen or args.image:
-        path = args.image or screenshot()
+        path = args.image or desktop.screenshot()
         if path is None:
             return  # region selection cancelled with Esc
         try:
@@ -1014,7 +948,7 @@ def run(args, ready: Prepared) -> None:
         ask = instruction(target_for(text, args.to, language), language)
         content = [{"type": "text", "text": f"{ask}\n\n{text}"}]
 
-    show(translate(content, system_prompt(), ready, "translate", args.best), args.quiet, "翻訳")
+    desktop.show(translate(content, system_prompt(), ready, "translate", args.best), args.quiet, "翻訳")
 
 
 if __name__ == "__main__":

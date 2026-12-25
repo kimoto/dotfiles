@@ -142,7 +142,8 @@ EOF
   LAST_REWRITE="$TMP/home/.local/share/desktop-translate/last-rewrite.json"
   EDITS="$TMP/home/.local/share/desktop-translate/rewrite-edits.jsonl"
   export CLIPBOARD="$TMP/clipboard"
-  export PATH="$TMP/bin:$PATH" PYTHONPATH="$TMP/py" STUB_KEYCHAIN=sk-from-keychain HOME="$TMP/home"
+  export PATH="$TMP/bin:$PATH" PYTHONPATH="$TMP/py:$REPO_ROOT/hammerspoon"
+  export STUB_KEYCHAIN=sk-from-keychain HOME="$TMP/home"
   export ANT_DIR="$TMP/ant"
   # The machine's endpoint would decide where the ant sign-in may go.
   unset ANTHROPIC_BASE_URL OPENAI_BASE_URL
@@ -1109,6 +1110,77 @@ STUB
     "$(command -v python3)" "$SCRIPT" --sign-in
   [ "$status" -eq 1 ]
   [[ "$output" == *"brew install"* ]]
+}
+
+@test "--save-key uses stdin only and validates the key before calling security" {
+  stateful_keychain
+  run python3 "$SCRIPT" --save-key openai <<<"sk-test"
+  [ "$status" -eq 0 ]
+  [ "$output" = "" ]
+  [ "$(cat "$TMP/stored-openai")" = sk-test ]
+  ! grep -q sk-test "$TMP/security-argv"
+  run python3 "$SCRIPT" --save-key openai extra <<<"other"
+  [ "$status" -ne 0 ]
+  run python3 "$SCRIPT" --save-key openai <<<'bad"key'
+  [ "$status" -ne 0 ]
+  [ "$(cat "$TMP/stored-openai")" = sk-test ]
+}
+
+@test "Windows stores provider keys in keyring and private files under LocalAppData" {
+  LOCALAPPDATA="$TMP/local" python3 - <<'PY'
+import io, os, sys, types
+from pathlib import Path
+from unittest.mock import patch
+keys = {}
+sys.modules["keyring"] = types.SimpleNamespace(
+    set_password=lambda service, account, key: keys.update({(service, account): key}),
+    get_password=lambda service, account: keys.get((service, account)))
+import shutil, subprocess, tempfile
+with patch.object(sys, "platform", "win32"):
+    import translate_os
+import translate
+with patch.object(sys, "argv", ["translate.py", "--save-key", "anthropic"]), \
+     patch.object(sys, "stdin", io.StringIO("sk-test\n")):
+    translate.main()
+assert keys == {("desktop-translate", "anthropic"): "sk-test"}
+assert translate.api_key("anthropic") == "sk-test"
+assert translate.current_settings()["keys"] == {"anthropic": True, "openai": False}
+with patch.object(os, "fchmod", side_effect=AssertionError):
+    translate.save_settings({"model": "custom"})
+config = Path(os.environ["LOCALAPPDATA"], "desktop-translate", "config.toml")
+assert "custom" in config.read_text()
+PY
+}
+
+@test "Windows reads clipboard text and images and leaves dialogs and errors to the host" {
+  LOCALAPPDATA="$TMP/local" python3 - <<'PY'
+import sys
+from pathlib import Path
+from unittest.mock import patch
+import shutil, subprocess, tempfile
+with patch.object(sys, "platform", "win32"):
+    import translate_os as desktop
+
+def clipboard(argv, **kwargs):
+    assert argv[0] == "powershell.exe"
+    if "GetImage" in argv[-1]:
+        Path(kwargs["input"]).write_bytes(b"png")
+    return type("Result", (), {"stdout": "日本語"})
+
+with patch("subprocess.run", side_effect=clipboard) as call:
+    assert desktop.paste() == "日本語"
+    assert "GetText" in call.call_args.args[0][-1]
+    desktop.show("翻訳", False, "title")
+    assert "SetText" in call.call_args.args[0][-1]
+    assert call.call_args.kwargs["input"] == "翻訳"
+    desktop.notify("error")
+    path = desktop.screenshot()
+    try:
+        assert path.read_bytes() == b"png"
+    finally:
+        path.unlink()
+    assert call.call_count == 3
+PY
 }
 
 @test "closing a popup stops its translation but replacement and sign-in survive" {
