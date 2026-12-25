@@ -38,6 +38,7 @@ config/*
 !config/k9s/
 !config/mise/
 !config/nvim/
+!config/rex/
 !config/sheldon/
 !config/tmux-agent-status/
 !config/zsh/
