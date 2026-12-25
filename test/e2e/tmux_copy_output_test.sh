@@ -27,6 +27,8 @@ cleanup() {
   sweep_private_tmux_tmpdir
 }
 trap cleanup EXIT
+# The owner's own counts would decide which tip shows, and this run would add to them.
+export TMUX_USAGE_DIR="$WORK/usage"
 t() { tmux -L "$SOCK" "$@"; }
 
 t -f "$(tmux_conf_path)" new-session -d -s s -x 100 -y 20 "$(zsh_pane_cmd)" ||
@@ -70,6 +72,17 @@ press() {
     i=$((i + 1)); sleep 0.1
   done
 }
+
+# A hand-made copy, before prefix + Y was ever pressed: the client is told of it.
+t copy-mode
+t send-keys -X begin-selection
+t send-keys y
+i=0
+until t show-messages -t "$CLIENT" | grep -q 'message: .*prefix + Y '; do
+  i=$((i + 1)); [ "$i" -lt 50 ] || die "no tip after a copy by hand"; sleep 0.1
+done
+[[ "$(t show -sv @uses)" == *' tip-copy-output'* ]] || die "the shown tip was not counted"
+echo "== a copy by hand names the quicker key =="
 
 after 'print -l one "  two" "" three' "$(printf 'one\n  two\n\nthree')"
 echo "== copies the output alone, without prompt or command =="

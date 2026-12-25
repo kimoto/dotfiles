@@ -1182,3 +1182,38 @@ with patch("subprocess.run", side_effect=clipboard) as call:
     assert call.call_count == 3
 PY
 }
+
+@test "closing a popup stops its translation but replacement and sign-in survive" {
+  cd "$REPO_ROOT" || exit 1
+  luajit - <<'LUA'
+local root = "."
+dofile(root .. "/test/fixtures/hs_stub.lua")
+hs.configdir = root .. "/hammerspoon"
+dofile(hs.configdir .. "/translate.lua")
+local function running() return true end
+stub.hotkeys["ctrl+cmd+shift+d"]()
+stub.tick()
+local view = stub.popups[1]
+local first = stub.tasks[1]
+first.isRunning = running
+view:post({ signIn = true })
+local login = stub.tasks[2]
+login.isRunning = running
+view:post({ close = true })
+assert(first.terminated and not login.terminated)
+assert(first.stream(first, "late", "") == false)
+
+-- Screen capture opens its popup only after the new task has started.
+stub.hotkeys["ctrl+cmd+shift+d"]()
+stub.tick()
+hs.screenRecordingState = function() return true end
+stub.hotkeys["ctrl+cmd+shift+l"]()
+local screen = stub.tasks[#stub.tasks]
+screen.isRunning = running
+assert(screen.stream(screen, "words", ""))
+assert(#stub.popups == 3 and not screen.terminated)
+stub.taps[#stub.taps].fn({ getKeyCode = function() return hs.keycodes.map.escape end })
+assert(screen.terminated and not login.terminated)
+assert(screen.stream(screen, "late", "") == false)
+LUA
+}

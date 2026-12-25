@@ -117,6 +117,14 @@ commit_scan() {
   [[ "$output" == *github-pat* ]]
 }
 
+@test "git hook: a folder git cannot read owns no scan" {
+  # An old git without --path-format fails the same way; read as "owns", every
+  # commit there would go unscanned.
+  mkdir "$TMP/not-a-repo"
+  run "$GIT_HOOK" --repo-owns "$TMP/not-a-repo"
+  [ "$status" -eq 1 ]
+}
+
 @test "git hook: the repo's .gitleaks.toml decides what counts" {
   command -v gitleaks >/dev/null || skip "gitleaks not installed"
   mkrepo
@@ -365,6 +373,16 @@ commit_scan() {
   # The repo's own hook is found through a helper beside the script.
   PATH="$TMP/shim:$PATH" commit_scan 'git add creds.txt && git commit -m add'
   [ "$status" -eq 0 ]
+}
+
+@test "commit: a scan that cannot load its helpers is a hook error, not a quiet pass" {
+  mkdir -p "$TMP/alone" "$TMP/bin"
+  cp "$COMMIT_SCAN" "$TMP/alone/"
+  printf '#!/bin/sh\nexit 0\n' >"$TMP/bin/gitleaks"
+  chmod +x "$TMP/bin/gitleaks"
+  COMMIT_SCAN="$TMP/alone/claude_commit_secret_scan.sh"
+  PATH="$TMP/bin:$PATH" commit_scan 'git commit -m x' "$TMP"
+  [ "$status" -eq 1 ]
 }
 
 # Payloads Claude Code never sends: what jq reads of them decides.

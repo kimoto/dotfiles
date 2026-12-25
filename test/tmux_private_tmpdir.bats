@@ -112,11 +112,20 @@ no_live_pid() {
   # the sweep's own bound, so only the rename lets the sweep finish; the stop
   # file ends it sooner.
   tmux -L back new-session -d
-  tmux -L back run-shell -b "( i=0; while [ ! -f '$BATS_TEST_TMPDIR/stop' ] && [ \$i -lt 200 ]; do
+  tmux -L back run-shell -b "( : >'$BATS_TEST_TMPDIR/looping'; i=0
+    while [ ! -f '$BATS_TEST_TMPDIR/stop' ] && [ \$i -lt 200 ]; do
     tmux list-keys >/dev/null 2>&1; i=\$((i + 1)); sleep 0.05; done ) >/dev/null 2>&1 & exit 0"
+  # -b returns before the job's shell has forked the loop, and a server killed
+  # first takes that shell with it.
+  local i=0
+  while [ ! -f "$BATS_TEST_TMPDIR/looping" ]; do
+    i=$((i + 1))
+    [ "$i" -lt 50 ] || { echo "the reviving job never started" >&2; return 1; }
+    sleep 0.1
+  done
   tmux -L back kill-server
   # Let it come back at least once, so the sweep has a revived server to find.
-  local i=0
+  i=0
   while [ "$(wc -l <"$HOME/pids")" -lt 2 ]; do
     i=$((i + 1))
     [ "$i" -lt 50 ] || { echo "the server never came back; the test proves nothing" >&2; return 1; }

@@ -12,7 +12,10 @@ looks the same wherever it is opened.
 
 ## Status
 
-Every PR merges itself once the required checks pass, except `review: required`. Open
+Every PR merges itself once the required checks pass, except `review: required`
+and, in a repo with `owner-approval`, the AI account's PRs and `bot/` ones, which
+wait for an approval from the owner's account, which the Claude that checked them
+gives. Open
 it ready for review, not as a draft, and turn on squash auto-merge in the
 same step: the required checks are the gate, and the owner does not read it.
 Cloud sessions block GitHub GraphQL, so `gh pr merge --auto` fails there; use
@@ -69,8 +72,7 @@ workspace; no API key is stored). Each finding is `must-fix` or `nit`: while a m
 `claude-review-gate` is red and the merge waits even after the box is ticked. Whoever opened the PR answers every
 finding, nits included: a push that fixes it, or a reply on its line saying why not. A reply runs the review again
 with the earlier findings and their replies, and the reviewer drops a finding the reply settles.
-When no review of the head comes back (no variables, a refusal, no credit left) the gate passes, as it does on PRs
-without the box and on PRs from bots and forks. Each
+The gate passes on PRs without the box. Each
 run is one billed review: opening, each push, reopening, marking ready, a new base, the edit that adds the box, and
 each reply to a finding.
 
@@ -87,6 +89,34 @@ hooks, their installers, lefthook) — fails `require-checklist` unless it is
 `review: required` with the box. The opener fixes the body, not the check. The
 check runs from the base branch, so a PR cannot edit it away for itself.
 Renovate's PRs are exempt: they bump workflow pins and cannot carry the box.
+
+### When no Claude review comes back
+
+`claude-review-gate` also stays red on a PR with the box when no review of its latest commit exists: no credit left, a
+refusal, a diff over 70 kB, or a PR from a bot or a fork, which the job never reviews. Only those PRs wait; the rest
+keep merging themselves. Whoever opened the PR, or the Claude that checks it, then:
+
+1. Has a reviewer that did not write the change read the whole diff: the `review-correctness` agent, or another
+   vendor's model. It runs on the subscription, not on API credit.
+2. Fixes what it finds, and has the new commit read again.
+3. Posts the outcome as a PR review on that commit. The gate reads the first line, and its error message gives that line
+   to copy; the lines below name the reviewer and list the findings, because nothing can check that the review took
+   place. Correctness only: a security finding goes to the private tracker, never here.
+
+Write the file with an editing tool, not a shell command, so nothing quoted from the diff reaches the shell:
+
+```text
+Hand review of <head> onto <merge base> · Correctness: <findings> (must-fix: <left>)
+Reviewer: <agent or model>
+<one line per finding>
+```
+
+```bash
+gh api "repos/kimoto/dotfiles/pulls/<n>/reviews" -f event=COMMENT -f commit_id=<head> -F body=@review.md
+```
+
+It counts only from an account that can push, only for that diff, and only while no Claude review of it exists. A push
+or a new base needs a new one.
 
 ## The first line of the body
 

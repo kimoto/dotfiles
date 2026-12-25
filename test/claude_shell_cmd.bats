@@ -32,6 +32,11 @@ read_as() {
   read_as "echo a~b" "echo 'a;b'"
 }
 
+@test "an empty quoted word is a word" {
+  read_as "gh x -b ~ -R o/r" 'gh x -b "" -R o/r'
+  read_as "gh x -t ~ ~ -d" "gh x -t '' '' -d"
+}
+
 @test "a backslash before a line break leaves nothing behind" {
   read_as "gh api x -f a=b" $'gh api x -\\\nf a=b'
   read_as "git push" $'git \\\npush'
@@ -45,6 +50,11 @@ read_as() {
   read_as "( git push ) ; diff ~ y" 'diff <(git push) y'
   read_as "echo \$~ ; git push" 'echo $(( (1<<n) + 1 )); git push'
   read_as "~ ; git push" '(( x << 2 )); git push'
+}
+
+@test "a backtick substitution ends at its closing backtick, so a cd in it stays in it" {
+  # Read on, and the push would be judged as one made in /x.
+  read_as '( cd /x ) ; echo $~ && git push' 'echo `cd /x` && git push'
 }
 
 @test "a \$ that quoting made text is not an expansion" {
@@ -318,6 +328,42 @@ branches() {
   git_skips_hooks $'echo a\ngit commit -n' commit
   run ! git_skips_hooks $'git commit -m a\necho -n' commit
   git_skips_hooks $'git push --no-verify\necho 日本語' push
+}
+
+@test "a payload with a field that is not a string is handed back, not read as empty" {
+  # Read as empty, the command in it would pass every guard unseen.
+  ! shell_cmd_json '{"tool_input":{"command":"git push"},"cwd":1}' .tool_input.command .cwd
+}
+
+# hook_repo: a repo whose config names hook.sh for pre-commit.
+hook_repo() {
+  git init -q "$BATS_TEST_TMPDIR/repo"
+  git -C "$BATS_TEST_TMPDIR/repo" config hook.scan.command "/x/bin/hook.sh"
+  git -C "$BATS_TEST_TMPDIR/repo" config hook.scan.event pre-commit
+}
+
+# hook_runs <git version> <event>: whether git itself runs hook.sh there.
+hook_runs() {
+  SHELL_CMD_GIT_VERSION=$1
+  git_config_hook_runs "$BATS_TEST_TMPDIR/repo" hook.sh "$2"
+}
+
+# A yes stands this machine's own check down, so a wrong one leaves nothing
+# looking at the commit.
+@test "a git older than 2.54 is not trusted to run a config hook" {
+  hook_repo
+  hook_runs "2 54" pre-commit
+  ! hook_runs "2 53" pre-commit
+}
+
+@test "a repo with no config hook is not taken for one that has it" {
+  git init -q "$BATS_TEST_TMPDIR/repo"
+  ! hook_runs "2 54" pre-commit
+}
+
+@test "a config hook for another event does not count" {
+  hook_repo
+  ! hook_runs "2 54" pre-push
 }
 
 # Every hook reads every shell call through this; a long here-document body,

@@ -38,12 +38,13 @@ setup() {
   STUB="$TMP/stub"
   mkdir "$STUB"
   export BREW_LOG="$TMP/brew.log"
-  # `brew bundle check` without --no-upgrade answers $CURRENT; everything else
-  # succeeds. Each call is logged.
+  # `brew bundle check` without --no-upgrade answers $CURRENT, and a call whose
+  # words match $BREW_FAILS fails; everything else succeeds. Each call is logged.
   cat >"$STUB/brew" <<'SH'
 #!/bin/sh
 echo "$*" >>"$BREW_LOG"
 case "$*" in
+  ${BREW_FAILS:-none}) exit 1 ;;
   "bundle check --file="*) exit "$CURRENT" ;;
 esac
 exit 0
@@ -102,4 +103,16 @@ run_mkworld() {
   [ "$status" -eq 2 ]
   [[ "$output" == *"usage: mkworld.sh [--upgrade]"* ]]
   [ ! -e "$HOME/.bashrc" ]
+}
+
+@test "a Brewfile.extra that fails to install ends the climb at standard" {
+  BREW_FAILS='bundle install *Brewfile.extra' run_mkworld 1
+  [[ "${lines[${#lines[@]}-1]}" == "mkworld: reached standard (stopped: Brewfile.extra failed to install)" ]] ||
+    return 1
+  ! grep -q 'Brewfile.linux' "$BREW_LOG"
+}
+
+@test "a Brewfile.extra still missing something after its install ends the climb at standard" {
+  BREW_FAILS='bundle check --no-upgrade *Brewfile.extra' run_mkworld 1
+  [[ "${lines[${#lines[@]}-1]}" == "mkworld: reached standard (stopped: Brewfile.extra not satisfied)" ]]
 }

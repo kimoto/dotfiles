@@ -40,6 +40,7 @@ set -euo pipefail
 
 identity="${SEAL_IDENTITY:-$HOME/.local/share/age/key.txt}"
 recipients="${SEAL_RECIPIENTS:-$HOME/.local/share/age/recipients.txt}"
+nl=$'\n'
 
 die() {
     echo "seal: $*" >&2
@@ -231,7 +232,11 @@ hash_stream() {
 open_sealed() {
     local file="$1" dir="${2:-}" t
     [ -f "$file" ] || die "no file $file"
-    [ -n "$dir" ] || dir=$(dirname -- "$file")
+    if [ -z "$dir" ]; then
+        dir=$(dirname -- "$file" && printf x)
+        dir=${dir%x}
+        dir=${dir%"$nl"}
+    fi
     need_identity
     mkdir -p -- "$dir"
     t=$(mktemp -d)
@@ -265,7 +270,8 @@ report_contents() {
         echo "contents: no contents list in this archive (sealed before seal.sh kept one); nothing compared"
         return 0
     fi
-    base=$(contents_list base "$sealed") || die "could not read the contents list"
+    base=$(contents_list base "$sealed" && printf x) || die "could not read the contents list"
+    base=${base%x}
     contents_list list "$dir" "$base" hash >"$sealed.disk" || die "could not list what was unpacked"
     if contents_list compare "$sealed" "$sealed.disk" >"$sealed.diff"; then
         n=$(grep -vc '^#' "$sealed" || true)
@@ -277,28 +283,93 @@ report_contents() {
     fi
 }
 
+# Removes only the temporary directory and scratch file this run created.
+cleanup() {
+    if [ -n "${tmp:-}" ]; then
+        rm -rf -- "$tmp"
+    fi
+    if [ -n "${part:-}" ]; then
+        rm -f -- "$part"
+    fi
+}
+
+# Moves SRC to DST without overwriting an existing DST, returning 2 if DST
+# already exists. Hard-link + unlink is atomic on POSIX filesystems, refuses
+# an existing file, symlink or directory alike, and reports collision unlike
+# mv -n (which can exit 0 on collision). When link() fails with anything other
+# than EEXIST (for example on a network mount or filesystem without hard
+# links), falls back to claiming DST with O_WRONLY|O_CREAT|O_EXCL and renaming
+# SRC over that empty file.
+publish_part() {
+    perl -e '
+        use strict;
+        use warnings;
+        use Errno qw(EEXIST);
+        use Fcntl qw(O_WRONLY O_CREAT O_EXCL);
+        my ($src, $dst) = @ARGV;
+        if (link($src, $dst)) {
+            unlink($src) or die "seal: could not remove $src: $!\n";
+            exit 0;
+        }
+        exit 2 if $! == EEXIST;
+        my $fh;
+        if (!sysopen($fh, $dst, O_WRONLY | O_CREAT | O_EXCL, 0600)) {
+            exit 2 if $! == EEXIST;
+            die "seal: could not move $src to $dst: $!\n";
+        }
+        close($fh);
+        if (!rename($src, $dst)) {
+            my $err = $!;
+            unlink($dst);
+            $! = $err;
+            die "seal: could not move $src to $dst: $err\n";
+        }
+        exit 0;
+    ' -- "$1" "$2"
+}
+
 # MODE is check (decrypt it again), remove (check, then delete PATH) or
 # public (no secret key; PATH is never deleted).
 seal() {
-    local path="$1" mode="$2" abs parent base out fifo hash_in hash_back hash_out rargs rflag rvalue
-    path="${path%/}"
+    local path="$1" mode="$2" abs parent base out fifo hash_in hash_back hash_out rargs rflag rvalue rc
+    while [ "$path" != / ] && [ "${path%/}" != "$path" ]; do
+        path="${path%/}"
+    done
     # A link would be sealed as a link and rm would drop only the link,
     # leaving the plaintext it points to.
     [ ! -L "$path" ] || die "$path is a symlink; seal what it points to"
     [ -e "$path" ] || die "no file or folder $path"
     # Absolute and resolved, so "." or ".." names the folder itself and the
-    # sealed file lands beside it, not inside the tree being read.
+    # sealed file lands beside it, not inside the tree being read. The trailing
+    # "x" keeps $(...) from dropping newlines at the end of a name.
     if [ -d "$path" ]; then
-        abs=$(cd -- "$path" && pwd -P)
+        abs=$(CDPATH='' cd -- "$path" && pwd -P && printf x)
+        abs=${abs%x}
+        abs=${abs%"$nl"}
+        parent="${abs%/*}"
+        parent="${parent:-/}"
+        base="${abs##*/}"
     else
-        abs="$(cd -- "$(dirname -- "$path")" && pwd -P)/$(basename -- "$path")"
+        case "$path" in
+            */*)
+                parent="${path%/*}"
+                parent="${parent:-/}"
+                base="${path##*/}"
+                ;;
+            *)
+                parent=.
+                base="$path"
+                ;;
+        esac
+        parent=$(CDPATH='' cd -- "$parent" && pwd -P && printf x)
+        parent=${parent%x}
+        parent=${parent%"$nl"}
+        abs="${parent%/}/$base"
     fi
-    parent="${abs%/*}"
-    parent="${parent:-/}"
-    base="${abs##*/}"
     [ -n "$base" ] || die "will not seal /"
-    out="$parent/$base.tar.age"
-    [ ! -e "$out" ] || die "$out already exists"
+    [ "$base" != "$list_member" ] || die "$list_member is the name seal.sh keeps its contents list under"
+    out="${parent%/}/$base.tar.age"
+    [ ! -e "$out" ] && [ ! -L "$out" ] || die "$out already exists"
     if [ "$mode" = public ]; then
         rargs=$(pinned_recipient)
     else
@@ -310,15 +381,18 @@ seal() {
 
     # Globals, not locals: the EXIT trap runs after this function has
     # returned, and an interrupted run must not leave a half-written file.
+    # mktemp gives each run its own scratch file, so a pre-existing "$out.part"
+    # or another run's scratch file is never overwritten or removed.
+    tmp=""
+    part=""
+    trap cleanup EXIT
     tmp=$(mktemp -d)
-    part="$out.part"
-    trap 'rm -rf "$tmp" "$part"' EXIT
+    part=$(mktemp "$out.part.XXXXXX")
     # One tar stream, hashed on its way into age: a second tar of the same
     # folder is not promised to come out byte for byte the same. "./" keeps a
     # name that starts with "-" from being read as an option.
     fifo="$tmp/tar"
     mkfifo "$fifo"
-    [ "$base" != "$list_member" ] || die "$list_member is the name seal.sh keeps its contents list under"
     contents_list list "$parent" "$base" hash >"$tmp/$list_member" ||
         die "could not list $abs; it is untouched"
     hash_stream <"$fifo" >"$tmp/in" &
@@ -341,7 +415,14 @@ seal() {
         [ "$hash_in" = "$hash_back" ] ||
             die "the sealed copy did not decrypt to what went in; $abs is untouched"
     fi
-    mv "$part" "$out"
+    rc=0
+    publish_part "$part" "$out" || rc=$?
+    if [ "$rc" -eq 2 ]; then
+        die "$out already exists"
+    elif [ "$rc" -ne 0 ]; then
+        exit "$rc"
+    fi
+    part=""
     path="$abs"
     if [ "$mode" = public ]; then
         # Not opened yet: the tar hash is what a later --open must reproduce.

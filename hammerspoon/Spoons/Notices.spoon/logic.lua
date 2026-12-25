@@ -174,7 +174,7 @@ function M.morning_card(text, mtime, now, shown)
    for raw in text:gmatch("[^\r\n]+") do
       -- A new name: Lua 5.5 makes a loop variable read-only.
       local line = raw:gsub("^%s+", ""):gsub("%s+$", "")
-      if line ~= "" then lines[#lines + 1] = line end
+      if line ~= "" then lines[#lines + 1] = M.is_private(line) and M.PRIVATE_NOTE or line end
       if #lines == 4 then break end
    end
    if #lines == 0 then return nil end

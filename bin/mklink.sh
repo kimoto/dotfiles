@@ -9,31 +9,42 @@ fi
 BASE_DIR=$(cd "$(dirname "$(readlink -f "$0")")/.."; pwd)
 
 cd "$HOME"
-ln -nsf "$BASE_DIR/bin/" ./bin
-# ~/.config must be the repo's config/, not a real directory: macOS CI runners
-# ship a real one, so an existing directory is moved aside first.
-if [ -d "$HOME/.config" ] && [ ! -L "$HOME/.config" ]; then
-    backup_path="$HOME/.config.bak.$(date +%Y%m%d%H%M%S)"
-    mv "$HOME/.config" "$backup_path"
-fi
-ln -nsf "$BASE_DIR/config" ./.config
-ln -nsf "$BASE_DIR/hammerspoon" ./.hammerspoon
-ln -nsf "$BASE_DIR/mysqlsh" ./.mysqlsh
-ln -nsf "$BASE_DIR/.vim" ./.vim
 
-ln -sf "$BASE_DIR/.inputrc" ./
-ln -sf "$BASE_DIR/.editrc" ./
-ln -sf "$BASE_DIR/.bashrc" ./
-ln -sf "$BASE_DIR/.gdbinit" ./
-ln -sf "$BASE_DIR/.gitconfig" ./
-ln -sf "$BASE_DIR/.gitconfig.default_user" ./
-ln -sf "$BASE_DIR/.gitignore" ./
-ln -sf "$BASE_DIR/.gitmessage" ./
-ln -sf "$BASE_DIR/.tmux.conf" ./
-ln -sf "$BASE_DIR/.zshrc" ./
-ln -sf "$BASE_DIR/.irbrc" ./
-ln -sf "$BASE_DIR/.vimrc" ./
-ln -sf "$BASE_DIR/.aerospace.toml" ./
+# A second run replaces only links. Keep earlier backups even if two
+# installations happen in the same second.
+link_home() {
+    if [ ! -L "$2" ] && [ -e "$2" ]; then
+        backup="$HOME/${2#./}.bak.$(date +%Y%m%d%H%M%S)"
+        candidate=$backup
+        n=0
+        while [ -e "$candidate" ] || [ -L "$candidate" ]; do
+            n=$((n + 1))
+            candidate="$backup.$n"
+        done
+        mv "$2" "$candidate"
+        printf 'Backed up %s to %s\n' "$2" "$candidate"
+    fi
+    ln -nsf "$1" "$2"
+}
+
+link_home "$BASE_DIR/bin/" ./bin
+link_home "$BASE_DIR/config" ./.config
+link_home "$BASE_DIR/hammerspoon" ./.hammerspoon
+link_home "$BASE_DIR/mysqlsh" ./.mysqlsh
+link_home "$BASE_DIR/.vim" ./.vim
+link_home "$BASE_DIR/.inputrc" ./.inputrc
+link_home "$BASE_DIR/.editrc" ./.editrc
+link_home "$BASE_DIR/.bashrc" ./.bashrc
+link_home "$BASE_DIR/.gdbinit" ./.gdbinit
+link_home "$BASE_DIR/.gitconfig" ./.gitconfig
+link_home "$BASE_DIR/.gitconfig.default_user" ./.gitconfig.default_user
+link_home "$BASE_DIR/.gitignore" ./.gitignore
+link_home "$BASE_DIR/.gitmessage" ./.gitmessage
+link_home "$BASE_DIR/.tmux.conf" ./.tmux.conf
+link_home "$BASE_DIR/.zshrc" ./.zshrc
+link_home "$BASE_DIR/.irbrc" ./.irbrc
+link_home "$BASE_DIR/.vimrc" ./.vimrc
+link_home "$BASE_DIR/.aerospace.toml" ./.aerospace.toml
 
 # Codex keeps machine-specific settings and runtime state in ~/.codex.
 # Preserve existing configs; only a missing config gets our shared defaults.
@@ -57,11 +68,11 @@ fi
 # ~/.claude itself is never linked: it also holds runtime state (transcripts,
 # sessions, plugin caches).
 mkdir -p ./.claude/rules
-ln -nsf "$BASE_DIR/claudecode/rules" ./.claude/rules/dotfiles
+link_home "$BASE_DIR/claudecode/rules" ./.claude/rules/dotfiles
 # rules-workstation describes what mklink itself sets up (.zshrc aliases,
 # noclobber), so it is linked only here; a container never ran mklink and would
 # pay for it in every session while every line of it is false there.
-ln -nsf "$BASE_DIR/claudecode/rules-workstation" ./.claude/rules/dotfiles-workstation
+link_home "$BASE_DIR/claudecode/rules-workstation" ./.claude/rules/dotfiles-workstation
 
 # claudecode/rules-cloud describes what a container lacks, so every line of it
 # is false on the machine this script is setting up. bin/link_claude_dir.sh
