@@ -1,7 +1,7 @@
 #!/bin/sh
 # Register (default) or remove (--uninstall) the review gate
-# (claude_review_gate.sh) in ~/.claude/settings.json: before a push and before
-# a PR is created. How the merge stays safe: bin/claude_settings_lib.sh.
+# (claude_review_gate.sh) in ~/.claude/settings.json: before a PR is created.
+# How the merge stays safe: bin/claude_settings_lib.sh.
 # rmworld.sh runs --uninstall.
 set -eu
 
