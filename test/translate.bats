@@ -1135,6 +1135,7 @@ keys = {}
 sys.modules["keyring"] = types.SimpleNamespace(
     set_password=lambda service, account, key: keys.update({(service, account): key}),
     get_password=lambda service, account: keys.get((service, account)))
+import shutil, subprocess, tempfile
 with patch.object(sys, "platform", "win32"):
     import translate_os
 import translate
@@ -1156,6 +1157,7 @@ PY
 import sys
 from pathlib import Path
 from unittest.mock import patch
+import shutil, subprocess, tempfile
 with patch.object(sys, "platform", "win32"):
     import translate_os as desktop
 

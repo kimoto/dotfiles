@@ -268,7 +268,7 @@ def api_key(provider: str, sign_in_hint: bool = False) -> str:
         return key
     # The command, not just the place: -w with no value asks for the key, so
     # it never lands in argv or the shell history.
-    fail(f"API キーが未設定です。右上の歯車から入れるか、ターミナルで次を実行してキーを貼ってください。\n\n"
+    fail("API キーが未設定です。右上の歯車から入れるか、ターミナルで次を実行してキーを貼ってください。\n\n"
          + desktop.key_command(provider)
          + ("\n\nキーを使わないなら、歯車の「ブラウザでサインイン」か、ターミナルで: ant auth login" if sign_in_hint else ""))
 
