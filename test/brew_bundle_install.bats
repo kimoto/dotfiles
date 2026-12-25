@@ -53,6 +53,32 @@ teardown() {
   [ ! -e "$TMP/brew_was_called" ]
 }
 
+@test "on a terminal without brew it fails and says what to run first" {
+  # Past the terminal guard, so it needs a real one.
+  command -v python3 >/dev/null || skip "python3 not installed"
+  bin="$TMP/nobrew"
+  mkdir "$bin"
+  for c in bash dirname readlink; do ln -s "$(command -v "$c")" "$bin/$c"; done
+  # Not pty.spawn, which can wait forever once its own stdin is at its end.
+  # The alarm ends a script that waits for an answer.
+  run python3 -c 'import os, pty, signal, sys
+pid, fd = pty.fork()
+if pid == 0:
+    os.execve(sys.argv[2], sys.argv[2:], dict(os.environ, PATH=sys.argv[1]))
+signal.alarm(10)
+try:
+    while True:
+        out = os.read(fd, 1024)
+        if not out:
+            break
+        os.write(1, out)
+except OSError:  # how Linux reports the terminal closing
+    pass
+sys.exit(os.WEXITSTATUS(os.waitpid(pid, 0)[1]))' "$bin" "$(command -v bash)" "$SCRIPT" </dev/null
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"brew not found"* ]]
+}
+
 @test "--help prints usage without needing a terminal" {
   run "$SCRIPT" --help </dev/null
   [ "$status" -eq 0 ]

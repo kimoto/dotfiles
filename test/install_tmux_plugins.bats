@@ -160,3 +160,27 @@ teardown() {
   [[ "$output" == *"nothing to do"* ]]
   [[ "$output" != *"tmux was called"* ]]
 }
+
+@test "a plugin the lock does not pin is not reported as already at its pin" {
+  # A checkout whose lock pins tpm alone, a home with tpm at that pin, and a
+  # config that also declares a plugin the lock never heard of.
+  checkout="$BATS_TEST_TMPDIR/checkout"
+  home="$BATS_TEST_TMPDIR/home"
+  tpm="$home/.tmux/plugins/tpm"
+  mkdir -p "$checkout/bin" "$tpm" "$BATS_TEST_TMPDIR/stub"
+  cp bin/install_tmux_plugins.sh "$checkout/bin/"
+  # A real Homebrew would put its own tmux ahead of the stub.
+  echo 'load_brew() { :; }' >"$checkout/bin/brew_lib.sh"
+  git init -q "$tpm"
+  git -C "$tpm" -c user.name=t -c user.email=t@example.invalid commit -q --allow-empty -m pin
+  echo "tmux-plugins/tpm master $(git -C "$tpm" rev-parse HEAD)" >"$checkout/tmux-plugins.lock"
+  printf "%s\n" "set -g @tpm_plugins ' " "  tmux-plugins/tpm " "  someone/unpinned " "'" >"$home/.tmux.conf"
+  printf '#!/bin/sh\nexit 1\n' >"$BATS_TEST_TMPDIR/stub/tmux"
+  chmod +x "$BATS_TEST_TMPDIR/stub/tmux"
+
+  run env HOME="$home" PATH="$BATS_TEST_TMPDIR/stub:$PATH" "$checkout/bin/install_tmux_plugins.sh"
+
+  # Only a run that did not call everything pinned gets as far as tmux.
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"CI error: failed to start tmux server"* ]]
+}

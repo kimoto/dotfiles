@@ -475,6 +475,27 @@ feat/x"
   [ "$(decision)" = deny ]
 }
 
+@test "a PR create is asked again once the line it was asked for is on the default branch" {
+  with_remote main
+  pre_bash "gh pr create --fill"
+  [ "$(decision)" = deny ]
+  git -C "$REPO" push -q origin feat/x:main
+  git -C "$REPO" commit -q --allow-empty -m "next piece"
+  pre_bash "gh pr create --fill"
+  [ "$(decision)" = deny ]
+}
+
+@test "a PR create is asked again when the tip it was asked for is gone" {
+  pre_bash "gh pr create --fill"
+  [ "$(decision)" = deny ]
+  # A tip git no longer has, as after a rebase and a gc.
+  for f in "$XDG_STATE_HOME"/claude-review-pr/*; do
+    echo 1111111111111111111111111111111111111111 >"$f"
+  done
+  pre_bash "gh pr create --fill"
+  [ "$(decision)" = deny ]
+}
+
 @test "gh pr create --head names the branch, wherever the session stands" {
   pre_bash "gh pr create --head feat/x --fill" "$TMP"
   [ "$(decision)" = deny ]
@@ -514,6 +535,13 @@ feat/x"
   run "$GATE" mark "$REPO" s1
   [ "$status" -ne 0 ]
   [[ "$output" == *"not on a branch: $REPO"* ]]
+  [ -z "$(ls -A "$XDG_STATE_HOME/claude-review" 2>/dev/null)" ]
+}
+
+@test "a mark in a repo with no working tree fails and records nothing" {
+  git clone -q --bare "$REPO" "$TMP/bare.git"
+  run "$GATE" mark "$TMP/bare.git" s1
+  [ "$status" -ne 0 ]
   [ -z "$(ls -A "$XDG_STATE_HOME/claude-review" 2>/dev/null)" ]
 }
 

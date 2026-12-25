@@ -41,8 +41,9 @@ stripped.
 - `bin/mkworld.sh` and `bin/setup_homebrew.sh` stay self-contained: the macOS
   bootstrap job runs only when a file on its `paths:` list changes, and a
   helper they sourced would sit outside that list.
-- The human-only scripts `AGENTS.md` lists are never run by an agent, so a
-  sweep cannot check a change to them.
+- The human-only scripts `AGENTS.md` lists are never run for real by an
+  agent, so a sweep can check a change to them only as far as their tests, which
+  run them against stubs, reach.
 
 ## Test gaps
 
