@@ -23,3 +23,19 @@ setup() {
   [[ "$output" == *"$REPO/.git/hooks/post-checkout"* ]] || return 1
   [[ "$output" != *"pre-commit.sample"* ]]
 }
+
+@test "a hook that is a link, or sits in a linked hooks directory, fails too" {
+  # Its target may only appear with the branch checked out next.
+  ln -s ../../planted "$REPO/.git/hooks/post-checkout"
+  run "$REPO_ROOT/bin/check_cloned_repo_hooks.sh" "$REPO"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"/post-checkout"* ]] || return 1
+
+  rm "$REPO/.git/hooks/post-checkout"
+  mv "$REPO/.git/hooks" "$REPO/elsewhere"
+  : >"$REPO/elsewhere/post-merge"
+  ln -s ../elsewhere "$REPO/.git/hooks"
+  run "$REPO_ROOT/bin/check_cloned_repo_hooks.sh" "$REPO"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"/post-merge"* ]]
+}

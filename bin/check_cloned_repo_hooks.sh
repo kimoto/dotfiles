@@ -22,7 +22,9 @@ if [ ! -d "$hooks_dir" ]; then
     exit 2
 fi
 
-suspicious=$(find "$hooks_dir" -maxdepth 1 -type f ! -name '*.sample')
+# -H makes find enter a hooks directory that is itself a link, and
+# "not a directory" keeps a linked hook, which git runs like any other.
+suspicious=$(find -H "$hooks_dir" -maxdepth 1 ! -type d ! -name '*.sample')
 
 if [ -n "$suspicious" ]; then
     echo "x Non-sample file(s) in $hooks_dir:"
