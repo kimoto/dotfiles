@@ -38,6 +38,11 @@ ignore rule would apply in every repo on the machine.
   shell tool to such an agent undoes the point.
   ⚠️ In a cloud session a subagent has no Agent tool, so one subagent cannot
   start the reviewers; the main session starts them all.
+  Reading the open web is not
+  an agent here: a subagent is handed bits of the conversation, and only its
+  instructions would stop it sending them on. The `web-reader` skill starts a
+  separate process that is given the question and nothing else
+  (`bin/web_reader.sh`).
 - Hooks — the text a hook injects names the rule it enforces rather than
   restating it, so the wording lives only in `rules/`. A global hook is
   registered twice: by a `bin/install_claude_*.sh` installer on a workstation,
