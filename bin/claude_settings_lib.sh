@@ -83,7 +83,7 @@ settings_open() {
 }
 
 # strip_def <name> <jq test on a command string>: a jq def <name> that drops
-# every entry whose command passes the test, whatever version of the command
+# only hooks whose commands pass the test, whatever version of the command
 # string an older install wrote. Install strips before it adds, so a rerun or
 # an upgrade never leaves two copies.
 strip_def() {
@@ -91,9 +91,11 @@ strip_def() {
   def $1:
     if .hooks == null then .
     else .hooks |= (with_entries(
-        .value |= map(select(
-          ([.hooks[]? | .command? // empty | strings]
-           | any($2)) | not))
+        .value |= map(
+          if (.hooks | type) == \"array\" then
+            .hooks |= map(select(any(.command? // empty | strings; $2) | not))
+            | select(.hooks != [])
+          else . end)
       ) | with_entries(select(.value != [])))
     end;"
 }

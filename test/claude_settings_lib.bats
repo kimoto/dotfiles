@@ -121,3 +121,42 @@ x_hooks() {
   [ "$status" -eq 0 ]
   [ -z "$output" ]
 }
+
+# shared_group_settings: a group where our hook sits beside a foreign one, and
+# an event that holds nothing but our hook.
+shared_group_settings() {
+  cat >"$SETTINGS" <<'JSON'
+{"hooks":{
+  "PreToolUse":[
+    {"matcher":"Bash","hooks":[
+      {"type":"command","command":"x.sh"},
+      {"type":"command","command":"keep.sh","timeout":42}]},
+    {"hooks":[{"type":"command","command":"x.sh"}]}],
+  "SessionStart":[{"hooks":[{"type":"command","command":"x.sh"}]}]
+}}
+JSON
+}
+
+# shared_group_kept [ARG...]: runs the installer twice; the foreign hook keeps
+# its matcher and timeout, emptied groups and events go, a rerun changes nothing.
+shared_group_kept() {
+  "$SCRIPT" "$@"
+  [ "$(jq -c .hooks.PreToolUse "$SETTINGS")" = \
+    '[{"matcher":"Bash","hooks":[{"type":"command","command":"keep.sh","timeout":42}]}]' ]
+  jq -e '.hooks | has("SessionStart") | not' "$SETTINGS"
+  cp "$SETTINGS" "$TMP/first"
+  "$SCRIPT" "$@"
+  cmp "$TMP/first" "$SETTINGS"
+}
+
+@test "install keeps a foreign hook that shares a group with ours" {
+  shared_group_settings
+  shared_group_kept
+  [ "$(x_hooks)" -eq 1 ]
+}
+
+@test "uninstall keeps a foreign hook that shares a group with ours" {
+  shared_group_settings
+  shared_group_kept --uninstall
+  [ "$(x_hooks)" -eq 0 ]
+}
