@@ -1255,13 +1255,14 @@ end
 function obj:doneEarly(fromKey)
    local s = self.s
    if s.shown then hs.alert.show("幕の上では Enter で終われます"); return end
-   if not ((s.deadline and L.can_finish(s.from)) or s.paused) then
+   local finishDeadline = s.deadline and L.can_finish(s.from)
+   if not (finishDeadline or s.paused) then
       hs.alert.show("自分で決めた終わりがありません"); return
    end
    if nudge and fromKey then nudge.fast(NUDGE_DONE) end
    if not fromKey then self:nudgeKey(NUDGE_DONE, DONE_KEY) end
    self:stopFocus("done")
-   if s.deadline then
+   if finishDeadline then
       self:finish()
    else
       local lifts = (s.lifts and s.lifts > 0) and (" 延長" .. s.lifts .. "回") or ""

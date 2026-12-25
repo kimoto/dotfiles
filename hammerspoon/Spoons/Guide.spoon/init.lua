@@ -142,7 +142,7 @@ local function findElement(app, needle)
    root:setTimeout(AX_CALL_SECONDS)
    local win = root:attributeValue("AXFocusedWindow")
    if win then win:setTimeout(AX_CALL_SECONDS) end
-   local queue, seen, n = { win or root }, 0, 1
+   local queue, seen = { win or root }, 0
    if win then queue[2] = root end
    local deadline = hs.timer.secondsSinceEpoch() + AX_SECONDS
    local head = 1
@@ -156,7 +156,7 @@ local function findElement(app, needle)
       end
       for _, child in ipairs(el:attributeValue("AXChildren") or {}) do
          child:setTimeout(AX_CALL_SECONDS)
-         n = n + 1; queue[n] = child
+         queue[#queue + 1] = child
       end
    end
    return nil, "no element showing \"" .. needle .. "\" in " .. app:name()

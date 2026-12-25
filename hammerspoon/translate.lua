@@ -402,7 +402,10 @@ local function startDrag(view, grip)
    end):start()
 end
 
-local function closePopup()
+translateTask = nil
+local runs = 0
+
+local function deletePopup()
    stopDrag()
    if translatePopupEsc then translatePopupEsc:stop() end
    if translatePopup then translatePopup:delete() end
@@ -589,12 +592,23 @@ end
 -- `source` is the text the job ran on, for the tabs; nil (a screen region)
 -- shows none. `at` is the popup being replaced, so a tab or the retry does not
 -- move it to wherever the mouse has gone since.
-local function openPopup(mode, source, at)
-   closePopup()
+local function openPopup(mode, source, at, id)
+   deletePopup()
    popup = { text = "", status = "", kind = "busy", svg = false, ready = false }
    -- Set once this popup's window exists: a message still in flight from the
    -- one it replaced must not write into this one.
    local view
+   local function closePopup()
+      -- A delayed Esc may belong to a replaced window. A screen capture
+      -- can also be running while the previous window is still visible.
+      if translatePopup ~= view then return end
+      if id == runs then
+         runs = runs + 1  -- ignore callbacks already in flight
+         if translateTask and translateTask:isRunning() then translateTask:terminate() end
+         translateTask = nil
+      end
+      deletePopup()
+   end
    local content = hs.webview.usercontent.new("translate"):setCallback(function(msg)
       local body = msg.body
       if not translatePopup or translatePopup ~= view then return end
@@ -704,15 +718,6 @@ local function openPopup(mode, source, at)
    end):start()
 end
 
--- The API round trip takes a second or two, past the 1s a key press should
--- answer in: the popup opens at once with only a spinner, and the words are
--- added as they arrive. A screen selection is the exception: a popup opened
--- first would land in the region being captured, so an alert says the key was
--- heard and the popup waits for the first words. A failure always lands in
--- the popup, so "nothing happened" cannot be mistaken for "still working".
-translateTask = nil
-local runs = 0
-
 -- translate.py --wait, started at the key press: loading the SDK and reading
 -- the key take a few tenths of a second, spent while the copy lands and the
 -- menu is open instead of after. It sends nothing until run() gives it a job;
@@ -755,6 +760,12 @@ local function bestRetry(args, source)
    return retry
 end
 
+-- The API round trip takes a second or two, past the 1s a key press should
+-- answer in: the popup opens at once with only a spinner, and the words are
+-- added as they arrive. A screen selection is the exception: a popup opened
+-- first would land in the region being captured, so an alert says the key was
+-- heard and the popup waits for the first words. A failure always lands in
+-- the popup, so "nothing happened" cannot be mistaken for "still working".
 function run(args, mode, ready, at)
    mode = mode or MODES.translate
    ready = ready or prepare()
@@ -775,7 +786,7 @@ function run(args, mode, ready, at)
       -- A non-number duration keeps the alert up until closeSpecific.
       busy = hs.alert.show("翻訳中…", {}, hs.screen.mainScreen(), true)
    else
-      openPopup(mode, source, at)
+      openPopup(mode, source, at, id)
    end
    local out, err = "", ""
    local streaming = false  -- the popup shows out so far, and takes the rest by appendPopup
@@ -783,11 +794,11 @@ function run(args, mode, ready, at)
       if busy then
          hs.alert.closeSpecific(busy)
          busy = nil
-         openPopup(mode, source, at)
+         openPopup(mode, source, at, id)
       end
    end
    ready.handlers.done = function(code, stdout, stderr)
-      if id ~= runs then  -- replaced by a newer translation
+      if id ~= runs then  -- closed or replaced
          if busy then hs.alert.closeSpecific(busy) end
          return
       end

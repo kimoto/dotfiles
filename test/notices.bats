@@ -18,3 +18,12 @@ setup() {
     [ "$status" -eq 0 ]
     [ "$output" = "ok" ]
 }
+
+@test "morning card masks only the private line" {
+    luajit - <<'LUA'
+local L = dofile("hammerspoon/Spoons/Notices.spoon/logic.lua")
+local now = os.time()
+local card = L.morning_card("first\n Buy a birthday gift \nlast", now, now)
+assert(card == "first\n" .. L.PRIVATE_NOTE .. "\nlast")
+LUA
+}
