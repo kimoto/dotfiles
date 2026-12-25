@@ -1114,7 +1114,7 @@ STUB
 @test "closing a popup stops its translation but replacement and sign-in survive" {
   cd "$REPO_ROOT" || exit 1
   luajit - <<'LUA'
-local root = assert(os.getenv("BATS_TEST_DIRNAME")) .. "/.."
+local root = "."
 dofile(root .. "/test/fixtures/hs_stub.lua")
 hs.configdir = root .. "/hammerspoon"
 dofile(hs.configdir .. "/translate.lua")
