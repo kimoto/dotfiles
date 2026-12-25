@@ -16,9 +16,12 @@ name: pr-checklist
 # The same status fails a PR that changes what agents may do (the paths in
 # bin/check_review_level.sh) unless it is `review: required` with the owner box,
 # so an agent cannot label its own widening `optional` and auto-merge it.
-# That judgement runs under pull_request_target, from the base branch: under
+# A change to the shared AI rules is a question of its own: the body must quote
+# the wording beside its own box (bin/rule_change_ask.sh), because the owner
+# ticks from the title and body.
+# Both judgements run under pull_request_target, from the base branch: under
 # pull_request a PR could edit this file and skip it. Nothing from the PR is
-# checked out or run; only its body and file list are read through the API.
+# checked out or run; only its body, file list and diff are read through the API.
 on:
   pull_request_target:  # zizmor: ignore[dangerous-triggers] -- reads PR data via the API only, runs base code
     types: [opened, edited, synchronize, reopened]
@@ -41,7 +44,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-          sparse-checkout: bin/check_review_level.sh
+          sparse-checkout: |
+            bin/check_review_level.sh
+            bin/rule_change_ask.sh
           sparse-checkout-cone-mode: false
 
       # requireChecklist: false — a checklist is optional; if one is present,
@@ -96,6 +101,15 @@ jobs:
               echo "::error::Mark this PR review: required and add the owner box (docs/routine-prs.md#review-levels)."
               set_status failure "Touches agent permissions, hooks or workflows: needs review: required + owner box"
               exit 0
+            fi
+            # The second pattern is the incomplete list above: the rest may hold a rule.
+            if grep -Eq '^claudecode/rules|^\.github/workflows/ \(more than' "$RUNNER_TEMP/files"; then
+              gh api -H 'Accept: application/vnd.github.diff' "repos/$REPO/pulls/$PR" >"$RUNNER_TEMP/pr.diff"
+              if ! bin/rule_change_ask.sh check "$RUNNER_TEMP/body.md" <"$RUNNER_TEMP/pr.diff"; then
+                echo "::error::The body must quote the rule change beside its own box; the text to paste is above."
+                set_status failure "Changes the shared AI rules: paste the question from this job's log into the body"
+                exit 0
+              fi
             fi
           fi
 

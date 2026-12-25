@@ -60,7 +60,7 @@ go to `optional` or `required` by direction (below).
 
 **`review: required` — the owner reads the diff before it merges**
 
-A `review: required` PR carries one unticked box, `- [ ] Owner read the diff`. In this
+A `review: required` PR carries the unticked box `- [ ] Owner read the diff`. In this
 repo the required `require-checklist` status then stays pending, holding the merge, until the
 owner ticks it; elsewhere, leave auto-merge off. Security is not reviewed in CI; run review-security locally before
 ticking the box.
@@ -79,6 +79,13 @@ each reply to a finding.
 - Security or workflow changes that *loosen*: widen a permission, drop a check,
   unpin, add a network fetch.
 - Anything the routine itself is unsure about.
+
+**A change to the shared AI rules asks its own question.** The owner ticks a box from the title and body, without
+opening the diff, so a PR that touches `claudecode/rules*/` puts the changed wording, who reads it, and the box
+`- [ ] Owner agrees to these rule changes` in the body, right after the first line. Print that part with
+`./bin/rule_change_ask.sh section` and paste it as is; `require-checklist` fails without it. After a push that changes
+the wording, paste it again unticked: a tick covers only the text above it. The level is `review: required`, and
+`Owner read the diff` is added only when the PR also touches something else that needs it.
 
 Telling tighten from loosen is a judgement, not a machine check, so the routine
 states it, and writes `loosens` whenever it is unsure.

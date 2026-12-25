@@ -18,6 +18,7 @@ body_file=${1:?usage: check_review_level.sh BODY_FILE < changed-paths}
 sensitive='^('
 sensitive+='\.github/workflows/'          # CI: what runs with the repo token, and this check itself
 sensitive+='|bin/check_review_level\.sh$' # this list; an edit binds only later PRs, but it still loosens
+sensitive+='|bin/rule_change_ask\.sh$'   # what puts a change to the shared AI rules in front of the owner
 sensitive+='|\.claude/settings\.json$'    # this repo's agent allow-list and hook registration
 sensitive+='|\.claude/hooks/'             # the hooks that settings file registers
 sensitive+='|claudecode/settings[^/]*\.json$' # user-wide agent permissions

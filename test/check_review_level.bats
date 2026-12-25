@@ -32,7 +32,7 @@ optional_body() {
   for f in .github/workflows/ci.yml .claude/settings.json .claude/hooks/worktree-guard.sh \
     claudecode/settings-cloud.json claudecode/agents/review-tests.md codex/config.toml \
     bin/claude_review_gate.sh bin/install_claude_review_gate.sh lefthook.yml .gitconfig.agent \
-    bin/check_review_level.sh; do
+    bin/check_review_level.sh bin/rule_change_ask.sh; do
     run "$SCRIPT" "$BODY" <<<"$f"
     [ "$status" -eq 1 ] || { echo "not held: $f"; false; }
     [[ "$output" == *"    $f"* ]]

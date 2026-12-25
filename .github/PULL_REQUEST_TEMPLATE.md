@@ -5,6 +5,8 @@ Commit subjects must follow Conventional Commits (enforced by lefthook + CI):
   type ∈ {feat, fix, chore, docs, refactor, ci, test, revert}
 -->
 
+<!-- Changes claudecode/rules*/? Paste the output of ./bin/rule_change_ask.sh section here. -->
+
 ## Summary
 
 <!-- Why, not what. -->
