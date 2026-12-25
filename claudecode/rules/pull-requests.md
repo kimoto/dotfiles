@@ -39,6 +39,6 @@ of them answered, by a push or by replies. After the second, push nothing for
 them and reply to none, since each reply buys another review: add what is left,
 from later pushes too, to the repo's open issue `AI review findings left over`
 (open it if absent), one comment per PR with a link per finding. One exception:
-a wrong `must-fix` still holding the gate gets one reply saying why. ⚠️ A
+a wrong `must-fix` still holding the gate gets one reply saying why; if it still holds the gate after that, leave the PR unmerged and hand it to the owner. ⚠️ A
 finding that does break something is not a leftover: leave the PR unmerged,
 tell the owner, and rethink the change.
