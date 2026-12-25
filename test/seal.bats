@@ -135,6 +135,16 @@ teardown() {
   [ -d "$TMP/work/album" ]
 }
 
+@test "a key command that fails when no public key is given stops before anything is sealed" {
+  rm "$SEAL_IDENTITY"
+  export SEAL_IDENTITY_CMD='echo locked'
+  run "$SCRIPT" --remove "$TMP/work/album"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"no public key"* ]] || return 1
+  [ ! -e "$TMP/work/album.tar.age" ]
+  [ -d "$TMP/work/album" ]
+}
+
 @test "the recipients file is used when no public key is given" {
   rm "$SEAL_IDENTITY"
   printf 'age1fromfile\n' >"$TMP/recipients"
