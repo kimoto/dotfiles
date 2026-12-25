@@ -34,9 +34,11 @@ edit does not unpublish. A second model reviews each public write
 **One PR per change, ideally one commit.** Fill the repo's PR template, if it
 has one.
 
-★**Answer AI review findings for two rounds at most** — a round is one push
-for a batch of them. After the second, push nothing for them and reply to none,
-since each reply buys another review: add what is left to the repo's open issue
-`AI review findings left over` (open it if absent), one comment per PR with a
-link per finding. ⚠️ A finding that still breaks something is not a leftover:
-leave the PR unmerged, tell the owner, and rethink the change.
+★**Answer AI review findings for two rounds at most** — a round is one batch
+of them answered, by a push or by replies. After the second, push nothing for
+them and reply to none, since each reply buys another review: add what is left,
+from later pushes too, to the repo's open issue `AI review findings left over`
+(open it if absent), one comment per PR with a link per finding. One exception:
+a wrong `must-fix` still holding the gate gets one reply saying why. ⚠️ A
+finding that does break something is not a leftover: leave the PR unmerged,
+tell the owner, and rethink the change.
