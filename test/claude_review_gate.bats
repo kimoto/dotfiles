@@ -1,8 +1,7 @@
 #!/usr/bin/env bats
 
-# Tests for bin/claude_review_gate.sh: a push carrying unreviewed commits is
-# stopped once for a code review, later pushes that build on it go through, and
-# the first PR create on a branch is stopped once for its text.
+# Tests for bin/claude_review_gate.sh: the first PR create on a branch
+# is stopped once for its text, and a push is never stopped.
 
 setup() {
   REPO_ROOT="$(cd "$BATS_TEST_DIRNAME/.." && pwd -P)"
@@ -26,14 +25,7 @@ setup() {
   git -C "$REPO" config user.email t@example.com
   git -C "$REPO" commit -q --allow-empty -m init
   git -C "$REPO" switch -q -c feat/x
-  big_commit work
-}
-
-# big_commit <msg> [repo]: a commit past the review budget, as new work is.
-big_commit() {
-  seq 1 150 >"${2:-$REPO}/$1.txt"
-  git -C "${2:-$REPO}" add "$1.txt"
-  git -C "${2:-$REPO}" commit -q -m "$1"
+  git -C "$REPO" commit -q --allow-empty -m work
 }
 
 teardown() {
@@ -59,9 +51,6 @@ pre_mcp() {
 decision() { jq -r '.hookSpecificOutput.permissionDecision' <<<"$output" | tr -d '\r'; }
 reason() { jq -r '.hookSpecificOutput.permissionDecisionReason' <<<"$output" | tr -d '\r'; }
 
-# The next push on the branch is judged afresh, as if never stopped.
-forget_stops() { rm -rf "$XDG_STATE_HOME/claude-review-pushed"; }
-
 with_remote() {
   git init -q --bare "$TMP/remote.git"
   git -C "$REPO" remote add origin "$TMP/remote.git"
@@ -74,22 +63,63 @@ with_remote() {
   [ -z "$output" ]
   pre_bash "grep -n 'gh pr create' notes.md"
   [ -z "$output" ]
-  pre_bash "echo 'git push'"
+}
+
+@test "a push of any size passes silently, on a branch and straight to main" {
+  seq 1 500 >"$REPO/big.txt"
+  git -C "$REPO" add big.txt
+  git -C "$REPO" commit -q -m big
+  pre_bash "git push -u origin feat/x"
+  [ "$status" -eq 0 ]
+  [ -z "$output" ]
+  git -C "$REPO" switch -q main
+  git -C "$REPO" merge -q feat/x
+  pre_bash "git push origin main # then gh pr create"
+  [ "$status" -eq 0 ]
   [ -z "$output" ]
 }
 
-@test "a first push of unreviewed commits is denied with the review to run" {
-  pre_bash "git push -u origin feat/x"
-  [ "$status" -eq 0 ]
+@test "a PR create on the same line as a push is asked about" {
+  pre_bash "git push -u origin feat/x && gh pr create --fill"
   [ "$(decision)" = deny ]
-  r="$(reason)"
-  [[ "$r" == *"publishes 150 changed lines on feat/x"* ]]
-  [[ "$r" == *"over the 100-line budget"* ]]
-  [[ "$r" == *"the review-branch skill ($SKILL)"* ]]
-  [[ "$r" == *"\`$GATE mark $REPO s1\`"* ]]
-  [[ "$r" == *"push again"* ]]
-  # Docs still get the correctness reviewer, so they are no reason to skip.
-  [[ "$r" == *"need no review (a revert)"* ]]
+  [[ "$(reason)" == *"title and body"* ]]
+}
+
+@test "a PR create typed through the PowerShell tool is asked about" {
+  TOOL=PowerShell pre_bash "gh pr create --fill"
+  [ "$(decision)" = deny ]
+}
+
+@test "a PR create in a here-document is text, and one after it still counts" {
+  pre_bash "cat >steps.md <<'MD'
+gh pr create --fill
+MD"
+  [ "$status" -eq 0 ]
+  [ -z "$output" ]
+  pre_bash "cat >steps.md <<'MD'
+text
+MD
+gh pr create --fill"
+  [ "$(decision)" = deny ]
+}
+
+@test "an ask older than a month is forgotten at the next one" {
+  mkdir -p "$XDG_STATE_HOME/claude-review-pr"
+  touch -t 202001010000 "$XDG_STATE_HOME/claude-review-pr/old@1"
+  touch "$XDG_STATE_HOME/claude-review-pr/recent@1"
+  perl -e 'utime time - 5 * 86400, time - 5 * 86400, $ARGV[0]' "$XDG_STATE_HOME/claude-review-pr/recent@1"
+  pre_bash "gh pr create --fill"
+  [ "$(decision)" = deny ]
+  [ ! -e "$XDG_STATE_HOME/claude-review-pr/old@1" ]
+  [ -e "$XDG_STATE_HOME/claude-review-pr/recent@1" ]
+}
+
+@test "a jq that ends its lines with CR LF, as jq.exe does, still gets a PR create denied" {
+  mkdir "$TMP/shim"
+  printf '#!/bin/sh\n"%s" "$@" | awk '"'"'{ printf "%%s\\r\\n", $0 }'"'"'\n' "$(command -v jq)" >"$TMP/shim/jq"
+  chmod +x "$TMP/shim/jq"
+  PATH="$TMP/shim:$PATH" pre_bash "gh pr create --fill"
+  [ "$(decision)" = deny ]
 }
 
 @test "the review-branch skill names every reviewer, and each exists as pinned" {
@@ -159,286 +189,11 @@ with_remote() {
   done
 }
 
-@test "a push typed through the PowerShell tool is stopped, in each spelling PowerShell runs" {
-  for c in "git push -u origin feat/x" "git.exe push -u origin feat/x" '& "git" push -u origin feat/x' \
-    "& 'C:\\Program Files\\Git\\cmd\\git.exe' push -u origin feat/x" 'g`it push -u origin feat/x' \
-    "GIT.EXE push -u origin feat/x" 'git pu`sh -u origin feat/x' "Git push -u origin feat/x" \
-    '& C:\Progra~1\Git\cmd\git.exe push -u origin feat/x'; do
-    XDG_STATE_HOME="$TMP/state-$RANDOM" TOOL=PowerShell pre_bash "$c"
-    [ "$status" -eq 0 ]
-    [ "$(decision)" = deny ] || { echo "passed: $c"; false; }
-  done
-}
-
-@test "git.exe typed in Bash is git too" {
-  pre_bash "git.exe push -u origin feat/x"
-  [ "$(decision)" = deny ]
-}
-
-@test "Set-Location before a PowerShell push moves the gate as cd does" {
-  mkdir "$TMP/elsewhere"
-  for c in "Set-Location $REPO" "Set-Location -Path $REPO" "sl -LiteralPath:$REPO" "Set-Location -L $REPO" \
-    "cd -Path $REPO" "Push-Location $REPO" "pushd $REPO"; do
-    XDG_STATE_HOME="$TMP/state-$RANDOM" TOOL=PowerShell \
-      pre_bash "$c; git push -u origin feat/x" "$TMP/elsewhere"
-    [ "$(decision)" = deny ] || { echo "passed: $c"; false; }
-  done
-}
-
-@test "a PowerShell push continued with a backtick names its branch, not the next line" {
-  git -C "$REPO" switch -q main
-  "$GATE" mark "$REPO" s1
-  TOOL=PowerShell pre_bash "git push origin \`
-feat/x"
-  [ "$(decision)" = deny ]
-}
-
-@test "a branch is stopped once; fixups on top and an amended tip go through" {
-  pre_bash "git push"
-  [ "$(decision)" = deny ]
-  pre_bash "git push"
-  [ -z "$output" ]
-  git -C "$REPO" commit -q --allow-empty -m "fixup! work"
-  pre_bash "git push"
-  [ -z "$output" ]
-  git -C "$REPO" commit -q --amend --allow-empty -m "fixup! work, reworded"
-  pre_bash "git push"
-  [ -z "$output" ]
-}
-
-@test "an amended tip still carries its work, so it is stopped again" {
-  pre_bash "git push"
-  [ "$(decision)" = deny ]
-  git -C "$REPO" commit -q --amend -m "work, reworded"
-  pre_bash "git push"
-  [ "$(decision)" = deny ]
-}
-
-@test "one new commit after a reset is not taken for an amend" {
-  pre_bash "git push"
-  [ "$(decision)" = deny ]
-  git -C "$REPO" reset -q --hard main
-  big_commit other
-  pre_bash "git push"
-  [ "$(decision)" = deny ]
-}
-
-@test "once the stopped line is on the default branch, new work there is stopped again" {
-  git -C "$REPO" switch -q main
-  big_commit direct
-  pre_bash "git push origin main"
-  [ "$(decision)" = deny ]
-  with_remote main
-  big_commit next
-  pre_bash "git push origin main"
-  [ "$(decision)" = deny ]
-}
-
-@test "a branch reset away from the stopped line is stopped again" {
-  pre_bash "git push"
-  [ "$(decision)" = deny ]
-  git -C "$REPO" reset -q --hard main
-  big_commit other
-  pre_bash "git push"
-  [ "$(decision)" = deny ]
-}
-
-@test "a direct push to main is stopped the same way" {
-  git -C "$REPO" switch -q main
-  big_commit direct
-  pre_bash "git push origin main"
-  [ "$(decision)" = deny ]
-  [[ "$(reason)" == *"on main"* ]]
-}
-
-@test "a reviewed HEAD, or nothing unpublished, pushes silently" {
-  "$GATE" mark "$REPO" s1
-  pre_bash "git push"
-  [ -z "$output" ]
-  git -C "$REPO" switch -q main
-  with_remote main
-  pre_bash "git push"
-  [ -z "$output" ]
-}
-
-@test "a push let through by a review is a line too: fixes on top go through" {
-  "$GATE" mark "$REPO" s1
-  pre_bash "git push"
-  [ -z "$output" ]
-  git -C "$REPO" commit -q --allow-empty -m "fix CI"
-  pre_bash "git push"
-  [ -z "$output" ]
-}
-
-@test "a line started by a reviewed push ends at a reset, as a stopped one does" {
-  "$GATE" mark "$REPO" s1
-  pre_bash "git push"
-  [ -z "$output" ]
-  git -C "$REPO" reset -q --hard main
-  big_commit other
-  pre_bash "git push"
-  [ "$(decision)" = deny ]
-}
-
-@test "a small change no review has seen fits the budget and pushes silently" {
-  git -C "$REPO" switch -q -c feat/small main
-  seq 1 100 >"$REPO/small.txt"
-  git -C "$REPO" add small.txt
-  git -C "$REPO" commit -q -m small
-  pre_bash "git push"
-  [ -z "$output" ]
-}
-
-@test "small pushes after a review add up, and the one past the budget is stopped" {
-  "$GATE" mark "$REPO" s1
-  with_remote main feat/x
-  for n in 1 2 3; do
-    seq 1 40 >"$REPO/part$n.txt"
-    git -C "$REPO" add "part$n.txt"
-    git -C "$REPO" commit -q -m "part $n"
-    pre_bash "git push"
-    [ "$n" -lt 3 ] || break
-    [ -z "$output" ]
-    git -C "$REPO" push -q origin feat/x
-  done
-  [ "$(decision)" = deny ]
-  [[ "$(reason)" == *"120 changed lines"* ]]
-}
-
-@test "work kept on a branch after it was squash-merged is counted from the last stop" {
-  with_remote feat/x
-  "$GATE" mark "$REPO" s1
-  git -C "$REPO" switch -q main
-  git -C "$REPO" merge -q --squash feat/x
-  git -C "$REPO" commit -q -m "squash of feat/x"
-  git -C "$REPO" push -q origin main
-  git -C "$REPO" switch -q feat/x
-  big_commit after
-  pre_bash "git push"
-  [ "$(decision)" = deny ]
-  pre_bash "git push"
-  [ -z "$output" ]
-  big_commit later
-  pre_bash "git push"
-  [ "$(decision)" = deny ]
-}
-
-@test "lines hidden as binary, in a merge, or in a move still count" {
-  work=$(git -C "$REPO" rev-parse HEAD)
-  "$GATE" mark "$REPO" s1
-  printf '* -diff\n' >"$REPO/.gitattributes"
-  git -C "$REPO" add .gitattributes
-  big_commit hidden
-  pre_bash "git push"
-  [ "$(decision)" = deny ]
-
-  forget_stops
-  git -C "$REPO" reset -q --hard "$work"
-  git -C "$REPO" switch -q main
-  git -C "$REPO" commit -q --allow-empty -m "main moved"
-  git -C "$REPO" switch -q feat/x
-  git -C "$REPO" merge -q --no-commit main
-  seq 1 150 >"$REPO/in-merge.txt"
-  git -C "$REPO" add in-merge.txt
-  git -C "$REPO" commit -q -m merge
-  pre_bash "git push"
-  [ "$(decision)" = deny ]
-
-  forget_stops
-  git -C "$REPO" reset -q --hard "$work"
-  "$GATE" mark "$REPO" s1
-  git -C "$REPO" mv work.txt moved.txt
-  git -C "$REPO" commit -q -m move
-  pre_bash "git push"
-  [ "$(decision)" = deny ]
-}
-
-@test "a jq that ends its lines with CR LF, as jq.exe does, still gets a push denied" {
-  mkdir "$TMP/shim"
-  printf '#!/bin/sh\n"%s" "$@" | awk '"'"'{ printf "%%s\\r\\n", $0 }'"'"'\n' "$(command -v jq)" >"$TMP/shim/jq"
-  chmod +x "$TMP/shim/jq"
-  PATH="$TMP/shim:$PATH" pre_bash "git push -u origin feat/x"
-  [ "$(decision)" = deny ]
-}
-
-@test "a cd to a Windows drive path is followed, in either slash" {
-  command -v cygpath >/dev/null 2>&1 || skip "drive paths exist only under Git Bash"
-  pre_bash "cd '$(cygpath -w "$REPO")' && git push" "$TMP"
-  [ "$(decision)" = deny ]
-}
-
-@test "git -C names the repo, wherever the session stands" {
-  pre_bash "git -C '$REPO' push" "$TMP"
-  [ "$(decision)" = deny ]
-  [[ "$(reason)" == *"\`$GATE mark $REPO s1\`"* ]]
-}
-
 @test "a machine that has linked the skill is pointed at its linked copy" {
   mkdir -p "$HOME/.claude/skills"
   ln -s "$REPO_ROOT/claudecode/skills/review-branch" "$HOME/.claude/skills/review-branch"
-  pre_bash "git push"
+  pre_bash "gh pr create --fill"
   [[ "$(reason)" == *"the review-branch skill ($HOME/.claude/skills/review-branch/SKILL.md)"* ]]
-}
-
-@test "commits after the mark are stopped at the next push, named from the mark" {
-  "$GATE" mark "$REPO" s1
-  marked="$(git -C "$REPO" rev-parse HEAD)"
-  big_commit fix
-  pre_bash "git push"
-  [ "$(decision)" = deny ]
-  r="$(reason)"
-  [[ "$r" == *"150 changed lines on feat/x that no review has seen"* ]]
-  [[ "$r" == *"log -p --diff-merges=remerge $marked..feat/x --not --remotes\`"* ]]
-  [[ "$r" == *"\`$GATE mark $REPO s1\`"* ]]
-  # How widely to look is the agent's call, and the skill says so.
-  grep -q '最終的な差分を通しで' "$SKILL"
-}
-
-@test "after one stop, commits past later marks go through" {
-  "$GATE" mark "$REPO" s1
-  big_commit c1
-  pre_bash "git push"
-  [ "$(decision)" = deny ]
-  for n in 2 3; do
-    "$GATE" mark "$REPO" s1
-    git -C "$REPO" commit -q --allow-empty -m "c$n"
-    pre_bash "git push"
-    [ -z "$output" ]
-  done
-}
-
-@test "a branch name with shell syntax is quoted in the command to paste" {
-  git -C "$REPO" switch -q -c 'x$(id)'
-  pre_bash "git push"
-  [[ "$(reason)" == *'log -p --diff-merges=remerge x\$\(id\) --not --remotes'* ]]
-}
-
-@test "a mark without a session survives a mark made in another repo" {
-  "$GATE" mark "$REPO"
-  git init -q -b main "$TMP/third"
-  git -C "$TMP/third" -c user.name=t -c user.email=t@example.com commit -q --allow-empty -m init
-  (cd "$TMP/third" && "$GATE" mark "$TMP/third" s1)
-  pre_bash "git push"
-  [ -z "$output" ]
-}
-
-@test "a repo path with a quote is quoted in the commands to paste" {
-  q="$TMP/it's"
-  git init -q -b main "$q"
-  seq 1 150 >"$q/f.txt"
-  git -C "$q" add f.txt
-  git -C "$q" -c user.name=t -c user.email=t@example.com commit -q -m init
-  pre_bash "git push" "$q"
-  r="$(reason)"
-  [[ "$r" == *"git -C $(printf '%q' "$q") log -p --diff-merges=remerge main"* ]]
-  [[ "$r" == *"mark $(printf '%q' "$q") s1"* ]]
-}
-
-@test "a mark left behind by a rebase gives a full review again" {
-  "$GATE" mark "$REPO" s1
-  git -C "$REPO" commit -q --amend --allow-empty -m reworded
-  pre_bash "git push"
-  [[ "$(reason)" == *"no review has seen"* ]]
 }
 
 @test "the first gh pr create on a branch is denied once, for its text" {
@@ -513,55 +268,6 @@ feat/x"
   [[ "$(reason)" == *"PR for feature in"* ]]
 }
 
-@test "a branch named like a sibling store keeps its own mark" {
-  git -C "$REPO" switch -q -c pushed
-  "$GATE" mark "$REPO" s1
-  big_commit more
-  pre_bash "git push"
-  [ "$(decision)" = deny ]
-}
-
-@test "a mark of a deleted branch is dropped at the next mark" {
-  "$GATE" mark "$REPO" s1
-  git -C "$REPO" switch -q main
-  git -C "$REPO" branch -q -D feat/x
-  "$GATE" mark "$REPO" s1
-  [[ "$(ls "$XDG_STATE_HOME/claude-review")" == main@* ]]
-  [ "$(ls "$XDG_STATE_HOME/claude-review" | wc -l | tr -d ' ')" = 1 ]
-}
-
-@test "a mark on a detached HEAD fails and records nothing" {
-  git -C "$REPO" switch -q --detach
-  run "$GATE" mark "$REPO" s1
-  [ "$status" -ne 0 ]
-  [[ "$output" == *"not on a branch: $REPO"* ]]
-  [ -z "$(ls -A "$XDG_STATE_HOME/claude-review" 2>/dev/null)" ]
-}
-
-@test "a mark in a repo with no working tree fails and records nothing" {
-  git clone -q --bare "$REPO" "$TMP/bare.git"
-  run "$GATE" mark "$TMP/bare.git" s1
-  [ "$status" -ne 0 ]
-  [ -z "$(ls -A "$XDG_STATE_HOME/claude-review" 2>/dev/null)" ]
-}
-
-@test "a mark on a branch with no commit yet fails and records nothing" {
-  git init -q -b main "$TMP/empty"
-  run "$GATE" mark "$TMP/empty" s1
-  [ "$status" -ne 0 ]
-  [ -z "$(ls -A "$XDG_STATE_HOME/claude-review" 2>/dev/null)" ]
-}
-
-@test "the same branch name in two repos keeps two marks" {
-  git init -q -b main "$TMP/other"
-  git -C "$TMP/other" -c user.name=t -c user.email=t@example.com commit -q --allow-empty -m init
-  git -C "$REPO" switch -q main
-  "$GATE" mark "$REPO" s1
-  "$GATE" mark "$TMP/other" s1
-  pre_bash "git push"
-  [ -z "$output" ]
-}
-
 @test "a PR text check is asked again for a reused branch name elsewhere" {
   pre_bash "gh pr create --fill"
   [ "$(decision)" = deny ]
@@ -569,90 +275,13 @@ feat/x"
   git -C "$TMP/other" -c user.name=t -c user.email=t@example.com commit -q --allow-empty -m init
   pre_bash "gh pr create --fill" "$TMP/other"
   [ "$(decision)" = deny ]
-}
-
-@test "commits pulled in after the mark are not counted" {
-  with_remote feat/x
-  "$GATE" mark "$REPO" s1
-  git clone -q -b feat/x "$TMP/remote.git" "$TMP/peer"
-  git -C "$TMP/peer" -c user.name=p -c user.email=p@example.com commit -q --allow-empty -m theirs
-  git -C "$TMP/peer" push -q origin feat/x
-  git -C "$REPO" pull -q --ff-only origin feat/x
-  pre_bash "git push"
+  # The other repo's ask is its own record, not this one's.
+  pre_bash "gh pr create --fill"
+  [ "$status" -eq 0 ]
   [ -z "$output" ]
 }
 
-@test "a push naming another branch is judged by that branch" {
-  git -C "$REPO" switch -q main
-  "$GATE" mark "$REPO" s1
-  pre_bash "git push origin feat/x"
-  [ "$(decision)" = deny ]
-  [[ "$(reason)" == *"on feat/x"* ]]
-}
-
-@test "a push that carries no commits passes" {
-  pre_bash "git push origin --delete old"
-  [ -z "$output" ]
-  pre_bash "git push --tags"
-  [ -z "$output" ]
-}
-
-@test "cd before the push and an env prefix are followed" {
-  pre_bash "cd '$REPO' && git push" "$TMP"
-  [ "$(decision)" = deny ]
-  forget_stops
-  pre_bash "GIT_TRACE=0 git push"
-  [ "$(decision)" = deny ]
-}
-
-@test "only a cd before the push counts, and ~ is expanded" {
-  pre_bash "git push origin feat/x && cd /tmp"
-  [ "$(decision)" = deny ]
-  forget_stops
-  pre_bash "cd ~/../repo && git push" "$TMP"
-  [ "$(decision)" = deny ]
-  forget_stops
-  pre_bash "(cd /tmp && ls); git push"
-  [ "$(decision)" = deny ]
-}
-
-@test "a relative cd or git -C is taken from where the session stands" {
-  pre_bash "cd repo && git push" "$TMP"
-  [ "$(decision)" = deny ]
-  forget_stops
-  pre_bash "git -C repo push" "$TMP"
-  [ "$(decision)" = deny ]
-}
-
-@test "option values and full ref names do not hide the pushed branch" {
-  git -C "$REPO" switch -q main
-  "$GATE" mark "$REPO" s1
-  pre_bash "git push -o ci.skip origin feat/x"
-  [ "$(decision)" = deny ]
-  [[ "$(reason)" == *"on feat/x"* ]]
-  rm -rf "$XDG_STATE_HOME/claude-review-pushed"
-  pre_bash "git push origin refs/heads/feat/x"
-  [ "$(decision)" = deny ]
-  rm -rf "$XDG_STATE_HOME/claude-review-pushed"
-  pre_bash "git push origin main feat/x"
-  [ "$(decision)" = deny ]
-}
-
-@test "a push that passes still lets a PR create on the same line be asked" {
-  "$GATE" mark "$REPO" s1
-  pre_bash "git push -u origin feat/x && gh pr create --fill"
-  [ "$(decision)" = deny ]
-  [[ "$(reason)" == *"title and body"* ]]
-}
-
-@test "a Stop no longer does anything" {
-  "$GATE" mark "$REPO" s1
-  git -C "$REPO" commit -q --allow-empty -m more
-  run_payload '{"hook_event_name": "Stop", "session_id": "s1", "cwd": "/", "stop_hook_active": false}'
-  [ -z "$output" ]
-}
-
-@test "install registers the gate before push and PR creation only, and uninstall removes it" {
+@test "install registers the gate before PR creation only, and uninstall removes it" {
   jq -n '{hooks: {Stop: [{matcher: "", hooks: [{type: "command",
     command: "[ ! -x \"$HOME/bin/claude_review_gate.sh\" ] || \"$HOME/bin/claude_review_gate.sh\""}]}]}}' \
     >"$TMP/old.json"
@@ -677,186 +306,4 @@ feat/x"
     "$REPO_ROOT/claudecode/settings-cloud.json" >/dev/null
   ! jq -e '.hooks.Stop[]?.hooks[].command | select(contains("claude_review_gate.sh"))' \
     "$REPO_ROOT/claudecode/settings-cloud.json" >/dev/null
-}
-
-@test "the body of a here-document is text, not a command" {
-  pre_bash "cat >steps.md <<'MD'
-git push -u origin feat/x
-gh pr create --fill
-MD"
-  [ -z "$output" ]
-  forget_stops
-  pre_bash "cat <<-EOF >notes.md
-	git push -u origin feat/x
-	EOF"
-  [ -z "$output" ]
-  # Two bodies on one line close in order, and what follows them still counts.
-  forget_stops
-  pre_bash "cat <<A <<\"B\"
-git push
-A
-gh pr create
-B
-git push -u origin feat/x"
-  [ "$(decision)" = deny ]
-  [[ "$(reason)" == *"publishes 150 changed lines on feat/x"* ]]
-}
-
-@test "a push followed by another command on the same line is still judged" {
-  pre_bash "git push; echo done"
-  [ "$(decision)" = deny ]
-  forget_stops
-  pre_bash "git push && gh pr view"
-  [ "$(decision)" = deny ]
-}
-
-@test "text that only looks like a here-document hides nothing after it" {
-  for c in "cat <<END-X >f
-git push origin main
-END-X
-git push -u origin feat/x" "git commit -m \"doc
-use cat <<EOF here
-\"
-git push -u origin feat/x" "echo \$((1<<n))
-git push -u origin feat/x"; do
-    forget_stops
-    pre_bash "$c"
-    [ "$(decision)" = deny ]
-  done
-}
-
-# A comment or an escaped << is not a here-document, so the push after it counts.
-@test "a comment or an escaped << does not open a here-document" {
-  for c in "# see <<EOF
-git push -u origin feat/x
-EOF" "echo hi # cat <<EOF
-git push -u origin feat/x
-EOF" "echo \\<<EOF
-git push -u origin feat/x
-EOF"; do
-    forget_stops
-    pre_bash "$c"
-    [ "$(decision)" = deny ]
-  done
-}
-
-# An escaped backslash is a literal one, so the << after it is a real opener
-# and the body's push is text, not a command.
-@test "an escaped backslash before << still opens a here-document" {
-  forget_stops
-  pre_bash "cat \\\\<<EOF
-git push -u origin feat/x
-EOF"
-  [ -z "$output" ]
-}
-
-@test "a shift is not a here-document, and a closed body is not kept" {
-  forget_stops
-  pre_bash "echo \$(( (1<<n) + 1 ))
-git push -u origin feat/x
-n"
-  [ "$(decision)" = deny ]
-  forget_stops
-  pre_bash "cat <<A <<B
-git push -u origin feat/x
-A
-text"
-  [ -z "$output" ]
-}
-
-# A # inside a quote that runs over several lines is text, so the << after it
-# still opens a here-document, and a << inside such a quote opens none.
-@test "a quote over several lines decides what is a comment and what is a here-document" {
-  forget_stops
-  pre_bash "echo \"a
-b # c\" <<EOF
-git push -u origin feat/x
-EOF"
-  [ -z "$output" ]
-  forget_stops
-  pre_bash "gh issue comment 1 --body \"see
-<<EOF\"
-git push -u origin feat/x
-EOF"
-  [ "$(decision)" = deny ]
-}
-
-# A backslash before a line break joins the two lines with nothing between.
-@test "a push continued over a line break is still a push" {
-  for c in "git \\
-push -u origin feat/x" "git pu\\
-sh -u origin feat/x"; do
-    forget_stops
-    pre_bash "$c"
-    [ "$(decision)" = deny ] || { echo "passed: $c"; false; }
-  done
-  mkdir "$TMP/elsewhere"
-  forget_stops
-  pre_bash "cd $REPO && \\
-  git push -u origin feat/x" "$TMP/elsewhere"
-  [ "$(decision)" = deny ]
-}
-
-# What the shell runs is a push however its words are quoted, and a
-# substitution runs its own command.
-@test "a push spelled with quotes or inside a substitution is still a push" {
-  for c in "git 'push' -u origin feat/x" "g\"it\" push -u origin feat/x" \
-    "echo \"\$(git push -u origin feat/x)\"" "echo \`git push -u origin feat/x\`" \
-    "if true; then git push -u origin feat/x; fi"; do
-    forget_stops
-    pre_bash "$c"
-    [ "$(decision)" = deny ] || { echo "passed: $c"; false; }
-  done
-}
-
-# Text that names a push is not one, wherever its quotes put the blanks.
-@test "a push named only in quoted text is not a push" {
-  for c in "echo 'git push -u origin feat/x'" "git commit -m \"run git push
-later\"" "echo git\\ push"; do
-    forget_stops
-    pre_bash "$c"
-    [ -z "$output" ] || { echo "stopped: $c"; false; }
-  done
-}
-
-# A refspec, a redirect, an arithmetic loop or an expansion around a push does
-# not hide it.
-@test "a push with a redirect, a substituted branch or arithmetic before it is still a push" {
-  for c in 'git push -u origin "$(git branch --show-current)"' "git push 2>&1" "git push >/dev/null" \
-    "for ((i=1; i<=1<<3; i++)); do :; done
-git push -u origin feat/x" 'echo ${x:-"}"} ; git push -u origin feat/x ; echo "a"' "((git push -u origin feat/x) )" \
-    "echo \$((git push -u origin feat/x) )" 'git pu"sh" -u origin feat/x' "git &>/dev/null push"; do
-    forget_stops
-    pre_bash "$c"
-    [ "$(decision)" = deny ] || { echo "passed: $c"; false; }
-  done
-  for c in '$r = @(git push -u origin feat/x)' "echo 'x’; git push -u origin feat/x; echo ’y'" \
-    'git pu`
-sh -u origin feat/x'; do
-    forget_stops
-    TOOL=PowerShell pre_bash "$(printf "$c")"
-    [ "$(decision)" = deny ] || { echo "passed: $c"; false; }
-  done
-}
-
-# Each git push in a command is judged; a subcommand's own push is not one.
-@test "every push in a command is judged, and git stash push is not a push" {
-  with_remote main
-  pre_bash "git push origin feat/x; git push origin main"
-  [ "$(decision)" = deny ]
-  forget_stops
-  pre_bash "git push origin main && git stash push -m x"
-  [ -z "$output" ]
-}
-
-# A push behind a command that runs it, or one the gate cannot read through,
-# is still judged.
-@test "a push behind timeout, sudo, a path or another command is judged" {
-  for c in "timeout 60 git push origin feat/x" "command git push origin feat/x" "env git push origin feat/x" \
-    "time git push origin feat/x" "nohup git push origin feat/x &" "exec git push origin feat/x" \
-    "sudo git push origin feat/x" "/usr/bin/git push origin feat/x" "xargs git push origin feat/x"; do
-    forget_stops
-    pre_bash "$c"
-    [ "$(decision)" = deny ] || { echo "passed: $c"; false; }
-  done
 }

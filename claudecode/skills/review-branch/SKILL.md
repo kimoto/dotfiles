@@ -1,6 +1,6 @@
 ---
 name: review-branch
-description: いま居る repo の commit をレビュアーの agent へ回し、指摘を直す。★「レビューして」「push 前に見て」「この branch 見て」、push を止められた時に使う。⚠️ レビュアーは報告だけ、直すのは呼んだ側。
+description: いま居る repo の commit をレビュアーの agent へ回し、指摘を直す。★「レビューして」「push 前に見て」「この branch 見て」、PR を開く前に止められた時に使う。⚠️ レビュアーは報告だけ、直すのは呼んだ側。
 ---
 
 # branch のレビュー
@@ -14,7 +14,7 @@ description: いま居る repo の commit をレビュアーの agent へ回し�
 
 どこまで・誰に見せるかは呼んだ側が決める。迷ったら広く見る。
 
-- 言われた範囲があればそれ。無ければ、まだ誰も見ていない commit（push を止めた hook が示す）。
+- 言われた範囲があればそれ。無ければ、まだ push していない commit（`git log <branch> --not --remotes`）。
 - `<base>` は、PR があればその PR が向かうブランチ、無ければこれから向ける先（ふつうは既定ブランチ。`git ls-remote --symref origin HEAD` の `refs/heads/<base>`）。`origin/<base>` を先に fetch しておく。⚠️ `main` と決め打ちしない。別のブランチへ向かう PR では、見る範囲が実際の差分とずれる。
 - ★**既定は、最終的な差分を通しで（`<base>...HEAD`）見る。**重複や security の穴は、足した分だけを見ても分からない。誰が見るかは下の節で決める。
 - 前回の指摘を直しただけの小さな commit なら、その分を下の 1 と、その指摘を出した係だけで見てよい。**前回の指摘と、それぞれを直した commit は渡す。却下した理由は渡さない。**
@@ -55,8 +55,7 @@ subagent には Agent tool が無いので、全員を回す subagent を1つ挟
 ## 終わったら
 
 1. 指摘を直して commit する。直さないものは、なぜかを返事に書く。直しても指摘が続いて終わらないなら、それ以上は回さず本人に聞く。
-2. 完了の印を付ける。レビューを求めてきた側（push を止めた hook など）が印を頼んでいたら、そのとおりにする。★止められる前に回したときも、push を止める hook がある機械では、push の前に印を付ける。ただし、見た範囲が、止めた hook が示した範囲（無ければ `git log <branch> --not --remotes`）の commit を全部覆い、1 の直しの commit も見直しが済んでいる時だけ。dotfiles の hook なら `<dotfiles>/bin/claude_review_gate.sh mark <push する checkout のパス>`（`<dotfiles>` は上の 5 と同じく、この skill の base directory を `readlink -f` で解いた3つ上。session は省いてよい）。⚠️ 印は HEAD に付く。dotfiles の hook は、最後の印（または最後に止められて押し通した push）からの変更の行数が予算（hook の `budget`）を超えると、push をもう一度止める。小さな直しは通るが、小分けの push も足し算される。amend や rebase をすると印は HEAD の祖先でなくなり、まだ remote に無い commit 全部が数え直しになる。
-3. push や PR 作成を止められていたなら、もう一度やる。
+2. PR 作成を止められていたなら、もう一度やる。
 
 ## PR の題と本文
 

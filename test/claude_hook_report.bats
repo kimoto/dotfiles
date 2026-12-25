@@ -36,7 +36,7 @@ report() {
 }
 
 @test "a denial is sent with the script, the reason and the session; the token only on stdin" {
-  report review_gate push_unreviewed sess-1
+  report review_gate pr_text sess-1
   [ "$status" -eq 0 ]
   [ -z "$output" ]
   grep -qx 'https://receiver.example/v1/logs' "$SENT.args"
@@ -48,7 +48,7 @@ report() {
     | {(.key): .value.stringValue}] | add' <<<"$body")
   [ "$(jq -r '."event.name"' <<<"$attrs")" = hook_denied ]
   [ "$(jq -r '."hook.script"' <<<"$attrs")" = review_gate ]
-  [ "$(jq -r '."hook.why"' <<<"$attrs")" = push_unreviewed ]
+  [ "$(jq -r '."hook.why"' <<<"$attrs")" = pr_text ]
   [ "$(jq -r '."session.id"' <<<"$attrs")" = sess-1 ]
   [ "$(jq -r '.resourceLogs[0].resource.attributes[0].value.stringValue' <<<"$body")" = claude-hooks ]
 }
@@ -95,16 +95,13 @@ report() {
 @test "the review gate reports its stops by kind" {
   export XDG_STATE_HOME="$TMP/state" HOME="$TMP/home"
   git init -q -b feat/x "$TMP/repo"
-  # Past the gate's line budget, so the push is stopped.
-  seq 1 150 >"$TMP/repo/f.txt"
-  git -C "$TMP/repo" add f.txt
-  git -C "$TMP/repo" -c user.name=t -c user.email=t@example.com commit -q -m init
+  git -C "$TMP/repo" -c user.name=t -c user.email=t@example.com commit -q --allow-empty -m init
   payload=$(jq -cn --arg d "$TMP/repo" '{hook_event_name: "PreToolUse", session_id: "s1", cwd: $d,
-    tool_name: "Bash", tool_input: {command: "git push"}}')
+    tool_name: "Bash", tool_input: {command: "gh pr create --fill"}}')
   run bash -c 'printf "%s" "$1" | "$2"' _ "$payload" "$REPO_ROOT/bin/claude_review_gate.sh"
   [[ "$output" == *deny* ]]
   for _ in 1 2 3 4 5 6 7 8 9 10; do [ -e "$SENT.args" ] && break; sleep 0.1; done
-  grep -q '"push_unreviewed"' "$SENT.args"
+  grep -q '"pr_text"' "$SENT.args"
 }
 
 # The token is written into a curl config line, so a quote, a backslash or a

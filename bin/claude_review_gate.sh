@@ -1,59 +1,27 @@
 #!/bin/bash
-# Claude Code hook that reminds the agent, mechanically, to have its work
-# looked at from other angles before it leaves the machine (registered by
+# Claude Code hook that has a PR's title and body, which no push carries,
+# checked against the rules before the PR is opened (registered by
 # bin/install_claude_review_gate.sh, and by settings-cloud.json in a
 # container). It is optional help for the agent's own judgement; a check that
-# must hold belongs in CI.
+# must hold belongs in CI. Pushes pass: rules/git.md asks the agent to reread
+# its own diff instead.
 #
-#   PreToolUse (git push): a push is denied when the commits since the
-#     branch's last review point change more lines than a budget — on a
-#     feature branch and on a direct push to main alike. The review point is
-#     the later of the last mark and the last stop the agent pushed through,
-#     so a CI fix after either goes out, and a run of small pushes adds up;
-#     what to review and how widely is the agent's call, guided by the skill.
 #   PreToolUse (gh pr create, or a GitHub MCP create_pull_request): the first
-#     create on a branch is denied once so the PR's title and body, which no
-#     push carries, are checked against the rules. A later create whose HEAD
-#     builds on the one asked about goes through; a branch reset or rebased
-#     away, or a name reused once the work reached the default branch, is
-#     asked again.
-#   mark <repo-dir> <session-id>: record that the branch's HEAD is reviewed.
-#
-# Lines are a stand-in for how much a reviewer would have to read, not for
-# risk: a one-line permission change fits the budget. The agent can still mark
-# without reviewing; what the gate rules out is skipping review by not
-# remembering it.
+#     create on a branch is denied once. A later create whose HEAD builds on
+#     the one asked about goes through; a branch reset or rebased away, or a
+#     name reused once the work reached the default branch, is asked again.
 set -uo pipefail
-# repo_key_to's last repo, never taken from the environment.
-repo_sum_of=""
 
-state_dir="${XDG_STATE_HOME:-$HOME/.local/state}/claude-review"
-# Siblings of state_dir, so no branch name can collide with them: the HEAD a
-# push was last stopped for, and the branches whose PR text was asked for.
-pushed_dir="$state_dir-pushed"
-pr_dir="$state_dir-pr"
+# The branches whose PR text was asked for.
+pr_dir="${XDG_STATE_HOME:-$HOME/.local/state}/claude-review-pr"
 
 # One file per repo and branch: two repos each have a main. cksum is POSIX, so
-# a bare container has it where shasum may be missing. The _to forms set REPLY
-# and take a repo's checksum once, as a push asks for the same key thrice.
+# a bare container has it where shasum may be missing. Sets REPLY.
 repo_key_to() {
-  # x: so an empty repo path is a key of its own, not the empty start value.
-  if [ "${repo_sum_of-}" != "x$1" ]; then
-    repo_sum=$(cksum < <(printf '%s' "$1"))
-    repo_sum=${repo_sum%% *} repo_sum_of=x$1
-  fi
-  REPLY="${2//\//%}@$repo_sum"
+  local sum
+  sum=$(cksum < <(printf '%s' "$1"))
+  REPLY="${2//\//%}@${sum%% *}"
 }
-mark_file_to() {
-  repo_key_to "$1" "$2"
-  REPLY="$state_dir/$REPLY"
-}
-mark_file() { mark_file_to "$1" "$2" && printf '%s' "$REPLY"; }
-
-# The path this hook ran from, quoted for the agent to paste: a container has
-# the repo's bin/, not ~/bin. Only built where an instruction needs it, since
-# every Bash call runs this script.
-gate_cmd() { printf '%q' "$(cd "$(dirname "$0")" && pwd -P)/$(basename "$0")"; }
 
 # default_ref <dir>: the remote's default branch, or nothing when the clone
 # does not know it.
@@ -77,40 +45,16 @@ builds_on() {
   [ -n "$a" ] && [ "$a" = "$b" ]
 }
 
-if [ "${1:-}" = mark ]; then
-  dir=${2:?usage: claude_review_gate.sh mark <repo-dir> <session-id>}
-  session=${3:-}
-  branch=$(git -C "$dir" symbolic-ref --short -q HEAD) || { echo "not on a branch: $dir" >&2; exit 1; }
-  sha=$(git -C "$dir" rev-parse HEAD) || exit 1
-  dir=$(git -C "$dir" rev-parse --show-toplevel) || exit 1
-  mkdir -p "$state_dir"
-  # Marks of branches that are gone, and stops nobody will hit again, would
-  # otherwise pile up forever.
-  for f in "$state_dir"/*; do
-    [ -f "$f" ] || continue
-    read -r _ _ fdir <"$f"
-    name=$(basename "$f")
-    git -C "$fdir" rev-parse -q --verify "refs/heads/$(printf '%s' "${name%@*}" | tr '%' '/')" >/dev/null 2>&1 \
-      || rm -f "$f"
-  done
-  find "$pushed_dir" "$pr_dir" -type f -mtime +30 -delete 2>/dev/null
-  # "-" holds the field when there is no session: read collapses an empty one,
-  # and the dir would land in the wrong field.
-  printf '%s %s %s\n' "$sha" "${session:--}" "$dir" >"$(mark_file "$dir" "$branch")"
-  exit 0
-fi
-
 command -v jq >/dev/null 2>&1 || exit 0
 payload=$(cat)
 
-# Every Bash call passes through here; leave fast unless it can be a push or a
-# PR create.
+# Every Bash call passes through here; leave fast unless it can be a PR create.
 # shellcheck source=bin/claude_shell_cmd.sh
 . "${0%/*}/claude_shell_cmd.sh" || exit 1
 shell_cmd_squeeze "$payload"
 shopt -s nocasematch
 case "$REPLY" in
-  *create_pull_request* | *push* | *pr*create*) ;;
+  *create_pull_request* | *pr*create*) ;;
   *) exit 0 ;;
 esac
 shopt -u nocasematch
@@ -143,9 +87,8 @@ deny() {
   exit 0
 }
 
-# Who reviews and what they are handed live in the review-branch skill, which a
-# person can also call by hand; the hook only names the range. A machine that
-# pulled but has not re-linked reads the repo's copy.
+# What to check lives in the review-branch skill, which a person can also call
+# by hand. A machine that pulled but has not re-linked reads the repo's copy.
 skill_ref() {
   local f="$HOME/.claude/skills/review-branch/SKILL.md"
   [ -f "$f" ] || f="$(cd -P "$(dirname "$0")" && cd .. && pwd)/claudecode/skills/review-branch/SKILL.md"
@@ -157,81 +100,6 @@ cmd=${cmd//$'\x1f'/$'\n'}
 shell_cmd_read_to "$tool" "$cmd"
 cmd=$REPLY
 starts='(^|[;&|(]|&&|\|\|)[[:space:]]*([A-Za-z_][A-Za-z0-9_]*=[^[:space:]]*[[:space:]]+)*'
-
-# Lines a push may carry past the last review before it is stopped again. A
-# CI fix fits; a new piece of work does not. 50 would have stopped a third of
-# recent PRs a second time.
-budget=100
-
-# Deny the push when the commits since the branch's last review point carry
-# more than the budget. The review point is the later of the mark and the tip
-# a stop was last pushed through; one that is no longer under HEAD (a reset, a
-# rebase) does not count. Returns when it may go.
-judge_branch() {
-  local dir=$1 branch=$2 now pushed sha="" stop="" base="" def range shown lines c
-  local -a not=()
-  now=$(git -C "$dir" rev-parse -q --verify "refs/heads/$branch") || return 0
-  repo_key_to "$dir" "$branch"
-  pushed="$pushed_dir/$REPLY"
-  mark_file_to "$dir" "$branch"
-  [ -f "$REPLY" ] && read -r sha _ _ <"$REPLY"
-  stop=$(cat "$pushed" 2>/dev/null)
-  for c in "$sha" "$stop"; do
-    { [ -n "$c" ] && git -C "$dir" merge-base --is-ancestor "$c" "$now" 2>/dev/null; } || continue
-    if [ -z "$base" ] || git -C "$dir" merge-base --is-ancestor "$base" "$c" 2>/dev/null; then base=$c; fi
-  done
-
-  # Counted from the review point, less what came in through the default
-  # branch. With no review point, or on the default branch itself, where a
-  # pull brings in work already pushed, only what no remote has counts.
-  def=$(default_ref "$dir")
-  range=$now shown=$branch not=(--remotes)
-  if [ -n "$base" ]; then
-    range="$base..$now" shown="$base..$branch"
-    if [ -n "$def" ] && [ "refs/remotes/origin/$branch" != "$def" ]; then not=("$def"); fi
-  fi
-  # A merge counts what it adds beyond its parents (remerge, git 2.36+; an
-  # older git counts merges as nothing rather than letting the push go
-  # uncounted). A file numstat cannot count (binary, or marked -diff by an
-  # attributes file) is over the budget by itself. --no-renames: a file moved
-  # into place counts whole. With no review point, a first push to an empty
-  # remote reads no further than --max-count.
-  local -a cap=()
-  [ -n "$base" ] || cap=(--max-count=200)
-  lines=$({ git -C "$dir" log --diff-merges=remerge --no-renames --numstat --format= ${cap[@]+"${cap[@]}"} \
-    "$range" --not ${not[@]+"${not[@]}"} 2>/dev/null ||
-    git -C "$dir" log --no-merges --no-renames --numstat --format= ${cap[@]+"${cap[@]}"} \
-      "$range" --not ${not[@]+"${not[@]}"} 2>/dev/null; } |
-    awk -v over="$budget" '$1 ~ /^[0-9]+$/ { n += $1 + $2 } $1 == "-" { n += over + 1 } END { print n + 0 }') ||
-    return 0
-  [ "$lines" -gt "$budget" ] || return 0
-  [ "${#not[@]}" -eq 0 ] || shown="$shown --not ${not[*]}"
-  mkdir -p "$pushed_dir" && printf '%s\n' "$now" >"$pushed"
-  # %q: the agent pastes these commands; a fork can name a branch with shell
-  # syntax, and a checkout path can hold a quote.
-  deny "This push publishes $lines changed lines on $branch that no review has seen, over the $budget-line budget (\`git -C $(printf '%q' "$dir") log -p --diff-merges=remerge $(printf '%q' "${shown%% *}")${shown#"${shown%% *}"}\`). Review them before they leave this machine, as $(skill_ref) says. Then run \`$(gate_cmd) mark $(printf '%q' "$dir") $session\` and push again. If these commits need no review (a revert), say why and push again." push_unreviewed
-}
-
-# Every git push in the command, each where it runs, as git_subs_to reads it,
-# one it is unsure of too. Each branch it sends is judged.
-push_gate() {
-  local dir rest b
-  git_subs_to "$cmd" "$cwd" push
-  [ -z "$GIT_SUBS" ] || while IFS=$'\t' read -r _ dir rest; do
-    dir=$(git -C "$dir" rev-parse --show-toplevel 2>/dev/null) || continue
-    git_push_branches_to "$rest" "$dir"
-    [ -z "$REPLY" ] || while IFS= read -r b; do
-      [ -z "$b" ] || judge_branch "$dir" "$b"
-    done <<<"$REPLY"
-  done <<<"${GIT_SUBS%"$SHELL_CMD_NL"}"
-}
-
-# PowerShell: Claude Code's other shell tool on Windows, where git and gh are
-# typed the same way.
-# A command without the word reads no further: git_subs_to walks every word.
-if [[ "$tool" == Bash || "$tool" == PowerShell ]] && [[ $cmd == *push* ]]; then
-  push_gate
-fi
 
 # Which branch the PR is for: the MCP tool says it; gh takes --head/-H, or
 # else the branch the session's checkout is on. The ask is kept per repo and
@@ -268,4 +136,6 @@ if [ -f "$asked" ]; then
   fi
 fi
 mkdir -p "$pr_dir" && printf '%s\n' "$tip" >"$asked"
+# Asks nobody will build on again would otherwise pile up forever.
+find "$pr_dir" -type f -mtime +30 -delete 2>/dev/null
 deny "Before opening the PR for $head in $dir, check the title and body you are about to use as $(skill_ref) says under PR の題と本文, then create the PR again." pr_text
