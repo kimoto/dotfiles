@@ -44,3 +44,47 @@ teardown() {
   [ "$status" -eq 0 ]
   [ -z "$output" ]
 }
+
+@test "speaks again when the same count comes back after a clean stop" {
+  echo x >new.txt
+  run "$HOOK" <<<'{"session_id":"s1"}'
+  [[ "$output" == *"1 untracked"* ]]
+  run "$HOOK" <<<'{"session_id":"s1"}'
+  [ -z "$output" ]                          # still the same leftovers
+
+  rm new.txt
+  run "$HOOK" <<<'{"session_id":"s1"}'
+  [ "$status" -eq 0 ]
+  [ -z "$output" ]
+  echo y >other.txt
+  run "$HOOK" <<<'{"session_id":"s1"}'
+  [[ "$output" == *"1 untracked"* ]]
+}
+
+@test "counts unpushed commits when the default branch is not main and origin/HEAD is unset" {
+  git -C "$TMP/origin.git" branch -m main trunk
+  git fetch -q --prune
+  git remote set-head origin --delete
+  git commit -q --allow-empty -m "feat: local only"
+  run "$HOOK" <<<'{"session_id":"s1"}'
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"0 uncommitted, 0 untracked, 1 unpushed"* ]]
+}
+
+@test "does not call the whole history unpushed when origin was never fetched" {
+  git update-ref -d refs/remotes/origin/main
+  git remote set-head origin --delete
+  run "$HOOK" <<<'{"session_id":"s1"}'
+  [ "$status" -eq 0 ]
+  [ -z "$output" ]
+}
+
+@test "reports each repo of one session, even when their counts match" {
+  git clone -q "$TMP/origin.git" "$TMP/other"
+  for repo in repo other; do
+    cd "$TMP/$repo"
+    echo x >new.txt
+    run "$HOOK" <<<'{"session_id":"s1"}'
+    [[ "$output" == *"1 untracked"* ]]
+  done
+}
