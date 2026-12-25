@@ -1301,8 +1301,8 @@ local CURTAIN_KEYS = {
 local KEY_TAB = 300
 
 -- A menu row with its key right-aligned, the way macOS shows a shortcut, and under it one small grey line
--- on what a press does (owner 2026-12-13: the menu did not say what its rows do). Hammerspoon cannot
--- attach a global hotkey to a menu row, so the key is drawn as text after a right tab stop.
+-- on what a press does. Hammerspoon cannot attach a global hotkey to a menu row, so the key is drawn
+-- as text after a right tab stop.
 function obj:keyItem(label, key, item, what)
    item = item or {}
    item.tooltip = what
