@@ -23,6 +23,7 @@ tips() {
   cat <<'ROWS'
 yank|copy-output|prefix + Y で、直前のコマンドの出力を丸ごとコピーできます
 yank|extrakto|prefix + y で、画面の単語・パス・URL を選んでコピーできます
+wheel-scroll|output-top|prefix + u で、直前のコマンドの出力の先頭まで一気に戻れます
 ROWS
 }
 
