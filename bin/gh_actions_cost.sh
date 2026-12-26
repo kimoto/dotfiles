@@ -119,6 +119,10 @@ forecast() {
                 "status: \(if $pct >= $warn then "WARN" else "ok" end)"
               ] | join("\n")
           end') || die "could not compute the forecast"
+    # A token that cannot see private repos gets a list without them, not an
+    # error, and zero counted minutes would read as "ok".
+    jq -e 'any(.[]; .isPrivate)' <<<"$repos" >/dev/null ||
+        die "no private repos visible, so nothing could be measured"
     echo "$out"
     case "$out" in *"status: WARN"*) return 1 ;; esac
 }

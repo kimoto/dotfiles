@@ -17,9 +17,13 @@ fi
 
 rc=0
 for bf in "${files[@]}"; do
-    [ -f "$bf" ] || continue
+    if [ ! -f "$bf" ]; then
+        echo "x $bf: no such file"
+        rc=1
+        continue
+    fi
     for kind in tap brew cask; do
-        names=$(grep -E "^$kind \"" "$bf" | sed -E "s/^$kind \"([^\"]+)\".*/\1/" || true)
+        names=$(grep -E "^[[:space:]]*$kind \"" "$bf" | sed -E "s/^[[:space:]]*$kind \"([^\"]+)\".*/\1/" || true)
         [ -z "$names" ] && continue
         if [ "$names" != "$(printf '%s\n' "$names" | LC_ALL=C sort -f)" ]; then
             echo "x $bf: $kind entries are not sorted A-Z"

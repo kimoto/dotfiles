@@ -89,6 +89,45 @@ usage_items() {
     [ "$status" -eq 2 ]
 }
 
+# forecast through a stand-in gh that lists $1 as the repos and answers the
+# billing call with the usage file.
+forecast_with_repo_list() {
+    mkdir -p "$TMP/bin"
+    printf '%s\n' "$1" >"$TMP/listed.json"
+    cat >"$TMP/bin/gh" <<STUB
+#!/bin/bash
+case "\$1 \$2" in
+"repo list") cat "$TMP/listed.json" ;;
+"api /users/someone/settings/billing/usage"*) cat "$TMP/usage.json" ;;
+*) echo "unexpected gh \$*" >&2; exit 1 ;;
+esac
+STUB
+    chmod +x "$TMP/bin/gh"
+    run env -u GH_ACTIONS_COST_USAGE_JSON -u GH_ACTIONS_COST_REPOS_JSON PATH="$TMP/bin:$PATH" \
+        GH_ACTIONS_COST_TODAY=2030-04-03 "$SCRIPT" forecast someone
+}
+
+@test "forecast: a list with a private repo is measured through gh" {
+    usage_items secret-app:01:50 secret-app:02:50
+    forecast_with_repo_list '[{"name":"open-lib","isPrivate":false},{"name":"secret-app","isPrivate":true}]'
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"used 100 of 3000"* ]]
+}
+
+@test "forecast: an empty repo list exits 2 instead of reporting zero minutes as ok" {
+    usage_items secret-app:01:150 secret-app:02:150
+    forecast_with_repo_list '[]'
+    [ "$status" -eq 2 ]
+    [ "$output" = "gh_actions_cost: no private repos visible, so nothing could be measured" ]
+}
+
+@test "forecast: a list of public repos only exits 2, as private ones may be out of sight" {
+    usage_items secret-app:01:150 secret-app:02:150
+    forecast_with_repo_list '[{"name":"open-lib","isPrivate":false}]'
+    [ "$status" -eq 2 ]
+    [ "$output" = "gh_actions_cost: no private repos visible, so nothing could be measured" ]
+}
+
 @test "breakdown: each job is billed rounded up to a whole minute" {
     cat >"$GH_ACTIONS_COST_JOBS_JSON" <<'EOF'
 [

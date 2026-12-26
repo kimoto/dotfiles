@@ -26,6 +26,7 @@ SPOONS='Curtain|hs.loadSpoon("Curtain"):start()
 Notices|hs.loadSpoon("Notices"):start()'
 
 problems=0
+unchecked=0
 reload_needed=0
 
 ask() {
@@ -38,6 +39,8 @@ ask() {
 
 ok() { printf 'OK    %s\n' "$1"; }
 miss() { printf 'MISS  %s\n' "$1"; problems=$((problems + 1)); }
+# Not looked at is neither fine nor missing: it leaves the exit code alone but is never "All good".
+skip() { printf 'SKIP  %s\n' "$1"; unchecked=$((unchecked + 1)); }
 
 app_present() {
   local dir old_ifs="$IFS"
@@ -50,14 +53,19 @@ app_present() {
 }
 
 check_repo() {
-  # No fetch when the checkout is not a git work tree (nothing to compare).
-  git -C "$REPO_DIR" rev-parse --is-inside-work-tree >/dev/null 2>&1 || return 0
+  # A copy that is not a checkout has nothing to compare.
+  [ -e "$REPO_DIR/.git" ] || return 0
+  local err
+  err=$(git -C "$REPO_DIR" rev-parse --is-inside-work-tree 2>&1 >/dev/null) \
+    || { skip "dotfiles: git could not answer, not compared (${err%%$'\n'*})"; return 0; }
   [ -n "${MAC_DOCTOR_PULLED:-}" ] && return 0
   # A person waits on this, so a dead network gives up after ~10 s, never asks for a password.
   GIT_TERMINAL_PROMPT=0 git -C "$REPO_DIR" -c http.lowSpeedLimit=1000 -c http.lowSpeedTime=10 \
-    fetch -q origin 2>/dev/null || { ok "dotfiles: offline, not compared"; return 0; }
+    fetch -q origin 2>/dev/null || { skip "dotfiles: offline, not compared"; return 0; }
   local counts behind ahead
-  counts=$(git -C "$REPO_DIR" rev-list --left-right --count "@{upstream}...HEAD" 2>/dev/null || echo "0 0")
+  # A branch that was never pushed and a detached HEAD both have no upstream.
+  counts=$(git -C "$REPO_DIR" rev-list --left-right --count "@{upstream}...HEAD" 2>/dev/null) \
+    || { skip "dotfiles: no upstream branch, not compared"; return 0; }
   behind=${counts%%[[:space:]]*}
   ahead=${counts##*[[:space:]]}
   if [ "$behind" -gt 0 ] && [ "$ahead" -gt 0 ]; then
@@ -135,9 +143,11 @@ check_hyper
 if [ "$reload_needed" = 1 ]; then
   open -g hammerspoon://reload 2>/dev/null && echo "Hammerspoon reloaded"
 fi
-if [ "$problems" -eq 0 ]; then
-  echo "All good"
-else
+if [ "$problems" -gt 0 ]; then
   echo "$problems item(s) need attention"
   exit 1
+elif [ "$unchecked" -gt 0 ]; then
+  echo "Nothing missing, but $unchecked item(s) not checked"
+else
+  echo "All good"
 fi
