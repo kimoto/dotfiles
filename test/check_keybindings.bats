@@ -278,6 +278,14 @@ teardown() {
   [[ "$output" == *"Shell helpers table names 'temp'"* ]]
 }
 
+@test "fails when the Shell helpers table cannot be found" {
+  sed -i.bak 's/^### Shell helpers/### Shell commands/' "$CHECK_KEYBINDINGS_DOC"
+  run "$SCRIPT"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"no Shell helpers rows found"* ]]
+  [[ "$output" != *"names ''"* ]]
+}
+
 @test "accepts a shell helper defined as an alias" {
   sed -i.bak 's/`g \[query\]`/`alias-helper`/' "$CHECK_KEYBINDINGS_DOC"
   echo "alias alias-helper='true'" >>"$CHECK_KEYBINDINGS_ZSHRC"
@@ -542,6 +550,20 @@ EOF
   run "$SCRIPT"
   [ "$status" -eq 1 ]
   [[ "$output" == *"binds 'ctrl+.'"* ]]
+}
+
+@test "fails when no Hammerspoon remap can be found" {
+  sed -i.bak 's/^remapKey(/bindKey(/' "$CHECK_KEYBINDINGS_HAMMERSPOON_CONFIG"
+  run "$SCRIPT"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"no remapKey calls found"* ]]
+}
+
+@test "fails when the Hammerspoon config is missing" {
+  rm "$CHECK_KEYBINDINGS_HAMMERSPOON_CONFIG"
+  run "$SCRIPT"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"no remapKey calls found"* ]]
 }
 
 @test "a Windows-only Text editing row does not cover a Hammerspoon remap" {

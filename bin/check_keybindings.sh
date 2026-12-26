@@ -225,8 +225,15 @@ aerospace_configured_keys() {
 
 # The remaps hammerspoon/init.lua makes, one canonical key per line:
 # `remapKey({"alt"}, "b", ...)` gives "alt+b".
+# Exits non-zero when none is found: the comparison runs from this side only,
+# so an empty set would agree with any table.
 hammerspoon_configured_keys() {
-  grep -E '^[[:space:]]*remapKey\(' "$HAMMERSPOON_CONFIG" |
+  local calls
+  calls="$(grep -E '^[[:space:]]*remapKey\(' "$HAMMERSPOON_CONFIG")" || {
+    echo "x no remapKey calls found in $HAMMERSPOON_CONFIG" >&2
+    return 1
+  }
+  printf '%s\n' "$calls" |
     sed -E 's/^[[:space:]]*remapKey\(\{([^}]*)\},[[:space:]]*"([^"]+)".*/\1,\2/' |
     tr -d '" ' |
     tr ',' '+' |
@@ -569,10 +576,18 @@ shell_helper_configured_names() {
   ' "$ZSHRC" | sort -u
 }
 
+# Exits non-zero when the table has no rows: the comparison runs from this
+# side only, so an empty set would agree with any .zshrc.
 shell_helper_documented_names() {
+  local names
   # shellcheck disable=SC2016 # sed program, not shell
-  table_cells '^### Shell helpers' '^### ' |
-    sed -E 's/^`([^` ]+).*/\1/' | sort -u
+  names="$(table_cells '^### Shell helpers' '^### ' |
+    sed -E 's/^`([^` ]+).*/\1/' | sort -u)"
+  if [ -z "$names" ]; then
+    echo "x no Shell helpers rows found in $DOC" >&2
+    return 1
+  fi
+  printf '%s\n' "$names"
 }
 
 # The leader keys config/nvim's Lua maps, one "Space+<keys>" per line:
@@ -667,6 +682,9 @@ compare_keys() {
 
 rc=0
 
+# A reader that exits non-zero, with its own message, on a file it cannot read
+# is called from an assignment: a status inside a "$(...)" argument is dropped.
+
 compare_keys "Ghostty" "$(configured_keys)" \
   "KEYBINDINGS.md's Terminal table" "$(documented_keys)" || rc=1
 
@@ -687,26 +705,26 @@ compare_keys ".tmux.conf's root table" "$(tmux_configured_keys root)" \
 
 # One direction only: the rest of that table is macOS built-in, which no
 # config here binds, as its Source line declares.
-compare_config_to_doc "Hammerspoon" "$(hammerspoon_configured_keys)" \
+hammerspoon_keys="$(hammerspoon_configured_keys)" || rc=1
+compare_config_to_doc "Hammerspoon" "$hammerspoon_keys" \
   "KEYBINDINGS.md's Text editing table" "$(text_editing_documented_keys)" || rc=1
 
 compare_keys ".zshrc's bindkey" "$(zsh_configured_keys)" \
   "KEYBINDINGS.md's zsh table" "$(zsh_documented_keys)" \
   "$(printf '%s\n' "${ZSH_BOUND_ELSEWHERE[@]}")" || rc=1
 
-# These two readers exit non-zero, with their own message, on a config they
-# cannot read; a status inside a "$(...)" argument is dropped, so take it from
-# an assignment.
 abbr_words="$(abbr_configured_words)" || rc=1
 compare_keys "abbr.zsh's ABBR_MAP" "$abbr_words" \
   "KEYBINDINGS.md's Abbreviations table" "$(abbr_documented_words)" || rc=1
 
+shell_helpers="$(shell_helper_documented_names)" || rc=1
 while IFS= read -r helper; do
+  [ -n "$helper" ] || continue
   if ! grep -Fxq "$helper" <(shell_helper_configured_names); then
     echo "x KEYBINDINGS.md's Shell helpers table names '$helper' but .zshrc defines no function or alias"
     rc=1
   fi
-done < <(shell_helper_documented_names)
+done <<<"$shell_helpers"
 
 nvim_keys="$(nvim_configured_leader_keys)" || rc=1
 compare_keys "config/nvim's keymaps" "$nvim_keys" \
