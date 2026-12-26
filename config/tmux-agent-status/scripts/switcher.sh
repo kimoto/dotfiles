@@ -1,6 +1,7 @@
 #!/bin/sh
 # The candidate list for the fzf pane switcher (agent-status.tmux binds it),
-# one pane per line as "<session:window.pane>  <window>  <label>".
+# one pane per line as "<session:window.pane>  <window>  <label> <pane_id>".
+# The last field stays valid when tmux renumbers windows while fzf is open.
 #
 # Ranked so the pane that needs you comes first: an agent waiting on you
 # (@agent_state=waiting, set by state.sh), then finished (done), then
@@ -18,5 +19,6 @@ cur="${1:-}"
 tmux list-panes -a -f "#{!=:#{pane_id},$cur}" -F \
   "#{?#{==:#{@agent_state},waiting},2,#{?#{==:#{@agent_state},done},1,0}} #{?@mru,#{@mru},0} \
 #S:#I.#P  #{?#{==:#{@agent_state},waiting},⏳ ,#{?#{==:#{@agent_state},done},✳ ,}}#W  \
-#{?#{||:#{==:#{pane_title},#{host}},#{==:#{pane_title},#{host_short}}},#{b:pane_current_path},#{pane_title}}" |
+#{?#{||:#{==:#{pane_title},#{host}},#{==:#{pane_title},#{host_short}}},#{b:pane_current_path},#{pane_title}} \
+#{pane_id}" |
   sort -k1,1rn -k2,2rn | cut -d' ' -f3-
