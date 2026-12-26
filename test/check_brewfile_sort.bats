@@ -46,3 +46,22 @@ teardown() {
   run "$SCRIPT" "$TMP/Brewfile.sections"
   [ "$status" -eq 1 ]
 }
+
+@test "a missing Brewfile fails, and the files after it are still checked" {
+  printf 'brew "charlie"\nbrew "alpha"\n' >"$TMP/Brewfile.bad"
+  run "$SCRIPT" "$TMP/Brewfile.nope"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"Brewfile.nope: no such file"* ]]
+  run "$SCRIPT" "$TMP/Brewfile.nope" "$TMP/Brewfile.bad"
+  [[ "$output" == *"not sorted"* ]]
+}
+
+@test "an indented entry is held to the same order" {
+  printf 'brew "bravo"\n  brew "alpha"\n' >"$TMP/Brewfile.indented"
+  run "$SCRIPT" "$TMP/Brewfile.indented"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"not sorted"* ]]
+  printf 'brew "alpha"\n  brew "bravo"\nbrew "charlie"\n' >"$TMP/Brewfile.indented"
+  run "$SCRIPT" "$TMP/Brewfile.indented"
+  [ "$status" -eq 0 ]
+}
