@@ -27,3 +27,33 @@ teardown() {
     [ "$status" -eq 0 ]
     [ "$output" = "$(printf '2\twindow-focus-right\n0\tclear-search-highlight')" ]
 }
+
+# Without its names the report would print only used rows, and read as "nothing is unused".
+@test "the report fails when the names cannot be read" {
+    printf '%s\tzoom\t2\n' "$(date +%F)" >"$WORK/usage.tsv"
+    for tool in tmux zsh nvim hammerspoon; do
+        USAGE_TSV_DIR="$WORK" run bin/usage_tsv_report.sh "$tool" --conf "$WORK/nope"
+        [ "$status" -eq 1 ]
+        [ "$output" = "usage_tsv_report.sh: no counted names in $WORK/nope" ]
+    done
+}
+
+@test "the report fails when the names source holds no name" {
+    printf '%s\tzoom\t2\n' "$(date +%F)" >"$WORK/usage.tsv"
+    : >"$WORK/empty"
+    for tool in tmux nvim; do
+        USAGE_TSV_DIR="$WORK" run bin/usage_tsv_report.sh "$tool" --conf "$WORK/empty"
+        [ "$status" -eq 1 ]
+        [ "$output" = "usage_tsv_report.sh: no counted names in $WORK/empty" ]
+    done
+}
+
+@test "the zsh report fails when the zsh config cannot be read" {
+    mkdir "$WORK/bin"
+    printf '#!/bin/sh\n' >"$WORK/bin/used.sh"
+    chmod +x "$WORK/bin/used.sh"
+    printf '%s\tused.sh\t2\n' "$(date +%F)" >"$WORK/usage.tsv"
+    USAGE_REPORT_CONFIG="$WORK/nope" USAGE_TSV_DIR="$WORK" run bin/usage_tsv_report.sh zsh --conf "$WORK/bin"
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"no counted names"* ]]
+}

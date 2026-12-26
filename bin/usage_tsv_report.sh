@@ -19,7 +19,8 @@
 # usage hook and hammerspoon/usage_tsv.lua append.
 # Output: "<count>\t<name>" most used first, then "0\t<name>" for each counted
 # name with no use in the window. No file yet exits 1 with a message, so
-# "nothing recorded" is never read as "nothing used".
+# "nothing recorded" is never read as "nothing used". No names to read exits 1
+# too, or a table without its "0" rows would read as "everything is used".
 set -eu
 export LC_ALL=C
 usage="usage: usage_tsv_report.sh tmux|zsh|nvim|hammerspoon [--days N] [--conf FILE]"
@@ -43,25 +44,36 @@ dir=${USAGE_TSV_DIR:-${env_dir:-${XDG_STATE_HOME:-$HOME/.local/state}/$tool-usag
 file=$dir/usage.tsv
 [ -f "$file" ] || { echo "usage_tsv_report.sh: no counts yet ($file)" >&2; exit 1; }
 
+case $tool in
+  tmux) names_from=${conf:-$HOME/.tmux.conf} ;;
+  zsh) names_from=${conf:-$base_dir/bin} ;;
+  *) names_from=${conf:-$dir/names} ;;
+esac
+
 # The names a use could have been counted under, one per line.
 counted() {
   case $tool in
     tmux)
-      grep -oE '@uses " [a-z][a-z0-9-]*"' "${conf:-$HOME/.tmux.conf}" 2>/dev/null | sed 's/^@uses " //; s/"$//' || true
+      grep -oE '@uses " [a-z][a-z0-9-]*"' "$names_from" 2>/dev/null | sed 's/^@uses " //; s/"$//'
       ;;
     zsh)
-      "$base_dir/bin/usage_report.sh" --defined | cut -f2
-      for f in "${conf:-$base_dir/bin}"/*; do
+      # The config's names alone would hide that no script was listed.
+      [ -d "$names_from" ] || return 1
+      defined=$("$base_dir/bin/usage_report.sh" --defined) || return 1
+      printf '%s\n' "$defined" | cut -f2
+      for f in "$names_from"/*; do
         [ -f "$f" ] && [ -x "$f" ] && basename "$f"
       done
       ;;
-    *) cat "${conf:-$dir/names}" 2>/dev/null || true ;;
+    *) cat "$names_from" 2>/dev/null ;;
   esac
 }
+names=$(counted || true)
+[ -n "$names" ] || { echo "usage_tsv_report.sh: no counted names in $names_from" >&2; exit 1; }
 
 # The oldest day kept, as YYYY-MM-DD; BSD date (macOS) and GNU date spell it differently.
 since=$(date -v-"$((days - 1))"d +%F 2>/dev/null || date -d "-$((days - 1)) days" +%F)
-counted | sort -u | awk -F '\t' -v since="$since" '
+printf '%s\n' "$names" | sort -u | awk -F '\t' -v since="$since" '
   # A line a failed write cut short is skipped, not read as a name.
   FILENAME != "-" { if (NF == 3 && $3 ~ /^[0-9]+$/ && $1 >= since) n[$2] += $3; next }
   !($1 in n) { zero[++z] = $1 }
