@@ -56,3 +56,20 @@ sweep() { (cd "$REPO" && MUTATION_RUNNER="$REPO/runner" ./bin/mutation_sweep.sh 
   [ "$status" -eq 0 ]
   [ "${lines[0]}" = "untested bin/lonely.sh" ]
 }
+
+@test "a script whose tests already fail is reported, not counted as killed" {
+  printf '#!/bin/bash\nexit 1\n' >"$REPO/runner"
+  run sweep bin/target.sh
+  [ "$status" -eq 0 ]
+  [ "${lines[0]}" = "red bin/target.sh" ]
+  [ "${lines[1]}" = "== 0 survived, 0 killed ==" ]
+  [ "$(cat "$REPO/bin/target.sh")" = "$ORIG" ]
+}
+
+@test "a script with no failure exit does not run its tests" {
+  printf '#!/bin/bash\ntouch "$(dirname "$0")/ran"\n' >"$REPO/runner"
+  printf '#!/bin/bash\nexit 0\n' >"$REPO/bin/target.sh"
+  run sweep bin/target.sh
+  [ "$output" = "== 0 survived, 0 killed ==" ]
+  [ ! -e "$REPO/ran" ]
+}

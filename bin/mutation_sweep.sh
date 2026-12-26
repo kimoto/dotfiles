@@ -9,7 +9,8 @@
 #   mutation_sweep.sh [SCRIPT...]   default: bin/*.sh .claude/hooks/*.sh ci/*.sh
 # Prints one line per mutant, `survived <file>:<line>  <text>` or
 # `killed <file>:<line>`, then a count. Exit 0 either way: survivors are a
-# list to choose from, not a failure.
+# list to choose from, not a failure. `red <file>` is a script whose tests fail
+# with no mutant in it: every flip would look killed, so none is tried.
 #
 # Which tests cover a script is run_tests.sh's own selection (RUN_TESTS_LIST),
 # the same set pre-commit runs, so a survivor means "the tests you would run
@@ -54,6 +55,12 @@ for f in "$@"; do
         echo "untested $f"
         continue
     fi
+    mutants=$(grep -nE '^([^#]*[^[:alnum:]_#])?(exit|return) 1([^0-9]|$)' "$f")
+    [ -n "$mutants" ] || continue
+    if ! "$runner" "${tests[@]}" >/dev/null 2>&1; then
+        echo "red $f"
+        continue
+    fi
     while IFS=: read -r ln text; do
         case "$text" in
             *"cd "*"|| exit 1"* | *"cd "*"|| return 1"*) continue ;;
@@ -69,6 +76,6 @@ for f in "$@"; do
             echo "killed $f:$ln"
         fi
         restore
-    done < <(grep -nE '^([^#]*[^[:alnum:]_#])?(exit|return) 1([^0-9]|$)' "$f")
+    done <<<"$mutants"
 done
 echo "== $survived survived, $killed killed =="
