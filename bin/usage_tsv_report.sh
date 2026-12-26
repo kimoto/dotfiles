@@ -50,6 +50,13 @@ case $tool in
   *) names_from=${conf:-$dir/names} ;;
 esac
 
+# Read apart from the names below, so that a failure here is not blamed on them.
+defined=
+if [ "$tool" = zsh ]; then
+  defined=$("$base_dir/bin/usage_report.sh" --defined) ||
+    { echo "usage_tsv_report.sh: usage_report.sh --defined failed, so no aliases or functions" >&2; exit 1; }
+fi
+
 # The names a use could have been counted under, one per line.
 counted() {
   case $tool in
@@ -57,13 +64,13 @@ counted() {
       grep -oE '@uses " [a-z][a-z0-9-]*"' "$names_from" 2>/dev/null | sed 's/^@uses " //; s/"$//'
       ;;
     zsh)
+      scripts=$(for f in "$names_from"/*; do
+        if [ -f "$f" ] && [ -x "$f" ]; then basename "$f"; fi
+      done)
       # The config's names alone would hide that no script was listed.
-      [ -d "$names_from" ] || return 1
-      defined=$("$base_dir/bin/usage_report.sh" --defined) || return 1
+      [ -n "$scripts" ] || return 1
       printf '%s\n' "$defined" | cut -f2
-      for f in "$names_from"/*; do
-        [ -f "$f" ] && [ -x "$f" ] && basename "$f"
-      done
+      printf '%s\n' "$scripts"
       ;;
     *) cat "$names_from" 2>/dev/null ;;
   esac

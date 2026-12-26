@@ -55,5 +55,33 @@ teardown() {
     printf '%s\tused.sh\t2\n' "$(date +%F)" >"$WORK/usage.tsv"
     USAGE_REPORT_CONFIG="$WORK/nope" USAGE_TSV_DIR="$WORK" run bin/usage_tsv_report.sh zsh --conf "$WORK/bin"
     [ "$status" -eq 1 ]
-    [[ "$output" == *"no counted names"* ]]
+    [[ "$output" == *"usage_report.sh --defined failed"* ]]
+    [[ "$output" != *"no counted names"* ]]
+}
+
+@test "the zsh report fails when the bin directory holds no script" {
+    mkdir "$WORK/bin"
+    printf 'not a script\n' >"$WORK/bin/readme"
+    printf '%s\tused.sh\t2\n' "$(date +%F)" >"$WORK/usage.tsv"
+    USAGE_TSV_DIR="$WORK" run bin/usage_tsv_report.sh zsh --conf "$WORK/bin"
+    [ "$status" -eq 1 ]
+    [ "$output" = "usage_tsv_report.sh: no counted names in $WORK/bin" ]
+}
+
+# As a person types it: no --conf.
+@test "tmux names come from ~/.tmux.conf by default" {
+    printf '%s\tzoom\t2\n' "$(date +%F)" >"$WORK/usage.tsv"
+    printf 'bind z run "@uses \" zoom\""\nbind y set -ga @uses " never-pressed"\n' >"$WORK/.tmux.conf"
+    HOME="$WORK" USAGE_TSV_DIR="$WORK" run bin/usage_tsv_report.sh tmux
+    [ "$status" -eq 0 ]
+    [ "$output" = "$(printf '2\tzoom\n0\tnever-pressed')" ]
+}
+
+@test "zsh names come from this repo's bin/ and zsh config by default" {
+    printf '%s\tkeys.sh\t2\n' "$(date +%F)" >"$WORK/usage.tsv"
+    USAGE_TSV_DIR="$WORK" run bin/usage_tsv_report.sh zsh
+    [ "$status" -eq 0 ]
+    [ "${lines[0]}" = "$(printf '2\tkeys.sh')" ]
+    grep -qx "$(printf '0\tusage_tsv_report.sh')" <<<"$output"
+    grep -qx "$(printf '0\tmac-doctor')" <<<"$output"
 }
