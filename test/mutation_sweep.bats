@@ -18,10 +18,13 @@ BASE=$(cd "$(dirname "$0")" || exit 1; pwd)
 # exit 1 in a comment
 exit 0
 SH
-  # Only the "watched" exit has a test; the runner below stands in for bats.
+  # Only the "watched" exit has a test; the runner below stands in for bats,
+  # so like bats it fails when it is given no test, or a failing one.
   echo '# names target.sh' >"$REPO/test/target.bats"
   cat >"$REPO/runner" <<'SH'
 #!/bin/bash
+[ "$#" -gt 0 ] || exit 1
+case " $* " in *" test/broken.bats "*) exit 1 ;; esac
 "$(dirname "$0")/bin/target.sh" watched
 [ $? -eq 1 ]
 SH
@@ -72,4 +75,25 @@ sweep() { (cd "$REPO" && MUTATION_RUNNER="$REPO/runner" ./bin/mutation_sweep.sh 
   run sweep bin/target.sh
   [ "$output" = "== 0 survived, 0 killed ==" ]
   [ ! -e "$REPO/ran" ]
+}
+
+@test "a script whose only failure exit is a cd guard does not run its tests" {
+  printf '#!/bin/bash\ntouch "$(dirname "$0")/ran"\n' >"$REPO/runner"
+  printf '#!/bin/bash\ncd "$1" || exit 1\n' >"$REPO/bin/target.sh"
+  run sweep bin/target.sh
+  [ "$output" = "== 0 survived, 0 killed ==" ]
+  [ ! -e "$REPO/ran" ]
+}
+
+@test "a script that is passed over does not stop the ones after it" {
+  local s
+  for s in lonely broken; do printf '#!/bin/bash\nexit 1\n' >"$REPO/bin/$s.sh"; done
+  printf '#!/bin/bash\nexit 0\n' >"$REPO/bin/plain.sh"
+  for s in broken plain; do echo "# names $s.sh" >"$REPO/test/$s.bats"; done
+  run sweep bin/gone.sh bin/lonely.sh bin/broken.sh bin/plain.sh bin/target.sh
+  [ "$status" -eq 0 ]
+  [ "${lines[0]}" = "untested bin/lonely.sh" ]
+  [ "${lines[1]}" = "red bin/broken.sh" ]
+  [[ "${lines[2]}" == "killed bin/target.sh:3"* ]]
+  [[ "${lines[3]}" == "survived bin/target.sh:4"* ]]
 }

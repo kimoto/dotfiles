@@ -55,16 +55,14 @@ for f in "$@"; do
         echo "untested $f"
         continue
     fi
-    mutants=$(grep -nE '^([^#]*[^[:alnum:]_#])?(exit|return) 1([^0-9]|$)' "$f")
+    mutants=$(grep -nE '^([^#]*[^[:alnum:]_#])?(exit|return) 1([^0-9]|$)' "$f" |
+        grep -vE 'cd .*\|\| (exit|return) 1')
     [ -n "$mutants" ] || continue
     if ! "$runner" "${tests[@]}" >/dev/null 2>&1; then
         echo "red $f"
         continue
     fi
     while IFS=: read -r ln text; do
-        case "$text" in
-            *"cd "*"|| exit 1"* | *"cd "*"|| return 1"*) continue ;;
-        esac
         cp "$f" "$backup"
         current=$f
         sed -i.orig -E "${ln}s/(^|[^[:alnum:]_])(exit|return) 1([^0-9]|\$)/\1\2 0\3/" "$f" && rm -f "$f.orig"

@@ -50,8 +50,8 @@ stripped.
 `bin/mutation_sweep.sh` flips each `exit 1` / `return 1` to 0 and runs the
 bats files `bin/run_tests.sh` selects for that script; a survivor is a failure
 exit no test watches. It skips guards after `cd`, and prints `untested <file>`
-for a script no bats file selects. It edits files in place, so run it in its
-own worktree.
+for a script no bats file selects and `red <file>` for one whose tests fail
+before any flip. It edits files in place, so run it in its own worktree.
 
 An e2e check is a script in `test/e2e/` that drives a real zsh, tmux or vim;
 the tmux ones share `test/e2e/tmux_e2e_helpers.sh`. CI runs each one by name:
