@@ -53,8 +53,11 @@ app_present() {
 }
 
 check_repo() {
-  # No fetch when the checkout is not a git work tree (nothing to compare).
-  git -C "$REPO_DIR" rev-parse --is-inside-work-tree >/dev/null 2>&1 || return 0
+  # A copy that is not a checkout has nothing to compare.
+  [ -e "$REPO_DIR/.git" ] || return 0
+  local err
+  err=$(git -C "$REPO_DIR" rev-parse --is-inside-work-tree 2>&1 >/dev/null) \
+    || { skip "dotfiles: git could not answer, not compared (${err%%$'\n'*})"; return 0; }
   [ -n "${MAC_DOCTOR_PULLED:-}" ] && return 0
   # A person waits on this, so a dead network gives up after ~10 s, never asks for a password.
   GIT_TERMINAL_PROMPT=0 git -C "$REPO_DIR" -c http.lowSpeedLimit=1000 -c http.lowSpeedTime=10 \

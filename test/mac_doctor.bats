@@ -162,3 +162,24 @@ make_clone() {
   [ "$status" -eq 1 ]
   [[ "$output" == *"item(s) need attention"* ]]
 }
+
+@test "a git that cannot answer is reported as not compared, with its reason" {
+  nothing_missing
+  make_clone
+  printf '#!/bin/sh\necho "fatal: detected dubious ownership in repository" >&2\nexit 128\n' >"$TMP/stub/git"
+  chmod +x "$TMP/stub/git"
+  run "$SCRIPT" </dev/null
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"SKIP  dotfiles: git could not answer, not compared (fatal: detected dubious ownership"* ]]
+  [[ "$output" == *"Nothing missing, but 1 item(s) not checked"* ]]
+}
+
+@test "a copy that is not a checkout has nothing to compare, whatever git says" {
+  nothing_missing
+  printf '#!/bin/sh\nexit 128\n' >"$TMP/stub/git"
+  chmod +x "$TMP/stub/git"
+  run "$SCRIPT" </dev/null
+  [ "$status" -eq 0 ]
+  [[ "$output" != *"SKIP"* ]]
+  [[ "$output" == *"All good"* ]]
+}
