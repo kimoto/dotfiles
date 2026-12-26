@@ -75,10 +75,12 @@ NVIM_LEADER_BOUND_ELSEWHERE=(
 canon_to() {
   local raw="${1#global:}"
   local have_ctrl=0 have_alt=0 have_shift=0 have_cmd=0
-  local base="" part
+  local base="" part parts
   local IFS='+'
   read -ra parts <<<"$raw"
-  for part in "${parts[@]}"; do
+  # Guarded because bash 3.2 under `set -u` exits on an empty "${parts[@]}",
+  # which an empty key name produces.
+  for part in ${parts[@]+"${parts[@]}"}; do
     case "$part" in
       super | cmd | '⌘') have_cmd=1 ;;
       alt | option | '⌥') have_alt=1 ;;
