@@ -68,6 +68,14 @@ EOF
   [ "$status" -eq 0 ]
 }
 
+@test "a git that cannot list the workflows fails" {
+  make_fixture_repo "93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5"
+  echo '[' >>"$TMP/repo/.git/config"
+  run "$TMP/repo/bin/lint_actions.sh"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"git could not list the tracked files"* ]]
+}
+
 # Same shape, but the workflow is correctly SHA-pinned and instead carries a
 # mistake only actionlint sees — so a failure here cannot come from ratchet.
 # Also zizmor-clean (permissions/persist-credentials set), same reasoning as

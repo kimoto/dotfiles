@@ -22,10 +22,7 @@ lint_require ratchet
 lint_require actionlint
 lint_require zizmor
 
-files=()
-while IFS= read -r f; do
-    files+=("$f")
-done < <(git ls-files '.github/workflows/*.yml' '.github/workflows/*.yaml')
+lint_collect '.github/workflows/*.yml' '.github/workflows/*.yaml' --
 
 [ "${#files[@]}" -eq 0 ] && exit 0
 

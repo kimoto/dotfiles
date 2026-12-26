@@ -35,14 +35,18 @@ lint_collect() {
             if [ -f "$f" ]; then files+=("$f"); fi
         done
     else
-        # quotePath=false: git otherwise prints a non-ASCII name escaped and
-        # quoted, which names no file here.
-        tracked=$(git -c core.quotePath=false ls-files "${patterns[@]}") || {
-            echo "x git could not list the tracked files (its reason is above)" >&2
+        # NUL-separated: git prints an unusual name (non-ASCII, a quote, a
+        # newline) quoted otherwise, which names no file here. Through a file,
+        # because $(...) drops NULs and <(...) loses git's exit code.
+        tracked=$(mktemp "${TMPDIR:-/tmp}/lint_files.XXXXXX")
+        if ! git ls-files -z "${patterns[@]}" >"$tracked"; then
+            rm -f "$tracked"
+            echo "x git could not list the tracked files (the reason is above)" >&2
             exit 1
-        }
-        while IFS= read -r f; do
+        fi
+        while IFS= read -r -d '' f; do
             if [ -f "$f" ]; then files+=("$f"); fi
-        done <<<"$tracked"
+        done <"$tracked"
+        rm -f "$tracked"
     fi
 }

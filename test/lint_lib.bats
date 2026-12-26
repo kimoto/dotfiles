@@ -54,6 +54,35 @@ collect() {
   [ "$output" = $'a.lua\n設定.lua' ]
 }
 
+@test "with no args, a tracked name with a quote, a backslash and a newline is selected" {
+  local odd=$'q"b\\n\nl.lua'
+  printf 'c\n' >"$TMP/repo/$odd"
+  git -C "$TMP/repo" add -- "$odd"
+  run collect 'q*.lua' --
+  [ "$status" -eq 0 ]
+  [ "$output" = "$odd" ]
+}
+
+@test "the file list leaves nothing behind in the temp dir" {
+  mkdir "$TMP/tmpdir"
+  TMPDIR="$TMP/tmpdir" run collect '*.lua' --
+  [ "$status" -eq 0 ]
+  [ -z "$(ls -A "$TMP/tmpdir")" ]
+  echo '[' >>"$TMP/repo/.git/config"
+  TMPDIR="$TMP/tmpdir" run collect '*.lua' --
+  [ "$status" -eq 1 ]
+  [ -z "$(ls -A "$TMP/tmpdir")" ]
+}
+
+@test "with no args, no temp file to list into fails instead of selecting nothing" {
+  mkdir "$TMP/stub"
+  printf '#!/bin/sh\nexit 1\n' >"$TMP/stub/mktemp"
+  chmod +x "$TMP/stub/mktemp"
+  PATH="$TMP/stub:$PATH" run collect '*.lua' --
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"git could not list the tracked files"* ]]
+}
+
 @test "with no args, no tracked match selects nothing, without failing" {
   run collect '*.zig' --
   [ "$status" -eq 0 ]
