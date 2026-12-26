@@ -2,7 +2,8 @@
 
 # Tests for bin/mac_doctor.sh: what it reports as missing, and that it changes
 # nothing unless answered "y". brew, open and pgrep are stubs; the script runs from
-# a copy outside a work tree, so the dotfiles-behind check is skipped.
+# a copy outside a work tree, so the dotfiles-behind check runs only in the cases
+# that turn that copy into a clone.
 
 setup() {
   REPO_ROOT="$(cd "$BATS_TEST_DIRNAME/.." && pwd)"
@@ -94,4 +95,70 @@ teardown() { rm -rf "$TMP"; }
   printf '#!/bin/sh\nexit 0\n' >"$TMP/stub/pgrep"
   run "$SCRIPT" </dev/null
   [ "$status" -eq 0 ]
+}
+
+nothing_missing() {
+  mkdir "$TMP/apps/Hammerspoon.app" "$TMP/apps/Ice.app"
+  printf 'hs.loadSpoon("Curtain")\nhs.loadSpoon("Notices")\n' >"$TMP/home/.hammerspoon.local"
+  printf '#!/bin/sh\nexit 0\n' >"$TMP/stub/pgrep"
+}
+
+# The copy becomes a checkout of main that tracks $TMP/origin.git.
+make_clone() {
+  local git=(git -C "$TMP/repo" -c user.name=t -c user.email=t@t)
+  git init -q --bare "$TMP/origin.git"
+  "${git[@]}" init -q
+  "${git[@]}" checkout -q -b main
+  "${git[@]}" add -A
+  "${git[@]}" commit -q -m one
+  "${git[@]}" remote add origin "$TMP/origin.git"
+  "${git[@]}" push -q -u origin main
+}
+
+@test "a checkout level with its upstream is up to date" {
+  nothing_missing
+  make_clone
+  run "$SCRIPT" </dev/null
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"OK    dotfiles is up to date"* ]]
+  [[ "$output" == *"All good"* ]]
+}
+
+@test "a branch with no upstream is reported as not compared, not as up to date" {
+  nothing_missing
+  make_clone
+  git -C "$TMP/repo" checkout -q --no-track -b topic
+  run "$SCRIPT" </dev/null
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"SKIP  dotfiles: no upstream branch, not compared"* ]]
+  [[ "$output" != *"up to date"* ]]
+  [[ "$output" == *"Nothing missing, but 1 item(s) not checked"* ]]
+}
+
+@test "a detached HEAD is reported as not compared, not as up to date" {
+  nothing_missing
+  make_clone
+  git -C "$TMP/repo" checkout -q --detach
+  run "$SCRIPT" </dev/null
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"SKIP  dotfiles: no upstream branch, not compared"* ]]
+  [[ "$output" != *"up to date"* ]]
+}
+
+@test "an origin that cannot be reached is not called good" {
+  nothing_missing
+  make_clone
+  rm -rf "$TMP/origin.git"
+  run "$SCRIPT" </dev/null
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"SKIP  dotfiles: offline, not compared"* ]]
+  [[ "$output" != *"All good"* ]]
+}
+
+@test "something missing still exits 1 when the checkout was not compared" {
+  make_clone
+  git -C "$TMP/repo" checkout -q --detach
+  run "$SCRIPT" </dev/null
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"item(s) need attention"* ]]
 }
