@@ -65,12 +65,14 @@ NVIM_LEADER_BOUND_ELSEWHERE=(
   "Space+j" # any-jump.vim's own default mapping
 )
 
-# Canonicalize one key spec (a Ghostty trigger like "super+shift+o", or a
-# KEYBINDINGS.md token already split down to one modifier+base combo) into
-# a lowercase "ctrl+alt+shift+cmd+<base>" string, omitting absent modifiers,
-# so both sides compare equal regardless of which words, symbols, or
-# modifier order they started from.
-canon() {
+# canon_to <key spec>: REPLY is the spec in canonical form. In REPLY and not
+# printed, because reading it back with "$(...)" would start a process per key.
+# A spec (a Ghostty trigger like "super+shift+o", or a KEYBINDINGS.md token
+# already split down to one modifier+base combo) becomes a lowercase
+# "ctrl+alt+shift+cmd+<base>" string, omitting absent modifiers, so both sides
+# compare equal regardless of which words, symbols, or modifier order they
+# started from.
+canon_to() {
   local raw="${1#global:}"
   local have_ctrl=0 have_alt=0 have_shift=0 have_cmd=0
   local base="" part
@@ -94,9 +96,10 @@ canon() {
       backslash) base="\\" ;;
       semicolon) base=";" ;;
       minus) base="-" ;;
-      # Only an uppercase key pays for tr: macOS's bash 3.2 has no ${part,,},
-      # and a process per key was most of this script's run time.
-      *[[:upper:]]*) base=$(printf '%s' "$part" | tr '[:upper:]' '[:lower:]') ;;
+      *[[:upper:]]*)
+        lowercase_to "$part"
+        base="$REPLY"
+        ;;
       *) base="$part" ;;
     esac
   done
@@ -107,7 +110,23 @@ canon() {
   [ "$have_alt" -eq 1 ] && base="alt+${base}"
   [ "$have_shift" -eq 1 ] && base="shift+${base}"
   [ "$have_cmd" -eq 1 ] && base="cmd+${base}"
-  printf '%s\n' "$base"
+  REPLY="$base"
+}
+
+# lowercase_to <text>: REPLY is the text with A-Z lowered. macOS's bash 3.2 has
+# no ${text,,}.
+lowercase_to() {
+  local upper=ABCDEFGHIJKLMNOPQRSTUVWXYZ lower=abcdefghijklmnopqrstuvwxyz i
+  REPLY="$1"
+  for ((i = 0; i < 26; i++)); do
+    REPLY=${REPLY//"${upper:i:1}"/${lower:i:1}}
+  done
+}
+
+# canon_to, printed.
+canon() {
+  canon_to "$1"
+  printf '%s\n' "$REPLY"
 }
 
 # The Ghostty keybinds actually configured, one canonical key per line.
@@ -116,7 +135,8 @@ configured_keys() {
   grep -E '^keybind = ' "$GHOSTTY_CONFIG" |
     sed -E 's/^keybind = //; s/=.*//' |
     while IFS= read -r trig; do
-      c="$(canon "$trig")"
+      canon_to "$trig"
+      c="$REPLY"
       skip=0
       for allowed in "${ALLOWED_UNDOCUMENTED[@]}"; do
         if [ "$c" = "$allowed" ]; then
@@ -242,10 +262,11 @@ hammerspoon_configured_keys() {
     done | sort -u
 }
 
-# Normalize one tmux key name: drop the quotes .tmux.conf needs around
-# punctuation ('[', "C-M-'"), and spell the doc's "Ctrl-s" as tmux's "C-s".
+# tmux_canon_to <key name>: REPLY is the tmux key name without the quotes
+# .tmux.conf needs around punctuation ('[', "C-M-'"), and with the doc's
+# "Ctrl-s" spelled as tmux's "C-s".
 # Case is kept: tmux binds m and M separately.
-tmux_canon() {
+tmux_canon_to() {
   local k="$1"
   # A lone quote is the key itself (the doc's `prefix + "`), not quoting.
   if [ "${#k}" -gt 1 ]; then
@@ -253,7 +274,7 @@ tmux_canon() {
     k="${k%[\"\']}"
   fi
   k="${k/#Ctrl-/C-}"
-  printf '%s\n' "$k"
+  REPLY="$k"
 }
 
 # The keys .tmux.conf binds in one key table ("prefix", "root", or a -T
@@ -272,7 +293,8 @@ tmux_configured_keys() {
         *) t=prefix k="$a" ;;
       esac
       if [ "$t" = "$table" ]; then
-        tmux_canon "$k"
+        tmux_canon_to "$k"
+        printf '%s\n' "$REPLY"
       fi
     done | sort -u
 }
@@ -285,17 +307,22 @@ tmux_configured_keys() {
 # the Key column alone would be too late to see text like "(Windows only)"
 # that lives in Action.
 table_cells() {
-  local start_re="$1" stop_re="$2" exclude_re="${3:-}" rows
-  rows="$(awk -v start="$start_re" -v stop="$stop_re" '
-    $0 ~ start { insection = 1; next }
-    insection && $0 ~ stop { exit }
-    insection && /^\| / { print }
-  ' "$DOC" | grep -vE '^\| (Key|Word|Command) +\|' | grep -v '^|-----')"
-  if [ -n "$exclude_re" ]; then
-    rows="$(grep -v -E "$exclude_re" <<<"$rows")"
-  fi
-  # A key cell can hold the | key only escaped, as \|, which must not end it.
-  sed -E 's/\\\|/@PIPE@/g; s/^\| *([^|]+) *\|.*/\1/' <<<"$rows" | sed -E 's/ *$//; s/@PIPE@/|/g'
+  # The patterns go in by the environment: awk -v would eat their backslashes.
+  START_RE="$1" STOP_RE="$2" EXCLUDE_RE="${3:-}" awk '
+    $0 ~ ENVIRON["START_RE"] { insection = 1; next }
+    !insection { next }
+    $0 ~ ENVIRON["STOP_RE"] { exit }
+    !/^\| / || /^\| (Key|Word|Command) +\|/ { next }
+    ENVIRON["EXCLUDE_RE"] != "" && $0 ~ ENVIRON["EXCLUDE_RE"] { next }
+    {
+      # A key cell can hold the | key only escaped, as \|, which must not end it.
+      gsub(/\\\|/, "@PIPE@")
+      if (match($0, /^\| *[^|]+\|/)) $0 = substr($0, 2, RLENGTH - 2)
+      gsub(/^ +| +$/, "")
+      gsub(/@PIPE@/, "|")
+      print
+    }
+  ' "$DOC"
 }
 
 # The Terminal table's documented keys, one canonical key per line. Rows
@@ -344,7 +371,8 @@ tmux_prefix_documented_keys() {
     grep -oE 'prefix \+ [^ ,)]+' |
     sed -E 's/^prefix \+ //' |
     while IFS= read -r key; do
-      key="$(tmux_canon "$key")"
+      tmux_canon_to "$key"
+      key="$REPLY"
       skip=0
       for allowed in "${TMUX_PREFIX_BOUND_ELSEWHERE[@]}"; do
         if [ "$key" = "$allowed" ]; then
@@ -362,7 +390,8 @@ tmux_prefix_documented_keys() {
 tmux_copy_mode_documented_keys() {
   table_cells '^### Copy mode' '^---$' |
     while IFS= read -r cell; do
-      tmux_canon "$cell"
+      tmux_canon_to "$cell"
+      printf '%s\n' "$REPLY"
     done | sort -u
 }
 
@@ -400,7 +429,8 @@ ghostty_tmux_keys() {
       else
         key=""
       fi
-      printf '%s=%s\n' "$(canon "$trig")" "$key"
+      canon_to "$trig"
+      printf '%s=%s\n' "$REPLY" "$key"
     done
 }
 
@@ -483,7 +513,8 @@ zsh_canon() {
       key="${s:0:1}"
       s="${s:1}"
     fi
-    out="${out:+$out }$(canon "${mod}${key}")"
+    canon_to "${mod}${key}"
+    out="${out:+$out }$REPLY"
   done
   printf '%s\n' "$out"
 }
@@ -524,7 +555,8 @@ zsh_documented_keys() {
       read -ra parts <<<"$cell"
       out=""
       for part in "${parts[@]}"; do
-        out="${out:+$out }$(canon "$part")"
+        canon_to "$part"
+        out="${out:+$out }$REPLY"
       done
       printf '%s\n' "$out"
     done | sort -u
@@ -660,9 +692,13 @@ compare_config_to_doc() {
 }
 
 # The non-empty lines of $2 that are not a whole line of $1, in $2's order.
-# One grep for the whole set rather than one per key.
+# No grep: this runs twice per table, and the sets are short.
 keys_missing_from() {
-  grep -vxF -e '' -f <(printf '%s\n' "$1") <<<"$2" || true
+  local key nl=$'\n'
+  while IFS= read -r key; do
+    [ -n "$key" ] || continue
+    [[ "$nl$1$nl" == *"$nl$key$nl"* ]] || printf '%s\n' "$key"
+  done <<<"$2"
 }
 
 # compare_config_to_doc, plus one line per documented key no config binds.
@@ -721,12 +757,9 @@ compare_keys "abbr.zsh's ABBR_MAP" "$abbr_words" \
 
 shell_helpers="$(shell_helper_documented_names)" || rc=1
 while IFS= read -r helper; do
-  [ -n "$helper" ] || continue
-  if ! grep -Fxq "$helper" <(shell_helper_configured_names); then
-    echo "x KEYBINDINGS.md's Shell helpers table names '$helper' but .zshrc defines no function or alias"
-    rc=1
-  fi
-done <<<"$shell_helpers"
+  echo "x KEYBINDINGS.md's Shell helpers table names '$helper' but .zshrc defines no function or alias"
+  rc=1
+done < <(keys_missing_from "$(shell_helper_configured_names)" "$shell_helpers")
 
 nvim_keys="$(nvim_configured_leader_keys)" || rc=1
 compare_keys "config/nvim's keymaps" "$nvim_keys" \
