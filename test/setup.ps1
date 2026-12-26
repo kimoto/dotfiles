@@ -125,7 +125,7 @@ try {
     Remove-Item -LiteralPath $scratch -Recurse -Force -ErrorAction SilentlyContinue
 }
 
-# The review gate must stop a push typed through the PowerShell tool, run the
+# The review gate must stop a PR create typed through the PowerShell tool, run the
 # way Claude Code runs it: the registered command, in Git Bash, with the
 # payload on stdin. Registered alone would also pass with a path that does not
 # reach the script, or a matcher that never fires.
@@ -144,23 +144,20 @@ if ($null -eq $gate) {
     try {
         $ErrorActionPreference = 'Continue'
         git -C $scratch init --quiet -b check 2>&1 | Out-Null
-        # Past the gate's line budget, so the push is one it must stop.
-        [System.IO.File]::WriteAllLines((Join-Path $scratch 'check.txt'), [string[]](1..150))
-        git -C $scratch add check.txt 2>&1 | Out-Null
         git -C $scratch -c user.name=check -c user.email=check@example.invalid -c commit.gpgsign=false `
-            commit --quiet -m check 2>&1 | Out-Null
+            commit --quiet --allow-empty -m check 2>&1 | Out-Null
         # A file, not bash -c: Windows PowerShell 5.1 drops the quotes inside
         # a native argument, and the command is all quotes.
         $hookFile = Join-Path $scratch 'hook.sh'
         [System.IO.File]::WriteAllText($hookFile, $gate.command + "`n")
         $payload = @{ hook_event_name = 'PreToolUse'; session_id = 'check'; cwd = $scratch
-            tool_name = 'PowerShell'; tool_input = @{ command = 'git push -u origin check' }
+            tool_name = 'PowerShell'; tool_input = @{ command = 'gh pr create --fill' }
         } | ConvertTo-Json -Compress
-        # The gate's memory of stopped pushes stays out of the real profile.
+        # The gate's memory of PRs asked about stays out of the real profile.
         $env:XDG_STATE_HOME = (Join-Path $scratch 'state') -replace '\\', '/'
         $answer = ($payload | & (Find-GitBash) ($hookFile -replace '\\', '/') 2>&1 | Out-String)
         if ($answer -notmatch '"permissionDecision"\s*:\s*"deny"') {
-            $failures.Add("the registered review gate let an unreviewed push through: $answer")
+            $failures.Add("the registered review gate let a first PR create through: $answer")
         }
         $ErrorActionPreference = 'Stop'
     } finally {

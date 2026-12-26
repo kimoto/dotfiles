@@ -87,9 +87,9 @@ ignore rule would apply in every repo on the machine.
   holds a turn once when a PR the session opened has no auto-merge
   (`bin/claude_auto_merge_check.sh`). The review gate
   (`bin/claude_review_gate.sh`, registered by `install_claude_review_gate.sh`)
-  holds back a push once the changes no review has seen pass a line budget —
-  on a feature branch or straight to main — and the first PR create on a
-  branch, whose text no push carries.
+  holds back the first PR create on a branch, so its title and body are
+  checked against the rules; what a push carries is the agent's own reread
+  (`rules/git.md`).
   A cloud-only `PreToolUse` hook stops a `send_later` check-in set more than
   an hour ahead from a long session, whose wake would rewrite the whole
   context into the expired prompt cache, and points at a one-shot task in a

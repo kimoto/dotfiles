@@ -17,6 +17,9 @@ main checkout.
 the PR targets. Pinned to `main`, the range drifts from what is actually under
 review, and a clean result stops being evidence about this change.
 
+★**Before pushing code, reread your whole diff once against the task and how it
+runs in production.** Fix what you find in a commit of its own, then push.
+
 **A leftovers reminder asks for an action, not a status line.** Uncommitted work
 alone: commit it and stay quiet. ★Speak up only for something unpushed —
 committing is local and reversible, publishing is neither.

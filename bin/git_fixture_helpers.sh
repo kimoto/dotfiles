@@ -39,7 +39,7 @@
 # chose for its own commit would otherwise decide what a fixture commits as.
 #
 # Telemetry: a cloud session holds the real ingest key, so a hook a fixture
-# provokes (the review gate's tests deny over a hundred pushes a run) would be
+# provokes (the review gate's tests deny many PR creates a run) would be
 # counted as a stop an agent actually hit, and the wrong hook gets loosened.
 # A test of the sender sets its own fake receiver after this.
 isolate_git_env() {

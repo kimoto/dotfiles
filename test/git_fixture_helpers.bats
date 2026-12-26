@@ -156,7 +156,7 @@ teardown() {
 
   # shellcheck source=/dev/null
   . "$REPO_ROOT/bin/claude_telemetry_lib.sh"
-  telemetry_send hook_denied sess-1 hook.script review_gate hook.why push_unreviewed
+  telemetry_send hook_denied sess-1 hook.script review_gate hook.why pr_text
   wait
   [ ! -e "$TMP/sent" ]
 }
