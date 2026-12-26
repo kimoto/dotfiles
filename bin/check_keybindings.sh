@@ -682,8 +682,10 @@ compare_keys() {
 
 rc=0
 
-# A reader that exits non-zero, with its own message, on a file it cannot read
-# is called from an assignment: a status inside a "$(...)" argument is dropped.
+# Two ways to call a reader. One that only prints keys is a "$(...)" argument:
+# if it finds none, the comparison reports every key of the other side. One that
+# also exits non-zero with its own message is read into a variable first, because
+# the status of a "$(...)" argument is dropped.
 
 compare_keys "Ghostty" "$(configured_keys)" \
   "KEYBINDINGS.md's Terminal table" "$(documented_keys)" || rc=1
