@@ -303,6 +303,7 @@ While the prefix is held, status-right shows `? help  v hunk  t shell`.
 | prefix + Ctrl-r | Restore the last saved session state |
 | prefix + y | extrakto: pick a word/path/url/line from scrollback (Tab copies, Enter inserts) |
 | prefix + Y | Copy the last command's whole output to the clipboard |
+| prefix + u | Copy mode at the start of the last command's output |
 | prefix + Tab / ⇧+Tab | Fuzzy-pick a window / session (tmux 3.8+ default binding) |
 | prefix + g, then 1–4 / arrows | Move the floating pane to a corner / edge; ⌥ also resizes it (tmux 3.8+ default binding) |
 | prefix + * | New floating pane (tmux 3.7+ default binding) |

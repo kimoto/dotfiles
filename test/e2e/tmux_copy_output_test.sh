@@ -93,6 +93,25 @@ echo "== keeps a last line that has no newline =="
 after 'true' "$(printf 'a\nno newline')"
 echo "== a command that printed nothing is passed over =="
 
+# prefix + u after output longer than the screen: copy mode, on its first line,
+# which is now the top line of the pane.
+N=$((N + 1))
+t send-keys 'seq 101 160' Enter
+wait_for_pane "$SOCK" "^ready $N\$"
+t send-keys -K -c "$CLIENT" C-t
+t send-keys -K -c "$CLIENT" u
+i=0
+until [ "$(t display -p '#{pane_in_mode}')" = 1 ]; do
+  i=$((i + 1)); [ "$i" -lt 50 ] || die "prefix + u did not open copy mode"; sleep 0.1
+done
+# The top line of the pane also carries copy mode's position indicator.
+LINE="$(t display -p '#{copy_cursor_line}')"
+[ "${LINE%% *}" = 101 ] || die "prefix + u stopped on '$LINE', not the output's first line"
+[ "$(t display -p '#{copy_cursor_y}')" = 0 ] || die "the output's first line is not at the top of the pane"
+[[ "$(t show -sv @uses)" == *' output-top'* ]] || die "prefix + u was not counted"
+t send-keys -X cancel
+echo "== prefix + u opens copy mode at the top of the last output =="
+
 # Still running: its output has no end yet.
 t send-keys 'print begun; read' Enter
 wait_for_pane "$SOCK" '^begun$'

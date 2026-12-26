@@ -67,3 +67,11 @@ tip() { run "$REPO_ROOT/bin/tmux_tip.sh" client0 "$@"; [ "$status" -eq 0 ]; }
     [ -n "$line" ]
   done <<<"$rows"
 }
+
+@test "scrolling back with the wheel names the key that jumps to the output's start" {
+  tip wheel-scroll wheel-scroll
+  [[ "$output" == *'@uses  tip-output-top ;'* ]]
+  [[ "$output" == *'prefix + u '* ]]
+  tip wheel-scroll wheel-scroll output-top
+  [ "$output" = "" ]
+}
