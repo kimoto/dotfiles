@@ -132,6 +132,8 @@ contents_list() {
                 chomp;
                 next if /^#/;
                 my ($type, $path, @rest) = split /\t/, $_, -1;
+                # File::Find calls a lone file "./NAME", but a folder "NAME".
+                $path =~ s{^\./}{};
                 $e{$path} = [$type, @rest];
             }
             return \%e;
@@ -194,7 +196,20 @@ contents_list() {
 }
 
 gnu_tar() {
-    tar --version 2>/dev/null | grep -q 'GNU tar'
+    case "$(tar --version 2>/dev/null)" in
+        *'GNU tar'*) ;;
+        *) return 1 ;;
+    esac
+}
+
+# tar, taking each name as it is spelled. GNU tar otherwise reads "\141" in a
+# name it is given as "a", and would seal another file than the one removed.
+literal_tar() {
+    if gnu_tar; then
+        tar --no-unquote "$@"
+    else
+        tar "$@"
+    fi
 }
 
 # GNU tar counts a file already there as an error under -k; bsdtar skips it.
@@ -245,11 +260,11 @@ open_sealed() {
     # The contents list comes out of the same stream into $t, never into DIR.
     # An archive sealed before there was a list has none; tar's complaint
     # about that is not an error here.
-    { tar -x -f - -C "$t" "./$list_member" 2>/dev/null || true; cat >/dev/null; } <"$t/list" &
+    { literal_tar -x -f - -C "$t" "./$list_member" 2>/dev/null || true; cat >/dev/null; } <"$t/list" &
     # tar may stop at its end marker before the stream ends; the rest is
     # drained so the hash covers all of it and tee never gets SIGPIPE.
     if ! decrypt "$file" | tee "$t/tar" "$t/list" |
-        { tar -x "$(keep_old_flag)" "$(skip_list_flag)" -f - -C "$dir" && cat >/dev/null; }; then
+        { literal_tar -x "$(keep_old_flag)" "$(skip_list_flag)" -f - -C "$dir" && cat >/dev/null; }; then
         wait || true
         rm -rf "$t"
         die "could not open $file"
@@ -328,6 +343,19 @@ publish_part() {
     ' -- "$1" "$2"
 }
 
+# Prints the absolute path of DIR, with an "x" after it that keeps $(...) from
+# dropping newlines at the end of a name. -P, because without it cd shortens
+# "LINK/.." to the folder LINK is in, while every other command follows LINK
+# first. "./", because cd takes a bare "-" as the previous folder.
+resolve_dir() {
+    local dir="$1"
+    case "$dir" in
+        /*) ;;
+        *) dir="./$dir" ;;
+    esac
+    CDPATH='' cd -P -- "$dir" && pwd -P && printf x
+}
+
 # MODE is check (decrypt it again), remove (check, then delete PATH) or
 # public (no secret key; PATH is never deleted).
 seal() {
@@ -340,10 +368,9 @@ seal() {
     [ ! -L "$path" ] || die "$path is a symlink; seal what it points to"
     [ -e "$path" ] || die "no file or folder $path"
     # Absolute and resolved, so "." or ".." names the folder itself and the
-    # sealed file lands beside it, not inside the tree being read. The trailing
-    # "x" keeps $(...) from dropping newlines at the end of a name.
+    # sealed file lands beside it, not inside the tree being read.
     if [ -d "$path" ]; then
-        abs=$(CDPATH='' cd -- "$path" && pwd -P && printf x)
+        abs=$(resolve_dir "$path")
         abs=${abs%x}
         abs=${abs%"$nl"}
         parent="${abs%/*}"
@@ -361,7 +388,7 @@ seal() {
                 base="$path"
                 ;;
         esac
-        parent=$(CDPATH='' cd -- "$parent" && pwd -P && printf x)
+        parent=$(resolve_dir "$parent")
         parent=${parent%x}
         parent=${parent%"$nl"}
         abs="${parent%/}/$base"
@@ -398,7 +425,7 @@ seal() {
     hash_stream <"$fifo" >"$tmp/in" &
     # The sealed bytes are hashed on their way to disk too: the file sha256 is
     # what a copy elsewhere (an upload, a download back) is compared with.
-    if ! tar -cf - -C "$parent" "./$base" -C "$tmp" "./$list_member" | tee "$fifo" | age "$rflag" "$rvalue" |
+    if ! literal_tar -cf - -C "$parent" "./$base" -C "$tmp" "./$list_member" | tee "$fifo" | age "$rflag" "$rvalue" |
         tee "$part" | hash_stream >"$tmp/out"; then
         wait || true
         die "could not seal $abs"

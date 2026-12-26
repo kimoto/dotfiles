@@ -581,3 +581,92 @@ STUB
   [ ! -e "$TMP/work/album.tar.age" ]
   [ "$(ls -A "$TMP/work")" = album ]
 }
+
+# Puts bsdtar in front as `tar`, the one macOS has.
+use_bsdtar() {
+  command -v bsdtar >/dev/null || skip "bsdtar is not installed"
+  printf '#!/bin/bash\nexec bsdtar "$@"\n' >"$TMP/bin/tar"
+  chmod +x "$TMP/bin/tar"
+}
+
+single_file_opens_and_matches() {
+  mkdir "$TMP/out"
+  run "$SCRIPT" "$TMP/work/album/a.mp4"
+  [ "$status" -eq 0 ]
+  run "$SCRIPT" --open "$TMP/work/album/a.mp4.tar.age" "$TMP/out"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"contents: all 1 entries match"* ]]
+  [ "$(cat "$TMP/out/a.mp4")" = one ]
+}
+
+@test "a single file opens and matches its list" {
+  single_file_opens_and_matches
+}
+
+@test "bsdtar: a single file opens and matches its list" {
+  use_bsdtar
+  single_file_opens_and_matches
+}
+
+# GNU tar reads \141 in a name it is given as "a".
+backslash_names_are_taken_literally() {
+  mkdir "$TMP/work/d\\141" "$TMP/work/da" "$TMP/out"
+  echo real >"$TMP/work/d\\141/x\\141"
+  echo sibling >"$TMP/work/d\\141/xa"
+  echo elsewhere >"$TMP/work/da/x\\141"
+  run "$SCRIPT" --remove "$TMP/work/d\\141/x\\141"
+  [ "$status" -eq 0 ]
+  [ ! -e "$TMP/work/d\\141/x\\141" ]
+  [ "$(cat "$TMP/work/d\\141/xa")" = sibling ]
+  [ "$(cat "$TMP/work/da/x\\141")" = elsewhere ]
+  mkdir "$TMP/out/o\\141" "$TMP/out/oa"
+  run "$SCRIPT" --open "$TMP/work/d\\141/x\\141.tar.age" "$TMP/out/o\\141"
+  [ "$status" -eq 0 ]
+  [ "$(cat "$TMP/out/o\\141/x\\141")" = real ]
+  [ -z "$(ls -A "$TMP/out/oa")" ]
+}
+
+@test "a name with an escape in it is sealed and removed, not the file it would unescape to" {
+  backslash_names_are_taken_literally
+}
+
+@test "bsdtar: a name with an escape in it is sealed and removed, not the file it would unescape to" {
+  use_bsdtar
+  backslash_names_are_taken_literally
+}
+
+@test "../ after a symlink names what the system opens, not the folder the link is in" {
+  mkdir -p "$TMP/far/deep"
+  ln -s "$TMP/far/deep" "$TMP/work/link"
+  mkdir "$TMP/far/album"
+  echo far >"$TMP/far/album/f.txt"
+  echo far >"$TMP/far/note"
+  echo near >"$TMP/work/note"
+  run "$SCRIPT" --remove "$TMP/work/link/../note"
+  [ "$status" -eq 0 ]
+  [ "$(cat "$TMP/work/note")" = near ]
+  [ ! -e "$TMP/far/note" ]
+  [ -f "$TMP/far/note.tar.age" ]
+  run "$SCRIPT" --remove "$TMP/work/link/../album"
+  [ "$status" -eq 0 ]
+  [ -f "$TMP/work/album/a.mp4" ]
+  [ ! -e "$TMP/far/album" ]
+  [ -f "$TMP/far/album.tar.age" ]
+}
+
+@test "a folder named - is sealed as itself, not read as the previous folder" {
+  mkdir "$TMP/work/-"
+  echo dash >"$TMP/work/-/d.txt"
+  echo dash >"$TMP/work/-/a.mp4"
+  cd "$TMP/work/album"
+  cd "$TMP/work"
+  run "$SCRIPT" --remove -/a.mp4
+  [ "$status" -eq 0 ]
+  [ -f "$TMP/work/album/a.mp4" ]
+  [ ! -e "$TMP/work/-/a.mp4" ]
+  run "$SCRIPT" --remove -
+  [ "$status" -eq 0 ]
+  [ -f "$TMP/work/album/a.mp4" ]
+  [ ! -e "$TMP/work/-" ]
+  [ -f "$TMP/work/-.tar.age" ]
+}
