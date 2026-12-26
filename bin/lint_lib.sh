@@ -20,9 +20,10 @@ lint_require() {
 
 # lint_collect PATTERN... -- ARG...: set `files` to the ARGs (lefthook's staged
 # files) or, with none, every tracked file matching a PATTERN. Paths that no
-# longer exist are dropped: a staged deletion can still arrive as an ARG.
+# longer exist are dropped: a staged deletion can still arrive as an ARG. Exits
+# 1 when git cannot list the files: an empty list reads as nothing to lint.
 lint_collect() {
-    local patterns=() f
+    local patterns=() tracked f
     while [ "$#" -gt 0 ] && [ "$1" != -- ]; do
         patterns+=("$1")
         shift
@@ -34,8 +35,14 @@ lint_collect() {
             if [ -f "$f" ]; then files+=("$f"); fi
         done
     else
+        # quotePath=false: git otherwise prints a non-ASCII name escaped and
+        # quoted, which names no file here.
+        tracked=$(git -c core.quotePath=false ls-files "${patterns[@]}") || {
+            echo "x git could not list the tracked files (its reason is above)" >&2
+            exit 1
+        }
         while IFS= read -r f; do
             if [ -f "$f" ]; then files+=("$f"); fi
-        done < <(git ls-files "${patterns[@]}")
+        done <<<"$tracked"
     fi
 }

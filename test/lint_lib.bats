@@ -46,6 +46,34 @@ collect() {
   [ -z "$output" ]
 }
 
+@test "with no args, a tracked file with a non-ASCII name is selected" {
+  printf 'c\n' >"$TMP/repo/設定.lua"
+  git -C "$TMP/repo" add 設定.lua
+  run collect '*.lua' --
+  [ "$status" -eq 0 ]
+  [ "$output" = $'a.lua\n設定.lua' ]
+}
+
+@test "with no args, no tracked match selects nothing, without failing" {
+  run collect '*.zig' --
+  [ "$status" -eq 0 ]
+  [ -z "$output" ]
+}
+
+@test "with no args, a git that cannot list the files fails instead of selecting nothing" {
+  echo '[' >>"$TMP/repo/.git/config"
+  run collect '*.lua' --
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"git could not list the tracked files"* ]]
+}
+
+@test "with args, git is not asked" {
+  echo '[' >>"$TMP/repo/.git/config"
+  run collect '*.lua' -- a.lua
+  [ "$status" -eq 0 ]
+  [ "$output" = "a.lua" ]
+}
+
 @test "lint_require names the missing tool and exits 1" {
   run bash -c ". '$TMP/repo/bin/lint_lib.sh' && lint_require no-such-tool-xyz"
   [ "$status" -eq 1 ]
