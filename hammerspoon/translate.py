@@ -103,6 +103,8 @@ import urllib.parse
 from dataclasses import dataclass
 from pathlib import Path
 
+# Hammerspoon reloads on any change here, so a __pycache__ would cut a translation off.
+sys.dont_write_bytecode = True
 import translate_os as desktop
 from translate_os import DATA_DIR, Failed, fail
 

@@ -745,6 +745,15 @@ save_settings() {
   printf '%s' "$1" | python3 "$SCRIPT" --save-settings
 }
 
+@test "running translate.py writes no __pycache__ beside it, which would reload Hammerspoon" {
+  stateful_keychain
+  mkdir "$TMP/copy"
+  cp "$REPO_ROOT"/hammerspoon/translate.py "$REPO_ROOT"/hammerspoon/translate_os.py "$TMP/copy/"
+  run env -u PYTHONDONTWRITEBYTECODE -u PYTHONPYCACHEPREFIX python3 "$TMP/copy/translate.py" --settings
+  [ "$status" -eq 0 ]
+  [ ! -e "$TMP/copy/__pycache__" ]
+}
+
 @test "--settings shows the config and which keys are stored, never a key" {
   stateful_keychain
   touch "$TMP/stored-openai"
