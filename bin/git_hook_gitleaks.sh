@@ -49,7 +49,8 @@ status=$?
 [ "$status" -ne 0 ] || exit 0
 printf '%s\n' "$report" >&2
 # gitleaks exits 1 for its own errors too (a mise shim refusing an untrusted
-# config, say), and other codes for a bad flag or a kill. Still refuse, since nothing was scanned, but say what happened:
+# config, say), and other codes for a bad flag or a kill.
+# Still refuse, since nothing was scanned, but say what happened:
 # only a RuleID line is a finding (the same test claude_commit_secret_scan.sh uses).
 if ! printf '%s\n' "$report" | grep -q '^RuleID:'; then
   echo "gitleaks: commit refused, gitleaks could not scan the staged changes (see above)." >&2
