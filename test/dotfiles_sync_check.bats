@@ -165,6 +165,29 @@ advance_upstream() {
   [[ "$output" != *"behind upstream"* ]]
 }
 
+@test "a failed git status blocks the fast-forward until the check recovers" {
+  add_upstream
+  advance_upstream
+  before=$(git -C "$REPO" rev-parse HEAD)
+  warning="could not read git status"
+  git -C "$REPO" config status.showUntrackedFiles invalid
+  run "$SCRIPT"
+  [ "$status" -eq 0 ]
+  [ -z "$output" ]
+  wait_for '[ -f "$CACHE/sync_status" ]'
+  [ "$(git -C "$REPO" rev-parse HEAD)" = "$before" ]
+  grep -qF "$warning" "$CACHE/sync_status"
+
+  git -C "$REPO" config --unset status.showUntrackedFiles
+  run "$SCRIPT"
+  [[ "$output" == *"$warning"* ]]
+  wait_for 'grep -q "pulled 1 commit" "$CACHE/sync_status"'
+  [ "$(git -C "$REPO" rev-parse HEAD)" = "$(git -C "$REPO" rev-parse origin/main)" ]
+  run "$SCRIPT"
+  [[ "$output" == *"pulled 1 commit"* ]]
+  [[ "$output" != *"$warning"* ]]
+}
+
 @test "a dirty tree is not fast-forwarded, only warned about" {
   add_upstream
   advance_upstream

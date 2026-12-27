@@ -59,19 +59,18 @@ result="$cache_dir/sync_status"
         note "origin/stable is not on main; not pulling it" \
             "git -C $REPO_DIR log --oneline origin/main..origin/stable"
     fi
-    if [ "$off_main" = 0 ] && { [ "$branch" = main ] || [ "$branch" = stable ]; } \
+    if ! changes=$(git -C "$REPO_DIR" status --porcelain 2>/dev/null); then
+        note "could not read git status" "git -C $REPO_DIR status"
+    elif [ -n "$changes" ]; then
+        note "uncommitted changes" "git -C $REPO_DIR add -A && git -C $REPO_DIR commit"
+    elif [ "$off_main" = 0 ] && { [ "$branch" = main ] || [ "$branch" = stable ]; } \
         && [ "$(git -C "$REPO_DIR" rev-parse --abbrev-ref '@{upstream}' 2>/dev/null)" = "origin/$branch" ] \
-        && [ -z "$(git -C "$REPO_DIR" status --porcelain 2>/dev/null)" ] \
         && [ "$(git -C "$REPO_DIR" rev-list --count '@{upstream}..HEAD' 2>/dev/null)" = 0 ]; then
         pulled=$(git -C "$REPO_DIR" rev-list --count 'HEAD..@{upstream}' 2>/dev/null || echo 0)
         if [ "${pulled:-0}" -gt 0 ] 2>/dev/null \
             && git -C "$REPO_DIR" merge --ff-only --quiet '@{upstream}' >/dev/null 2>&1; then
             note "pulled ${pulled} commit(s)" "git -C $REPO_DIR log --oneline -${pulled}"
         fi
-    fi
-
-    if [ -n "$(git -C "$REPO_DIR" status --porcelain 2>/dev/null)" ]; then
-        note "uncommitted changes" "git -C $REPO_DIR add -A && git -C $REPO_DIR commit"
     fi
 
     if git -C "$REPO_DIR" rev-parse --abbrev-ref '@{upstream}' >/dev/null 2>&1; then
