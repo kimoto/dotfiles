@@ -17,6 +17,17 @@
   [[ "$output" == *"names a relative"* ]]
 }
 
+@test "commit: a file already staged for the first commit is reviewed" {
+  mkrepo o/pub
+  git -C "$REPO" update-ref -d HEAD
+  visibility o pub public
+  printf 'secretword\n' >"$REPO/a.txt"
+  git -C "$REPO" add a.txt
+  bash_hook "git commit -m x"
+  [ "$status" -eq 2 ]
+  [[ "$output" == *'"secretword"'* ]]
+}
+
 @test "commit: a commit typed through the PowerShell tool is reviewed the same way" {
   mkrepo o/pub
   visibility o pub public

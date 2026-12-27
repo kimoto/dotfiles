@@ -94,10 +94,10 @@ report=$(
   } | gitleaks "${args[@]}" -v 2>&1
 )
 status=$?
-[ "$status" -eq 1 ] || exit 0
+[ "$status" -ne 0 ] || exit 0
 
 # gitleaks exits 1 for its own errors too (a mise shim refusing an untrusted
-# config, say). Still refuse — nothing was scanned — but say what happened.
+# config, say), and other codes for a bad flag or a kill. Still refuse — nothing was scanned — but say what happened.
 if ! printf '%s\n' "$report" | grep -q '^RuleID:'; then
   {
     echo "gitleaks could not scan this commit:"

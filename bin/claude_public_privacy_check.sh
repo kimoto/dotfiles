@@ -792,7 +792,7 @@ repo_root_to() {
 # publish_text: in collect, the command and what its commits, pushes and gh
 # writes send, but for the tags' messages.
 publish_text() {
-  local INPUT d rest f files root known=1
+  local INPUT d rest f files root base known=1
   [ -z "$GH_LOST" ] || known=""
   section_head "command"
   printf '%s\n' "$ran"
@@ -824,7 +824,11 @@ publish_text() {
     # Against HEAD, not only the index: `git add x && git commit` arrives as
     # one command, before x is staged.
     section_head "change to commit"
-    git -C "$root" diff --no-color --no-ext-diff HEAD 2>/dev/null | grep '^[+@]' | head -c "$PRIVACY_MAX_BYTES"
+    # A repo with no commit yet has no HEAD: the empty tree stands in, or the
+    # staged files would be in neither section.
+    base=HEAD
+    git -C "$root" rev-parse --verify -q HEAD >/dev/null || base=$(git -C "$root" hash-object -t tree /dev/null)
+    git -C "$root" diff --no-color --no-ext-diff "$base" 2>/dev/null | grep '^[+@]' | head -c "$PRIVACY_MAX_BYTES"
     section_head "untracked files"
     (cd "$root" && git ls-files -z --others --exclude-standard | xargs -0 -r head -c 20000 2>/dev/null) |
       head -c "$PRIVACY_MAX_BYTES"
