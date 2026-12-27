@@ -3,7 +3,7 @@
 # (scripts/hook.sh, which drives scripts/state.sh) against a real tmux server
 # loaded with the repo .tmux.conf and asserts every layer — pane option and
 # border override, the recomputed window color, the resync hooks, and the
-# rendered status formats.
+# rendered status formats. A second tmux drives the switcher as a client.
 set -euo pipefail
 
 DIR="$(cd "$(dirname "$(readlink -f "$0")")" && pwd)"
@@ -27,12 +27,19 @@ RED="#dc322f"
 YELLOW="#b58900"
 
 SOCK="ci_agent_status_$$"
+OUTER="${SOCK}_outer"
 SESS="INDCHECK"
 private_tmux_tmpdir
-cleanup() { tmux -L "$SOCK" kill-server 2>/dev/null || true; sweep_private_tmux_tmpdir; }
+export TMUX_USAGE_DIR="$TMUX_TMPDIR/usage"
+cleanup() {
+  tmux -L "$SOCK" kill-server 2>/dev/null || true
+  tmux -L "$OUTER" kill-server 2>/dev/null || true
+  sweep_private_tmux_tmpdir
+}
 trap cleanup EXIT
 
 tmux -L "$SOCK" -f "$CONF" new-session -d -s "$SESS" -x 200 -y 50 || die "failed to start tmux"
+disable_continuum_restore "$SOCK"
 
 SOCK_PATH="$(tmux -L "$SOCK" display-message -p '#{socket_path}')"
 PANE1="$(tmux -L "$SOCK" display-message -p '#{pane_id}')"
@@ -134,5 +141,39 @@ out="$(env -u TMUX -u TMUX_PANE "$PLUGIN/scripts/hook.sh" Notification 2>&1)" \
   || die "outside tmux: expected exit 0"
 [ -z "$out" ] || die "outside tmux: expected no output, got '$out'"
 echo "== outside tmux it is a silent no-op =="
+
+# 7) Hold the first row as fzf would, then close window 2 before accepting it.
+# The waiting pane moves from 3 to 2 and a different pane takes its old number.
+cat >"$TMUX_TMPDIR/fzf" <<'EOF'
+#!/bin/sh
+set -eu
+IFS= read -r pick
+printf '%s\n' "$@" >"$TMUX_TMPDIR/fzf-args"
+tmux kill-window -t :2
+printf '%s\n' "$pick"
+EOF
+chmod +x "$TMUX_TMPDIR/fzf"
+tmux -L "$SOCK" set-environment -t "$SESS" PATH "$TMUX_TMPDIR:$PATH"
+picked="$(tmux -L "$SOCK" new-window -dP -F '#{pane_id}' 'echo SWITCHED; sleep 60')"
+tmux -L "$SOCK" new-window -d 'echo SWITCHED; sleep 60'
+ind waiting "$picked"
+
+# Keys sent to the outer pane reach the inner client's prefix table.
+tmux -L "$OUTER" -f /dev/null new-session -d -x 200 -y 50 "tmux -L '$SOCK' attach -t '$SESS'"
+wait_for_pane "$OUTER" "$SESS"
+tmux -L "$OUTER" send-keys C-t f
+wait_for_pane "$OUTER" SWITCHED 50
+reached="$(expand_at "$SESS" '#{pane_id}')"
+[ "$reached" = "$picked" ] || die "switcher: picked $picked, reached $reached after renumbering"
+[ "$(expand_at "$picked" '#{window_index}')" = 2 ] || die "switcher: the picked window was not renumbered"
+grep -q 'capture-pane .* -t {-1}' "$TMUX_TMPDIR/fzf-args" || die "switcher preview must use the trailing pane ID"
+echo "== the switcher follows the picked pane across renumbering =="
+
+# 8) The waiting pane itself is now in window 2. Its number gets reused again.
+tmux -L "$SOCK" select-window -t "$PANE1"
+tmux -L "$OUTER" send-keys C-t f
+wait_for_pane "$OUTER" 'Selected pane no longer exists' 50
+[ "$(expand_at "$SESS" '#{pane_id}')" = "$PANE1" ] || die "switcher moved after the picked pane closed"
+echo "== a closed pane leaves the client in place with a message =="
 
 echo "PASS"

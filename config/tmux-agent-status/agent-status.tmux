@@ -20,17 +20,18 @@ resync='run-shell -b "tmux set-option -wF -t \"#{window_id}\" @agent_color \"##{
 tmux set-hook -ga window-layout-changed "$resync" \; \
      set-hook -ga window-linked "$resync"
 
-# fzf over every pane of every session, with a live preview; switch-client
-# accepts a pane target. A popup has no TMUX_PANE of its own, hence asking the
-# server which pane is current.
+# Hide the trailing pane ID in fzf but use it for both the preview and the
+# jump. A popup has no TMUX_PANE of its own, so ask the server for the current pane.
 key="$(tmux show-option -gqv @agent_status_switch_key)"
 # Only $DIR expands now; the rest runs in the popup's shell.
 # shellcheck disable=SC2016
 {
   popup='"'"$DIR"'/scripts/switcher.sh" "$(tmux display-message -p "#{pane_id}")"'
-  popup="$popup"' | fzf --reverse --prompt="switch> " --preview "tmux capture-pane -ep -t {1}"'
-  popup="$popup"' --preview-window "right,60%"'
-  popup="$popup"' | { read -r sel; [ -n "$sel" ] && tmux switch-client -t "${sel%%  *}"; }'
+  popup="$popup"' | fzf --reverse --prompt="switch> " --with-nth=..-2'
+  popup="$popup"' --preview "tmux capture-pane -ep -t {-1}" --preview-window "right,60%"'
+  popup="$popup"' | if read -r sel && [ -n "$sel" ]; then'
+  popup="$popup"' tmux switch-client -t "${sel##* }" 2>/dev/null'
+  popup="$popup"' || tmux display-message "Selected pane no longer exists"; fi'
 }
 tmux bind-key -N "Switch to any pane, waiting agent first, then most recent" \
   "${key:-f}" display-popup -E -w 90% -h 70% "$popup"
