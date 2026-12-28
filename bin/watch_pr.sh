@@ -41,27 +41,58 @@ running_interval=10
 # is gone, not a blip.
 max_failures=10
 
+# Identify a check the same way across failing, running and passed: kind
+# (CheckRun vs StatusContext), workflow, and name. Two workflows can share a
+# job name, and a check run can share a name with a legacy commit status.
+# Within a check's runs, an uncompleted run (such as a queued re-run with no
+# startedAt yet) outranks completed ones; otherwise the newest timestamp wins.
+# The require-checklist status stays pending until the owner ticks a box in the
+# PR body (.github/workflows/pr-checklist.yml), so it neither keeps the watch
+# polling fast nor stops "checks passed".
+jq_defs='
+  def check_key:
+    [
+      (if (.__typename // "") != "" then .__typename
+       elif (.context // "") != "" then "StatusContext"
+       else "CheckRun" end),
+      (.workflowName // ""),
+      (.name // .context // "")
+    ];
+  def check_label:
+    if (.workflowName // "") != "" then "\(.workflowName)/\(.name // .context)"
+    else (.name // .context) end;
+  def in_progress:
+    (.status // "") != "" and .status != "COMPLETED";
+  def latest:
+    (.statusCheckRollup // [])
+    | group_by(check_key)
+    | map(max_by([
+        (if in_progress then 1 else 0 end),
+        (.startedAt // .createdAt // ""),
+        (.completedAt // "")
+      ]));
+  def owner:
+    (.context // "") == "require-checklist" and (.state // "") == "PENDING";
+'
+
 # A check run reports .conclusion, a legacy commit status .state. Only the
 # newest run of each check counts, and CANCELLED is not a failure: every
 # workflow here cancels in progress, so a push or a body edit leaves a
 # cancelled run in the rollup, alone until its replacement registers.
-failing='[.statusCheckRollup // [] | group_by(.name // .context)[] | max_by(.startedAt // "")
-  | select((.conclusion // .state // "")
-      | IN("FAILURE", "ERROR", "TIMED_OUT", "STARTUP_FAILURE", "ACTION_REQUIRED"))
-  | (.name // .context)] | join(", ")'
-# The require-checklist status stays pending until the owner ticks a box in
-# the PR body (.github/workflows/pr-checklist.yml): that is waiting on a
-# person, not a check still running, so it neither keeps the watch polling
-# fast nor stops "checks passed".
-owner='((.context // "") == "require-checklist" and (.state // "") == "PENDING")'
-running="any(.statusCheckRollup[]?; ((.status // \"\") != \"\" and .status != \"COMPLETED\"
-  or (.state // \"\") == \"PENDING\") and ($owner | not))"
+failing="$jq_defs"'
+  [latest[]
+    | select((in_progress | not) and ((.conclusion // .state // "")
+        | IN("FAILURE", "ERROR", "TIMED_OUT", "STARTUP_FAILURE", "ACTION_REQUIRED")))
+    | check_label] | join(", ")'
+running="$jq_defs"'
+  any(latest[]; (in_progress or (.state // "") == "PENDING") and (owner | not))'
 # Passed means at least one check, and the newest run of every check concluded
 # with something other than a failure or a cancel. A cancelled newest run is
 # waiting for its replacement, so it is not a pass yet.
-passed="(.statusCheckRollup // []) | length > 0 and all(group_by(.name // .context)[]
-  | max_by(.startedAt // \"\"); $owner or ((.conclusion // .state // \"\")
-      | IN(\"SUCCESS\", \"SKIPPED\", \"NEUTRAL\")))"
+passed="$jq_defs"'
+  latest | length > 0 and all(.[]; owner or ((in_progress | not) and ((.conclusion // .state // "")
+      | IN("SUCCESS", "SKIPPED", "NEUTRAL"))))'
+has_owner="$jq_defs"'any(latest[]; owner)'
 
 wait_and_back_off() {
   sleep "$interval"
@@ -80,6 +111,10 @@ while true; do
       echo "giving up: gh pr view $pr failed $failures times in a row"
       exit 4
     fi
+    # A failed poll breaks any row of identical good polls; clearing previous
+    # too makes the next good poll start a fresh row of three.
+    previous=""
+    same=0
     wait_and_back_off
     continue
   fi
@@ -108,7 +143,7 @@ while true; do
   # passed.
   if ! $until_merged && [ "$same" -ge 2 ] && ! jq -e "$running" <<<"$json" >/dev/null \
     && jq -e "$passed" <<<"$json" >/dev/null; then
-    if jq -e "any(.statusCheckRollup[]?; $owner)" <<<"$json" >/dev/null; then
+    if jq -e "$has_owner" <<<"$json" >/dev/null; then
       echo "checks passed, waiting for the owner to tick a box in the PR body: $url"
     else
       echo "checks passed: $url"
