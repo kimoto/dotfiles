@@ -290,7 +290,7 @@ While the prefix is held, status-right shows `? help  v hunk  t shell`.
 | prefix + e | Toggle synchronize-panes (⚠ SYNC in status-right while on) |
 | prefix + b | Toggle status bar (screen sharing) |
 | prefix + t | Throwaway shell in a popup (floating pane on tmux 3.7+) |
-| prefix + G | Pick a ghq repo in a popup (same list as `g`); go to its window, or open a shell window there |
+| prefix + G | Pick a ghq repo in a popup (same list as `g`); go to its pane, or open a shell window there |
 | prefix + a | New Claude Code session in a floating pane, same cwd (tmux 3.7+) |
 | prefix + A | Same, but forking this pane's Claude Code session |
 | prefix + v | `hunk diff --watch` in a split to the right, same cwd |
