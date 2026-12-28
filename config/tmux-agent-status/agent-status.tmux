@@ -12,13 +12,14 @@ DIR="$(cd "$(dirname "$0")" && pwd)"
 # Window color: red if any pane waits, else yellow if any is done (state.sh
 # colors). Recomputed when panes move or die, deferred via run-shell -b, and
 # the status formats read only the plain @agent_color: evaluating #{P:}
-# mid-command or at draw time crashes tmux 3.7.
+# mid-command or at draw time crashes tmux 3.7. Numbered slots replace
+# themselves on reload without clearing hooks other plugins added.
 waiting='#{m:*waiting*,#{P:#{@agent_state}}}'
 done='#{m:*done*,#{P:#{@agent_state}}}'
 tmux set-option -g @agent_win_color "#{?$waiting,#dc322f,#{?$done,#b58900,}}"
 resync='run-shell -b "tmux set-option -wF -t \"#{window_id}\" @agent_color \"##{E:@agent_win_color}\""'
-tmux set-hook -ga window-layout-changed "$resync" \; \
-     set-hook -ga window-linked "$resync"
+tmux set-hook -gw 'window-layout-changed[201]' "$resync" \; \
+     set-hook -g 'window-linked[202]' "$resync"
 
 # Hide the trailing pane ID in fzf but use it for both the preview and the
 # jump. A popup has no TMUX_PANE of its own, so ask the server for the current pane.

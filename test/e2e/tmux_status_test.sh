@@ -218,4 +218,94 @@ else
   echo "== no current context on this machine: the kube segment and its job are absent =="
 fi
 
+# 10) Reloading .tmux.conf must be idempotent: after three loads total, each of
+#     our own event hooks is registered once, hooks other plugins added stay,
+#     one pane move raises @mru_seq by 1, and the Homebrew dir is in PATH once.
+reload_conf() {
+  local rc=0 out
+  out="$(tmux -L "$SOCK" source-file "$CONF" 2>&1)" || rc=$?
+  disable_continuum_restore "$SOCK"
+  [ -z "$out" ] || die "reload produced config errors: $out"
+  if [ "$rc" -ne 0 ] && { [ -x "$HOME/.tmux/plugins/tpm/tpm" ] || [ "$rc" -ne 127 ]; }; then
+    die "reload: source-file $CONF failed (exit $rc)"
+  fi
+}
+
+# Simulate hooks added by third-party plugins before reloading twice.
+tmux -L "$SOCK" set-hook -ga after-select-window 'set -s @plugin_select_window 1'
+tmux -L "$SOCK" set-hook -ga after-select-pane 'set -s @plugin_select_pane 1'
+tmux -L "$SOCK" set-hook -ga client-session-changed 'set -s @plugin_session_changed 1'
+tmux -L "$SOCK" set-hook -ga pane-exited 'set -s @plugin_pane_exited 1'
+tmux -L "$SOCK" set-hook -ga session-closed 'set -s @plugin_session_closed 1'
+tmux -L "$SOCK" set-hook -ga after-new-window 'set -s @plugin_new_window 1'
+
+reload_conf
+reload_conf
+
+hooks_g="$(tmux -L "$SOCK" show-hooks -g)"
+hooks_gw="$(tmux -L "$SOCK" show-hooks -gw)"
+assert_hook_once() { # <hooks-text> <hook-name> <pattern> <label>
+  local n
+  n="$(printf '%s\n' "$1" | grep -E "^${2}\[[0-9]+\] " | grep -cE "$3" || true)"
+  [ "$n" -eq 1 ] || die "reload: $4 expected 1 entry on $2, found ${n:-0}"
+}
+
+assert_hook_once "$hooks_g" after-new-window '@uses.*new-window' "usage new-window"
+assert_hook_once "$hooks_g" after-split-window '@uses.*split-window' "usage split-window"
+assert_hook_once "$hooks_g" after-copy-mode '@uses.*copy-mode' "usage copy-mode"
+assert_hook_once "$hooks_g" after-select-layout '@uses.*layout' "usage layout"
+assert_hook_once "$hooks_g" client-focus-out 'tmux_usage_flush\.sh' "usage focus-out flush"
+assert_hook_once "$hooks_g" client-detached 'tmux_usage_flush\.sh' "usage detached flush"
+assert_hook_once "$hooks_gw" pane-exited 'tmux_forget_closed_state\.sh' "forget closed state"
+assert_hook_once "$hooks_g" session-closed 'tmux_usage_flush\.sh' "session-closed flush"
+assert_hook_once "$hooks_g" after-select-window 'monitor-activity' "monitor-activity reset"
+assert_hook_once "$hooks_g" after-select-pane '@mru_seq' "mru after-select-pane"
+assert_hook_once "$hooks_g" after-select-window '@mru_seq' "mru after-select-window"
+assert_hook_once "$hooks_g" client-session-changed '@mru_seq' "mru client-session-changed"
+
+assert_hook_once "$hooks_g" after-select-window '@plugin_select_window' "plugin after-select-window"
+assert_hook_once "$hooks_g" after-select-pane '@plugin_select_pane' "plugin after-select-pane"
+assert_hook_once "$hooks_g" client-session-changed '@plugin_session_changed' "plugin client-session-changed"
+assert_hook_once "$hooks_gw" pane-exited '@plugin_pane_exited' "plugin pane-exited"
+assert_hook_once "$hooks_g" session-closed '@plugin_session_closed' "plugin session-closed"
+assert_hook_once "$hooks_g" after-new-window '@plugin_new_window' "plugin after-new-window"
+echo "== after 3 loads each own hook is present once and plugin hooks stay =="
+
+before_pane="$(tmux -L "$SOCK" display-message -t "$SESS" -p '#{pane_id}')"
+before_mru="$(tmux -L "$SOCK" display-message -t "$SESS" -p '#{?@mru_seq,#{@mru_seq},0}')"
+tmux -L "$SOCK" select-pane -t "$SESS":.+
+after_pane="$(tmux -L "$SOCK" display-message -t "$SESS" -p '#{pane_id}')"
+after_mru="$(tmux -L "$SOCK" display-message -t "$SESS" -p '#{?@mru_seq,#{@mru_seq},0}')"
+[ "$after_pane" != "$before_pane" ] || die "reload: select-pane did not move off $before_pane"
+mru_delta=$((after_mru - before_mru))
+[ "$mru_delta" -eq 1 ] || die "reload: one pane move raised @mru_seq by $mru_delta (expected 1)"
+echo "== one pane move raises @mru_seq by 1 after 3 loads =="
+
+if [ "$(uname)" = Linux ]; then
+  brew_dir="/home/linuxbrew/.linuxbrew/bin"
+else
+  brew_dir="/opt/homebrew/bin"
+fi
+check_brew_path_once() { # <label>
+  local p n
+  p="$(tmux -L "$SOCK" show-environment -g PATH)"
+  p="${p#PATH=}"
+  n="$(printf '%s\n' "$p" | tr ':' '\n' | grep -cxF "$brew_dir" || true)"
+  [ "$n" -eq 1 ] || die "reload ($1): expected $brew_dir once in tmux PATH, found ${n:-0} ($p)"
+}
+check_brew_path_once "3 loads"
+
+# Also check starting without the brew dir in global PATH: two reloads must
+# prepend it once and keep existing entries intact.
+mkdir -p "$TMUX_TMPDIR/bin"
+ln -s "$(command -v tmux)" "$TMUX_TMPDIR/bin/tmux"
+tmux -L "$SOCK" set-environment -g PATH "$TMUX_TMPDIR/bin:/usr/bin:/bin"
+reload_conf
+reload_conf
+check_brew_path_once "bare PATH + 2 loads"
+bare_path="$(tmux -L "$SOCK" show-environment -g PATH)"
+[ "$bare_path" = "PATH=$brew_dir:$TMUX_TMPDIR/bin:/usr/bin:/bin" ] \
+  || die "reload (bare PATH): unexpected global PATH '$bare_path'"
+echo "== Homebrew dir appears once in tmux PATH across reloads =="
+
 echo "PASS"
