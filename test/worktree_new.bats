@@ -202,6 +202,132 @@ teardown() {
   [ "$output" = "$wip" ]
 }
 
+@test "a second run leaves uncommitted changes untouched" {
+  cd "$REPO"
+  run --separate-stderr "$SCRIPT" feat/thing
+  [ "$status" -eq 0 ]
+  local wt="$output"
+
+  printf 'base\n' >"$wt/tracked.txt"
+  git -C "$wt" add tracked.txt
+  git -C "$wt" commit -q -m "feat: add tracked file"
+  printf 'edited\n' >"$wt/tracked.txt"
+  printf 'staged\n' >"$wt/staged.txt"
+  git -C "$wt" add staged.txt
+  printf 'untracked\n' >"$wt/untracked.txt"
+
+  run --separate-stderr "$SCRIPT" feat/thing
+  [ "$status" -eq 0 ]
+  [ "$output" = "$wt" ]
+  [ "$(cat "$wt/tracked.txt")" = "edited" ]
+  [ "$(cat "$wt/staged.txt")" = "staged" ]
+  [ "$(cat "$wt/untracked.txt")" = "untracked" ]
+  run git -C "$wt" diff --cached --name-only
+  [ "$output" = "staged.txt" ]
+}
+
+@test "refuses a moved worktree when only the registration is left" {
+  cd "$REPO"
+  run --separate-stderr "$SCRIPT" feat/thing
+  [ "$status" -eq 0 ]
+  local wt="$output"
+
+  mv "$wt" "$TMP/moved"
+
+  run --separate-stderr "$SCRIPT" feat/thing
+  [ "$status" -ne 0 ]
+  [ -z "$output" ]
+  [ -n "$stderr" ]
+  [ ! -e "$wt" ]
+  [ -d "$TMP/moved" ]
+  run git -C "$REPO" worktree list --porcelain
+  [[ "$output" == *"branch refs/heads/feat/thing"* ]]
+}
+
+@test "refuses another git repo sitting at the registered path" {
+  cd "$REPO"
+  run --separate-stderr "$SCRIPT" feat/thing
+  [ "$status" -eq 0 ]
+  local wt="$output"
+
+  rm -rf "$wt"
+  git init -q -b feat/thing "$wt"
+  git -C "$wt" config user.email t@t.test
+  git -C "$wt" config user.name test
+  printf 'other repo\n' >"$wt/other.txt"
+  git -C "$wt" add other.txt
+  git -C "$wt" commit -q -m "feat: separate repo"
+  local other_head
+  other_head=$(git -C "$wt" rev-parse HEAD)
+
+  run --separate-stderr "$SCRIPT" feat/thing
+  [ "$status" -ne 0 ]
+  [ -z "$output" ]
+  [ -n "$stderr" ]
+  [ "$(cat "$wt/other.txt")" = "other repo" ]
+  [ "$(git -C "$wt" rev-parse HEAD)" = "$other_head" ]
+}
+
+@test "refuses another worktree of the same repo on a different branch at that path" {
+  cd "$REPO"
+  run --separate-stderr "$SCRIPT" feat/thing
+  [ "$status" -eq 0 ]
+  local wt="$output"
+
+  run --separate-stderr "$SCRIPT" feat/other
+  [ "$status" -eq 0 ]
+  local other="$output"
+
+  rm -rf "$wt"
+  mv "$other" "$wt"
+
+  run --separate-stderr "$SCRIPT" feat/thing
+  [ "$status" -ne 0 ]
+  [ -z "$output" ]
+  [ -n "$stderr" ]
+  run git -C "$wt" branch --show-current
+  [ "$output" = "feat/other" ]
+}
+
+@test "refuses a non-git directory sitting at the registered path" {
+  cd "$REPO"
+  run --separate-stderr "$SCRIPT" feat/thing
+  [ "$status" -eq 0 ]
+  local wt="$output"
+
+  rm -rf "$wt"
+  mkdir -p "$wt"
+  printf 'keep\n' >"$wt/note.txt"
+
+  run --separate-stderr "$SCRIPT" feat/thing
+  [ "$status" -ne 0 ]
+  [ -z "$output" ]
+  [ -n "$stderr" ]
+  [ "$(cat "$wt/note.txt")" = "keep" ]
+}
+
+@test "reuses a worktree when the worktree root is a symlink" {
+  local real_root="$TMP/real-worktrees"
+  local link_root="$TMP/link-worktrees"
+  mkdir -p "$real_root"
+  ln -s "$real_root" "$link_root"
+  export DOTFILES_WORKTREE_ROOT="$link_root"
+
+  cd "$REPO"
+  run --separate-stderr "$SCRIPT" feat/thing
+  [ "$status" -eq 0 ]
+  local first="$output"
+  [ "$first" = "$link_root/repo/feat-thing" ]
+  [ -d "$real_root/repo/feat-thing" ]
+
+  printf 'wip\n' >"$first/wip.txt"
+
+  run --separate-stderr "$SCRIPT" feat/thing
+  [ "$status" -eq 0 ]
+  [ "$output" = "$first" ]
+  [ "$(cat "$first/wip.txt")" = "wip" ]
+}
+
 @test "refuses a branch already checked out in the primary checkout" {
   git -C "$REPO" switch -q -c feat/thing
   cd "$REPO"
