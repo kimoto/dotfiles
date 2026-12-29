@@ -12,6 +12,7 @@ setup() {
   TMP="$(mktemp -d)"
   export ROOT="$TMP/ghq" CALLS="$TMP/calls" ZOXIDE="$TMP/zoxide" PANES="$TMP/panes"
   mkdir -p "$TMP/bin"
+  : >"$CALLS"
   : >"$ZOXIDE"
   : >"$PANES"
   export REPOS="github.com/a/alpha
@@ -38,7 +39,32 @@ EOF
   cat >"$TMP/bin/tmux" <<'EOF'
 #!/bin/sh
 printf '%s\n' "$*" >>"$CALLS"
-[ "$1" = list-panes ] && cat "$PANES"
+if [ "$1" = list-panes ]; then
+  [ -n "${TMUX_LIST_FAIL:-}" ] && exit 1
+  fmt=""
+  shift
+  while [ "$#" -gt 0 ]; do
+    case "$1" in
+      -F) fmt="$2"; shift 2 ;;
+      *) shift ;;
+    esac
+  done
+  if [ -n "$fmt" ]; then
+    FMT="$fmt" awk '{
+      win = $1
+      pane = $2
+      sub(/^[^ ]+ [^ ]+ /, "")
+      out = ENVIRON["FMT"]
+      gsub(/#\{window_id\}/, win, out)
+      gsub(/#\{pane_id\}/, pane, out)
+      i = index(out, "#{pane_current_path}")
+      if (i > 0) out = substr(out, 1, i - 1) $0 substr(out, i + length("#{pane_current_path}"))
+      print out
+    }' "$PANES"
+  else
+    cat "$PANES"
+  fi
+fi
 exit 0
 EOF
   chmod +x "$TMP/bin/"*
@@ -96,23 +122,56 @@ github.com/a/alpha2" ]
   [ -z "$output" ]
 }
 
-@test "prefix + G goes to the window already inside the repo" {
-  printf '%s\n' "@1 $ROOT/github.com/a/alpha2" "@2 $ROOT/github.com/a/alpha/.claude/worktrees/x" >"$PANES"
+@test "prefix + G goes to the pane already inside the repo" {
+  printf '%s\n' \
+    "@1 %1 $ROOT/github.com/a/alpha2" \
+    "@2 %2 $ROOT/github.com/a/alpha/.claude/worktrees/x" >"$PANES"
   run "$WINDOW"
   [ "$status" -eq 0 ]
-  grep -qx 'select-window -t @2' "$CALLS"
+  grep -qx 'select-pane -t %2 ; select-window -t @2' "$CALLS"
+  ! grep -q new-window "$CALLS"
+}
+
+@test "prefix + G selects the matching pane when one window holds panes in different repos" {
+  printf '%s\n' \
+    "@2 %3 $ROOT/github.com/b/beta" \
+    "@2 %4 $ROOT/github.com/a/alpha" >"$PANES"
+  run "$WINDOW"
+  [ "$status" -eq 0 ]
+  grep -qx 'select-pane -t %4 ; select-window -t @2' "$CALLS"
+  ! grep -q 'select-pane -t %3' "$CALLS"
   ! grep -q new-window "$CALLS"
 }
 
 @test "prefix + G opens a window when none is in the repo" {
-  printf '%s\n' "@1 $ROOT/github.com/a/alpha2" >"$PANES"
+  printf '%s\n' "@1 %1 $ROOT/github.com/a/alpha2" >"$PANES"
   run "$WINDOW"
   [ "$status" -eq 0 ]
-  grep -qx "new-window -c $ROOT/github.com/a/alpha" "$CALLS"
+  [ "$(grep -cx "new-window -c $ROOT/github.com/a/alpha" "$CALLS")" -eq 1 ]
+  [ "$(grep -c 'new-window' "$CALLS")" -eq 1 ]
+  ! grep -qE 'select-window|select-pane' "$CALLS"
+}
+
+@test "prefix + G does not mix up alpha and alpha2 in either direction" {
+  printf '%6.1f %s\n' 9 "$ROOT/github.com/a/alpha2" >"$ZOXIDE"
+  printf '%s\n' \
+    "@1 %1 $ROOT/github.com/a/alpha" \
+    "@1 %2 $ROOT/github.com/a/alpha/sub" >"$PANES"
+  run "$WINDOW"
+  [ "$status" -eq 0 ]
+  [ "$(grep -cx "new-window -c $ROOT/github.com/a/alpha2" "$CALLS")" -eq 1 ]
+  [ "$(grep -c 'new-window' "$CALLS")" -eq 1 ]
+  ! grep -qE 'select-window|select-pane' "$CALLS"
+}
+
+@test "prefix + G opens no window when list-panes fails" {
+  TMUX_LIST_FAIL=1 run "$WINDOW"
+  [ "$status" -ne 0 ]
+  ! grep -qE 'select-window|select-pane|new-window' "$CALLS"
 }
 
 @test "prefix + G does nothing when the pick is aborted" {
   FZF_ABORT=1 run "$WINDOW"
   [ "$status" -eq 0 ]
-  ! grep -qE 'select-window|new-window' "$CALLS"
+  ! grep -qE 'select-window|select-pane|new-window' "$CALLS"
 }
