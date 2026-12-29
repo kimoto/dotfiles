@@ -32,7 +32,9 @@ optional_body() {
   for f in .github/workflows/ci.yml .claude/settings.json .claude/hooks/worktree-guard.sh \
     claudecode/settings-cloud.json claudecode/agents/review-tests.md codex/config.toml \
     bin/claude_review_gate.sh bin/install_claude_review_gate.sh lefthook.yml .gitconfig.agent \
-    bin/check_review_level.sh bin/rule_change_ask.sh; do
+    bin/check_review_level.sh bin/rule_change_ask.sh bin/refresh_cloud_session.sh \
+    bin/setup_cloud_session.sh bin/link_claude_dir.sh bin/web_reader.sh \
+    claudecode/skills/web-reader/prompt.md; do
     run "$SCRIPT" "$BODY" <<<"$f"
     [ "$status" -eq 1 ] || { echo "not held: $f"; false; }
     [[ "$output" == *"    $f"* ]]
@@ -117,4 +119,20 @@ optional_body() {
   printf '%s\n' 'What changes for you: y · [review: required](x)' '- [ ] Owner read the diff' >>"$BODY"
   run "$SCRIPT" "$BODY" <<<'.github/workflows/ci.yml'
   [ "$status" -eq 1 ]
+}
+
+@test "an owner box ticked when the PR opened does not count as the owner's" {
+  required_body
+  run "$SCRIPT" "$BODY" "" <<<lefthook.yml
+  [ "$status" -eq 0 ]
+  sed -i.bak 's/\[ \]/[x]/' "$BODY"
+  for never in "" null; do
+    run "$SCRIPT" "$BODY" "$never" <<<lefthook.yml
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"ticked when the PR opened"* ]]
+  done
+  run "$SCRIPT" "$BODY" 2026-01-01T00:00:00Z <<<lefthook.yml
+  [ "$status" -eq 0 ]
+  run "$SCRIPT" "$BODY" "" <<<README.md
+  [ "$status" -eq 0 ]
 }
