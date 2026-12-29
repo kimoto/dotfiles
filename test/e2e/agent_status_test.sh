@@ -176,4 +176,83 @@ wait_for_pane "$OUTER" 'Selected pane no longer exists' 50
 [ "$(expand_at "$SESS" '#{pane_id}')" = "$PANE1" ] || die "switcher moved after the picked pane closed"
 echo "== a closed pane leaves the client in place with a message =="
 
+# 9) Reloading .tmux.conf twice more (3 loads total) must not duplicate the
+#    agent-status resync hooks or clear hooks other plugins added, and a split
+#    must recolor the window as often as after the first load.
+reload_conf() {
+  local rc=0 out
+  out="$(tmux -L "$SOCK" source-file "$CONF" 2>&1)" || rc=$?
+  disable_continuum_restore "$SOCK"
+  [ -z "$out" ] || die "reload produced config errors: $out"
+  if [ "$rc" -ne 0 ] && { [ -x "$HOME/.tmux/plugins/tpm/tpm" ] || [ "$rc" -ne 127 ]; }; then
+    die "reload: source-file $CONF failed (exit $rc)"
+  fi
+}
+
+SPLIT_WIN="$(tmux -L "$SOCK" new-window -dP -F '#{window_id}' -t "$SESS")"
+REAL_TMUX="$(command -v tmux)"
+RECOLOR_LOG="$TMUX_TMPDIR/recolor.log"
+mkdir -p "$TMUX_TMPDIR/wrap"
+cat >"$TMUX_TMPDIR/wrap/tmux" <<EOF
+#!/bin/sh
+if [ "\${1:-}" = "set-option" ]; then
+  for a in "\$@"; do
+    if [ "\$a" = "@agent_color" ]; then
+      printf '%s\n' "\$*" >>"$RECOLOR_LOG"
+      break
+    fi
+  done
+fi
+exec "$REAL_TMUX" "\$@"
+EOF
+chmod +x "$TMUX_TMPDIR/wrap/tmux"
+tmux -L "$SOCK" set-environment -t "$SESS" PATH "$TMUX_TMPDIR/wrap:$PATH"
+
+count_split_recolors() {
+  local prev=0 cur=0 stable=0 i=0
+  : >"$RECOLOR_LOG"
+  tmux -L "$SOCK" split-window -d -t "$SPLIT_WIN"
+  while [ "$i" -lt 30 ]; do
+    cur="$(wc -l <"$RECOLOR_LOG" | tr -d ' ')"
+    if [ "$cur" -gt 0 ] && [ "$cur" -eq "$prev" ]; then
+      stable=$((stable + 1))
+      [ "$stable" -ge 3 ] && break
+    else
+      stable=0
+    fi
+    prev="$cur"
+    i=$((i + 1))
+    sleep 0.1
+  done
+  printf '%s\n' "$cur"
+}
+
+recolors_first="$(count_split_recolors)"
+[ "$recolors_first" -ge 1 ] || die "reload: split after first load did not recolor the window"
+
+# Simulate hooks added by third-party plugins before reloading twice.
+tmux -L "$SOCK" set-hook -ga window-layout-changed 'set -s @plugin_layout_changed 1'
+tmux -L "$SOCK" set-hook -ga window-linked 'set -s @plugin_window_linked 1'
+
+reload_conf
+reload_conf
+
+hooks_gw="$(tmux -L "$SOCK" show-hooks -gw)"
+hooks_g="$(tmux -L "$SOCK" show-hooks -g)"
+assert_hook_once() { # <hooks-text> <hook-name> <pattern> <label>
+  local n
+  n="$(printf '%s\n' "$1" | grep -E "^${2}\[[0-9]+\] " | grep -cE "$3" || true)"
+  [ "$n" -eq 1 ] || die "reload: $4 expected 1 entry on $2, found ${n:-0}"
+}
+
+assert_hook_once "$hooks_gw" window-layout-changed '@agent_color' "agent window-layout-changed"
+assert_hook_once "$hooks_g" window-linked '@agent_color' "agent window-linked"
+assert_hook_once "$hooks_gw" window-layout-changed '@plugin_layout_changed' "plugin window-layout-changed"
+assert_hook_once "$hooks_g" window-linked '@plugin_window_linked' "plugin window-linked"
+
+recolors_third="$(count_split_recolors)"
+[ "$recolors_third" -eq "$recolors_first" ] \
+  || die "reload: split recolored $recolors_third times after 3 loads (expected $recolors_first)"
+echo "== after 3 loads agent-status hooks stay single ($recolors_third recolor per split) and plugin hooks stay =="
+
 echo "PASS"
