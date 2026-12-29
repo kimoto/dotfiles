@@ -63,11 +63,43 @@ existing=$(git worktree list --porcelain | awk -v b="refs/heads/$branch" '
     /^branch /    { if (substr($0, 8) == b) { print path; exit } }
 ')
 
+real_dir() {
+    [ -d "$1" ] && (CDPATH='' cd -P -- "$1" 2>/dev/null && pwd -P)
+}
+
+# Check that an existing directory really is a live worktree of this repo on
+# the requested branch (not another repo, a subdirectory, or another branch).
+is_valid_worktree() {
+    local dir="$1" expected_common="$2" expected_branch="$3"
+    local git_top top_real git_common common_real git_branch
+
+    git_top=$(git -C "$dir" rev-parse --show-toplevel 2>/dev/null) &&
+        top_real=$(real_dir "$git_top") &&
+        [ "$top_real" = "$dir" ] &&
+        git_common=$(git -C "$dir" rev-parse --git-common-dir 2>/dev/null) &&
+        common_real=$(CDPATH='' cd -P -- "$dir" 2>/dev/null && real_dir "$git_common") &&
+        [ "$common_real" = "$expected_common" ] &&
+        git_branch=$(git -C "$dir" symbolic-ref --quiet HEAD 2>/dev/null) &&
+        [ "$git_branch" = "refs/heads/$expected_branch" ]
+}
+
 if [ -n "$existing" ]; then
-    if [ "$existing" = "$target" ]; then
-        echo "[worktree] '$branch' already there — reusing it, nothing touched" >&2
-        echo "$target"
-        exit 0
+    existing_real=$(real_dir "$existing" || true)
+    target_real=$(real_dir "$target" || true)
+    if [ -z "$existing_real" ]; then
+        echo "x '$branch' is registered at $existing, but that directory is missing" >&2
+        echo "  move it back or clean up with: git worktree prune" >&2
+        exit 1
+    fi
+    if [ -n "$target_real" ] && [ "$existing_real" = "$target_real" ]; then
+        if is_valid_worktree "$target_real" "$common_dir" "$branch"; then
+            echo "[worktree] '$branch' already there — reusing it, nothing touched" >&2
+            echo "$target"
+            exit 0
+        fi
+        echo "x '$target' is not a valid worktree of this repo on '$branch'" >&2
+        echo "  inspect it first — refusing to touch or reuse it" >&2
+        exit 1
     fi
     echo "x '$branch' is already checked out at: $existing" >&2
     echo "  finish or move that checkout first, or pick another branch name" >&2
