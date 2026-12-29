@@ -97,9 +97,16 @@ jobs:
               printf '%s\n' "$names" >>"$RUNNER_TEMP/files"
             done
             # A failed status, not a failed job: the opener fixes the body, and edited re-runs this.
-            if ! bin/check_review_level.sh "$RUNNER_TEMP/body.md" <"$RUNNER_TEMP/files"; then
-              echo "::error::Mark this PR review: required and add the owner box (docs/routine-prs.md#review-levels)."
-              set_status failure "Touches agent permissions, hooks or workflows: needs review: required + owner box"
+            # REST does not say when a body was last edited, which tells the owner's tick from one the PR opened with.
+            # shellcheck disable=SC2016 # GraphQL variables, not the shell's
+            query='query($owner: String!, $name: String!, $number: Int!) {
+              repository(owner: $owner, name: $name) { pullRequest(number: $number) { lastEditedAt } }
+            }'
+            edited_at=$(gh api graphql -f query="$query" -F owner="${REPO%/*}" -F name="${REPO#*/}" \
+              -F number="$PR" --jq .data.repository.pullRequest.lastEditedAt)
+            if ! bin/check_review_level.sh "$RUNNER_TEMP/body.md" "$edited_at" <"$RUNNER_TEMP/files"; then
+              echo "::error::Needs review: required and an unticked owner box (docs/routine-prs.md#review-levels)."
+              set_status failure "Touches what agents may do: needs review: required and an unticked owner box"
               exit 0
             fi
             # The second pattern is the incomplete list above: the rest may hold a rule.
