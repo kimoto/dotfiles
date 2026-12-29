@@ -462,7 +462,7 @@ scan_check() {
 }
 
 @test "scan check: a gitleaks that misses the token is reported" {
-  FAKE='cat >/dev/null; exit 0' scan_check
+  FAKE='exit 0' scan_check
   [ "$status" -eq 0 ]
   [[ "$output" == *"missed a made-up token"* ]]
 }
@@ -492,5 +492,5 @@ scan_check() {
   jq -e '[.hooks.SessionStart[].hooks[].command | select(contains("claude_secret_scan_check.sh"))] | length == 1' \
     "$SETTINGS"
   "$INSTALLER" --uninstall
-  jq -e '.hooks.SessionStart == null' "$SETTINGS"
+  ! grep -q claude_secret_scan_check.sh "$SETTINGS"
 }

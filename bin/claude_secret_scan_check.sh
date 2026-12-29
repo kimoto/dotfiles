@@ -26,10 +26,13 @@ command -v gitleaks >/dev/null 2>&1 ||
 # A code of its own for a finding: gitleaks exits 1 for its own errors.
 FOUND=3
 args=(stdin --no-banner --redact --log-level error --exit-code "$FOUND")
-config=$(git rev-parse --show-toplevel 2>/dev/null)/.gitleaks.toml
+root=$(git rev-parse --show-toplevel 2>/dev/null)
+config=${root:+$root/.gitleaks.toml}
 [ ! -r "$config" ] || args+=(--config "$config")
-# Split so no scanner flags this file.
-out=$(printf 'token = ghp_%s\n' a1B2c3D4e5F6g7H8i9 | sed 's/$/J0k1L2m3N4o5P6q7R8/' | gitleaks "${args[@]}" 2>&1)
+# Split so no scanner flags this file. A here-string, not a pipe: under
+# pipefail a gitleaks that never reads its input would count as crashed.
+head=a1B2c3D4e5F6g7H8i9 tail=J0k1L2m3N4o5P6q7R8
+out=$(gitleaks "${args[@]}" 2>&1 <<<"ghp_$head$tail")
 status=$?
 [ "$status" -ne "$FOUND" ] || exit 0
 # A repo's own config may drop the rule for this token, so there a miss is no fault.
