@@ -58,6 +58,21 @@ stopped() {
   passed
 }
 
+@test "a last card in the future lets the card through" {
+  card s-1
+  echo "$(($(date +%s) + 600))" >"$XDG_STATE_HOME/claude-card-pace/s-1"
+  card s-1
+  passed
+}
+
+@test "a window that is not a number falls back to the default" {
+  export CLAUDE_CARD_PACE_SECONDS=30m
+  card s-1
+  echo "$(($(date +%s) - 1801))" >"$XDG_STATE_HOME/claude-card-pace/s-1"
+  card s-1
+  passed
+}
+
 @test "another session's card does not count" {
   card s-1
   card s-2

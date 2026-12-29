@@ -13,6 +13,7 @@ set -u
 
 # 30 min: a card this soon after another is usually the same matter, still in the owner's head.
 WINDOW_SECONDS="${CLAUDE_CARD_PACE_SECONDS:-1800}"
+case "$WINDOW_SECONDS" in ''|*[!0-9]*) WINDOW_SECONDS=1800 ;; esac
 # Sibling scripts sit next to the real file, not next to a link to it.
 here=$(dirname "$(readlink -f "$0" 2>/dev/null || printf %s "$0")")
 
@@ -31,7 +32,8 @@ last='' asked=''
 [ ! -r "$state" ] || read -r last asked <"$state" || :
 case "$last" in ''|*[!0-9]*) last=0 ;; esac
 
-if [ "$asked" = asked ] || [ "$((now - last))" -ge "$WINDOW_SECONDS" ]; then
+# A last card in the future means the clock moved: nothing to compare with.
+if [ "$asked" = asked ] || [ "$last" -gt "$now" ] || [ "$((now - last))" -ge "$WINDOW_SECONDS" ]; then
   { printf '%s\n' "$now" >"$state"; } 2>/dev/null
   exit 0
 fi
