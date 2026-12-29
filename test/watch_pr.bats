@@ -250,3 +250,57 @@ answer() {
   [ "$status" -eq 0 ]
   [ "$(waits)" = "10 10" ]
 }
+
+@test "two workflows with a check of the same name are tracked apart" {
+  answer 1 OPEN \
+    '{"workflowName":"ci","name":"lint","conclusion":"FAILURE","startedAt":"2026-11-22T00:10:00Z"}' \
+    '{"workflowName":"docs","name":"lint","conclusion":"SUCCESS","startedAt":"2026-11-22T00:11:00Z"}'
+  answer 2 MERGED
+  run "$SCRIPT" 7
+  [ "$status" -eq 1 ]
+  [ "$output" = "check failed (ci/lint): https://github.com/o/r/pull/7" ]
+}
+
+@test "a check run and a legacy commit status of the same name are two checks" {
+  for n in 1 2 3; do
+    answer "$n" OPEN \
+      '{"name":"ci","status":"COMPLETED","conclusion":"CANCELLED","startedAt":"2026-11-22T00:10:00Z"}' \
+      '{"context":"ci","state":"SUCCESS","startedAt":"2026-11-22T00:11:00Z"}'
+  done
+  answer 4 OPEN \
+    '{"__typename":"CheckRun","name":"ci","conclusion":"SUCCESS","startedAt":"2026-11-22T00:12:00Z"}' \
+    '{"__typename":"StatusContext","context":"ci","state":"FAILURE","startedAt":"2026-11-22T00:11:00Z"}'
+  answer 5 MERGED
+  run "$SCRIPT" 7
+  [ "$status" -eq 1 ]
+  [ "$output" = "check failed (ci): https://github.com/o/r/pull/7" ]
+}
+
+@test "an old failure whose re-run is queued is waited for, not reported" {
+  answer 1 OPEN \
+    '{"name":"ci","status":"COMPLETED","conclusion":"FAILURE","startedAt":"2026-11-22T00:10:00Z"}' \
+    '{"name":"ci","status":"QUEUED","conclusion":"","startedAt":null}'
+  for n in 2 3 4; do
+    answer "$n" OPEN \
+      '{"name":"ci","status":"COMPLETED","conclusion":"FAILURE","startedAt":"2026-11-22T00:10:00Z"}' \
+      '{"name":"ci","status":"COMPLETED","conclusion":"SUCCESS","startedAt":"2026-11-22T00:12:00Z"}'
+  done
+  run "$SCRIPT" 7
+  [ "$status" -eq 5 ]
+  [ "$output" = "checks passed: https://github.com/o/r/pull/7" ]
+  [ "$(waits)" = "10 30 60" ]
+}
+
+@test "a failed poll breaks the row of identical polls that means passed" {
+  answer 1 OPEN '{"name":"ci","conclusion":"SUCCESS"}'
+  answer 2 OPEN '{"name":"ci","conclusion":"SUCCESS"}'
+  echo ERR >"$QUEUE/3"
+  answer 4 OPEN '{"name":"ci","conclusion":"SUCCESS"}'
+  answer 5 OPEN '{"name":"ci","conclusion":"SUCCESS"}'
+  answer 6 OPEN '{"name":"ci","conclusion":"SUCCESS"}'
+  answer 7 MERGED '{"name":"ci","conclusion":"SUCCESS"}'
+  run "$SCRIPT" 7
+  [ "$status" -eq 5 ]
+  [ "$output" = "checks passed: https://github.com/o/r/pull/7" ]
+  [ "$(waits)" = "30 60 60 30 60" ]
+}
