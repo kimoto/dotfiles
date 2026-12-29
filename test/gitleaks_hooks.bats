@@ -433,3 +433,64 @@ commit_scan() {
   run bash -c 'cd "$3" && printf "%s" "$1" | "$2"' _ "$p" "$COMMIT_SCAN" "$TMP"
   [ "$status" -eq 0 ]
 }
+
+# scan_check [dir]: run the session-start check, with $FAKE as gitleaks when set.
+scan_check() {
+  local path=$PATH
+  if [ -n "${FAKE:-}" ]; then
+    mkdir -p "$TMP/fake"
+    printf '#!/bin/sh\n%s\n' "$FAKE" >"$TMP/fake/gitleaks"
+    chmod +x "$TMP/fake/gitleaks"
+    path="$TMP/fake:$PATH"
+  fi
+  run env PATH="$path" bash -c 'jq -nc --arg d "$2" "{cwd: \$d}" | "$1"' _ \
+    "$REPO_ROOT/bin/claude_secret_scan_check.sh" "${1:-$TMP}"
+}
+
+@test "scan check: silent when gitleaks finds the made-up token" {
+  command -v gitleaks >/dev/null || skip "gitleaks not installed"
+  scan_check
+  [ "$status" -eq 0 ]
+  [ -z "$output" ]
+}
+
+@test "scan check: a broken gitleaks is reported before work starts, and does not stop the session" {
+  FAKE='echo "refusing to run" >&2; exit 126' scan_check
+  [ "$status" -eq 0 ]
+  jq -e '.hookSpecificOutput.hookEventName == "SessionStart" and (.systemMessage | contains("refusing to run"))' \
+    <<<"$output"
+}
+
+@test "scan check: a gitleaks that misses the token is reported" {
+  FAKE='exit 0' scan_check
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"missed a made-up token"* ]]
+}
+
+@test "scan check: a broken .gitleaks.toml is reported, one that drops the rule is not" {
+  command -v gitleaks >/dev/null || skip "gitleaks not installed"
+  mkrepo
+  printf 'not toml [\n' >"$REPO/.gitleaks.toml"
+  scan_check "$REPO"
+  [[ "$output" == *"does not work here"* ]]
+  printf '[[rules]]\nid = "x"\nregex = "zzzz"\n' >"$REPO/.gitleaks.toml"
+  scan_check "$REPO"
+  [ -z "$output" ]
+}
+
+@test "scan check: a missing gitleaks is reported" {
+  mkdir "$TMP/bin"
+  for c in jq git env bash; do ln -s "$(command -v "$c")" "$TMP/bin/$c"; done
+  run env PATH="$TMP/bin" bash -c 'echo "{}" | "$1"' _ "$REPO_ROOT/bin/claude_secret_scan_check.sh"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"not installed"* ]]
+}
+
+@test "installer: the scan check is registered once at session start and removed again" {
+  "$INSTALLER"
+  "$INSTALLER"
+  jq -e '[.hooks.SessionStart[].hooks[].command | select(contains("claude_secret_scan_check.sh"))] | length == 1' \
+    "$SETTINGS"
+  "$INSTALLER" --uninstall
+  ! grep -q claude_secret_scan_check.sh "$SETTINGS"
+}

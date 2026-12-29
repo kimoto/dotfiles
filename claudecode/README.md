@@ -75,7 +75,8 @@ ignore rule would apply in every repo on the machine.
   are a person's turn (`bin/claude_prompt_origin.sh`), cloud-only because
   wakes from a claude.ai project reach only cloud sessions. Its `PreToolUse` hook is
   the gitleaks commit scan `install_claude_secret_scan_hook.sh` registers on a
-  workstation, so a cloud session on any repo gets it too, beside the
+  workstation, so a cloud session on any repo gets it too (with the check at
+  session start that it works, `bin/claude_secret_scan_check.sh`), beside the
   privacy review of public-repo writes the same installer registers
   (`bin/claude_public_privacy_check.sh`); commits and pushes get that review
   from git itself, through `.gitconfig`'s `bin/git_hook_claude_privacy.sh`,
