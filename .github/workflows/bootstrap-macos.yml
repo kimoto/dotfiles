@@ -127,9 +127,9 @@ jobs:
         if: steps.cache-cellar.outputs.cache-matched-key != ''
         run: ./ci/brew_cellar_cache.sh restore "$RUNNER_TEMP/cellar.tar"
 
-      # Other runners carry a bin/openssl symlink of the image's own (absolute,
-      # into opt/openssl@3) while brew records openssl@4 as linked. brew owns
-      # neither that file nor a link record for openssl@3, so the step above
+      # Other runners carry a bin/openssl symlink of the image's own, absolute
+      # into opt/openssl@3 or opt/openssl@4; brew's own links are relative,
+      # into Cellar/. brew has no link record for that file, so the step above
       # and `brew link --overwrite` both leave it, and it stops openssl@4 from
       # linking. Remove just that file. After the restore, so a restored
       # openssl@4 gets relinked too.
@@ -139,7 +139,7 @@ jobs:
           target="$(readlink "$prefix/bin/openssl" || true)"
           echo "bin/openssl -> ${target:-not a link}"
           case "$target" in
-            */openssl@3/*)
+            */opt/openssl@*)
               rm "$prefix/bin/openssl"
               if [ -d "$prefix/Cellar/openssl@4" ]; then
                 brew unlink openssl@4
