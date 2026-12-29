@@ -72,6 +72,18 @@ commit_scan() {
   [[ "$output" != *"a secret is staged"* ]]
 }
 
+@test "git hook: gitleaks failing with a code other than 1 still refuses the commit" {
+  mkrepo
+  mkdir -p "$TMP/bin"
+  printf '#!/bin/sh\necho "unknown flag" >&2\nexit 126\n' >"$TMP/bin/gitleaks"
+  chmod +x "$TMP/bin/gitleaks"
+  printf 'hello\n' >"$REPO/a.txt"
+  git -C "$REPO" add a.txt
+  run env PATH="$TMP/bin:$PATH" bash -c 'cd "$1" && "$2"' _ "$REPO" "$GIT_HOOK"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"could not scan"* ]]
+}
+
 @test "git hook: a clean staged change passes" {
   command -v gitleaks >/dev/null || skip "gitleaks not installed"
   mkrepo
@@ -261,6 +273,28 @@ commit_scan() {
   [[ "$output" == *"could not scan"* ]]
   [[ "$output" == *"mise ERROR"* ]]
   [[ "$output" != *"looks like a secret"* ]]
+}
+
+@test "commit: gitleaks failing with a code other than 1 still blocks" {
+  mkrepo
+  mkdir -p "$TMP/bin"
+  printf '#!/bin/sh\ncat >/dev/null\necho "unknown flag" >&2\nexit 126\n' >"$TMP/bin/gitleaks"
+  chmod +x "$TMP/bin/gitleaks"
+  PATH="$TMP/bin:$PATH" commit_scan 'git commit -m x'
+  [ "$status" -eq 2 ]
+  [[ "$output" == *"could not scan"* ]]
+}
+
+@test "commit: a file the scan could not read does not refuse a clean commit" {
+  command -v gitleaks >/dev/null || skip "gitleaks not installed"
+  mkrepo
+  # xargs exits 123 when a file fails to open; root reads anything, so stand in.
+  mkdir -p "$TMP/bin"
+  printf '#!/bin/sh\n"%s" "$@"\nexit 123\n' "$(command -v xargs)" >"$TMP/bin/xargs"
+  chmod +x "$TMP/bin/xargs"
+  printf 'hello\n' >"$REPO/a.txt"
+  PATH="$TMP/bin:$PATH" commit_scan 'git add a.txt && git commit -m x'
+  [ "$status" -eq 0 ]
 }
 
 @test "commit: outside a repo it fails open" {
