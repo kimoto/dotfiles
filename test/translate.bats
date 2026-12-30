@@ -582,7 +582,9 @@ request_field() {
   local made=no sent=no
   [ -e "$REQUEST.key" ] && made=yes
   [ -e "$REQUEST" ] && sent=yes
-  echo '["--quiet", "--summarize", "--clipboard"]' >"$TMP/job.json"
+  # Renamed into place as translate.lua does: a file still being written reads as empty.
+  echo '["--quiet", "--summarize", "--clipboard"]' >"$TMP/job.json.part"
+  mv "$TMP/job.json.part" "$TMP/job.json"
   wait $!
   [ "$made" = yes ]
   [ "$sent" = no ]
