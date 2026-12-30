@@ -19,7 +19,10 @@ setup() {
   cat >"$TMP/bin/tmux" <<'EOF'
 #!/bin/sh
 printf '%s\n' "$*" >>"$CALLS"
-[ "$1" = new-pane ] && echo '%9'
+if [ "$1" = new-pane ]; then
+  printf '%s\n' "$@" >"$NEW_PANE_ARGS"
+  echo '%9'
+fi
 exit 0
 EOF
   cat >"$TMP/bin/ps" <<'EOF'
@@ -29,6 +32,7 @@ EOF
   printf '#!/bin/sh\n' >"$TMP/bin/lsof"
   chmod +x "$TMP/bin/tmux" "$TMP/bin/ps" "$TMP/bin/lsof"
   export CALLS="$TMP/calls"
+  export NEW_PANE_ARGS="$TMP/new_pane_args"
   export TMUX_ASSISTANT_RESURRECT_DIR="$TMP/state"
   PATH="$TMP/bin:$PATH"
 
@@ -68,4 +72,45 @@ write_state() {
   [ "$status" -eq 0 ]
   grep -q "^display-message claude fork: no live claude session in %1$" "$CALLS"
   ! grep -q "^new-pane" "$CALLS"
+}
+
+@test "a bracketed model name like opus[1m] reaches claude verbatim" {
+  write_state
+  export PARENT_ARGS="claude --model opus[1m]"
+  run "$SCRIPT" %1
+  [ "$status" -eq 0 ]
+
+  # Passing separate argv elements (not one shell-command string) makes tmux
+  # exec claude directly instead of running default-shell, where zsh globs
+  # opus[1m]. Strip new-pane's own options the way tmux parses them.
+  cmd_args=()
+  in_cmd=0
+  skip=0
+  while IFS= read -r arg; do
+    if [ "$in_cmd" -eq 1 ]; then
+      cmd_args+=("$arg")
+      continue
+    fi
+    if [ "$skip" -eq 1 ]; then
+      skip=0
+      continue
+    fi
+    case "$arg" in
+      new-pane | -P) ;;
+      -[xyXYFc]) skip=1 ;;
+      --) in_cmd=1 ;;
+      *)
+        in_cmd=1
+        cmd_args+=("$arg")
+        ;;
+    esac
+  done <"$NEW_PANE_ARGS"
+
+  [ "${#cmd_args[@]}" -eq 6 ]
+  [ "${cmd_args[0]}" = "$HOME/.local/bin/claude" ]
+  [ "${cmd_args[1]}" = "--fork-session" ]
+  [ "${cmd_args[2]}" = "--resume" ]
+  [ "${cmd_args[3]}" = "abc123" ]
+  [ "${cmd_args[4]}" = "--model" ]
+  [ "${cmd_args[5]}" = "opus[1m]" ]
 }
