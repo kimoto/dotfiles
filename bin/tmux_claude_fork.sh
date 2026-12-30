@@ -48,20 +48,22 @@ if [ -n "$image" ] && [ -x "$image" ]; then
 	CLAUDE=$image
 fi
 
-cmd="$CLAUDE --fork-session --resume $session"
+set -- "$CLAUDE" --fork-session --resume "$session"
 
 args=$(ps -o args= -p "$pid" 2>/dev/null || true)
 mode=$(printf '%s\n' "$args" | sed -n 's/.*--permission-mode[= ]\{1,\}\([a-zA-Z]\{1,\}\).*/\1/p')
 if [ -n "$mode" ]; then
-	cmd="$cmd --permission-mode $mode"
+	set -- "$@" --permission-mode "$mode"
 fi
 model=$(printf '%s\n' "$args" | sed -n 's/.*--model[= ]\{1,\}\([^ ]\{1,\}\).*/\1/p')
 if [ -n "$model" ]; then
-	cmd="$cmd --model $model"
+	set -- "$@" --model "$model"
 fi
 
 # ListAgents shows no parentage. Geometry mirrors .tmux.conf — change both.
-new=$(tmux new-pane -x 99% -y 70% -X 0% -Y 0% -P -F '#{pane_id}' -c "$cwd" "$cmd")
+# Separate arguments make tmux exec claude directly instead of running one
+# string through default-shell (zsh globs brackets like opus[1m]).
+new=$(tmux new-pane -x 99% -y 70% -X 0% -Y 0% -P -F '#{pane_id}' -c "$cwd" -- "$@")
 tmux set-option -p -t "$new" @claude_fork_parent "$pane"
 
 # The cache expires after an hour, so warn when the parent is past it. mtime
