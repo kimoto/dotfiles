@@ -27,17 +27,45 @@ setup() {
   export CHECK_KEYBINDINGS_NVIM_DIR="$TMP/nvim"
   mkdir -p "$CHECK_KEYBINDINGS_NVIM_DIR/plugins"
   cat >"$CHECK_KEYBINDINGS_NVIM_DIR/keymaps.lua" <<'EOF'
+vim.keymap.set('n', '<C-h>', '<C-w>h', { desc = 'Window: focus left' })
+vim.keymap.set('n', '<C-j>', '<C-w>j', { desc = 'Window: focus down' })
+vim.keymap.set('n', '<C-k>', '<C-w>k', { desc = 'Window: focus up' })
 vim.keymap.set('n', '<C-l>', '<C-w>l', { desc = 'Window: focus right' })
 for i = 1, 3 do
   vim.keymap.set('n', '<leader>' .. i, ':b ' .. i .. '<CR>', { desc = 'Buffer ' .. i })
 end
 vim.keymap.set('n', '<leader>n', ':bn<CR>', { desc = 'Buffer: next' })
 vim.keymap.set("n", "<leader>p", ':bp<CR>', { desc = 'Buffer: previous' })
+vim.keymap.set('n', '<C-i>', '<C-i>', { desc = 'Jump forward (jumplist)' })
+vim.keymap.set('n', '<Esc>', '<Cmd>nohlsearch<CR>', { desc = 'Clear search highlight' })
 EOF
   cat >"$CHECK_KEYBINDINGS_NVIM_DIR/plugins/telescope.lua" <<'EOF'
 vim.keymap.set('n', '<leader>ff', builtin.find_files, { desc = 'Find files' })
 vim.keymap.set('n', '<leader>dr', dap.repl.open, { desc = 'Debug: open REPL' })
 vim.keymap.set('n', '<leader>dl', dap.run_last, { desc = 'Debug: run last' })
+EOF
+  cat >"$CHECK_KEYBINDINGS_NVIM_DIR/plugins/lsp.lua" <<'EOF'
+vim.api.nvim_create_autocmd('LspAttach', {
+  callback = function(ev)
+    local function map(lhs, fn, desc)
+      vim.keymap.set('n', lhs, fn, { buffer = ev.buf, desc = desc })
+    end
+    map('gd', vim.lsp.buf.definition, 'LSP: definition')
+    map('gy', vim.lsp.buf.type_definition, 'LSP: type definition')
+    map('gi', vim.lsp.buf.implementation, 'LSP: implementation')
+  end,
+})
+EOF
+  cat >"$CHECK_KEYBINDINGS_NVIM_DIR/plugins/dap.lua" <<'EOF'
+vim.keymap.set('n', '<F5>', dap.continue, { desc = 'Debug: continue' })
+vim.keymap.set('n', '<F9>', dap.toggle_breakpoint, { desc = 'Debug: toggle breakpoint' })
+vim.keymap.set('n', '<F10>', dap.step_over, { desc = 'Debug: step over' })
+vim.keymap.set('n', '<F11>', dap.step_into, { desc = 'Debug: step into' })
+vim.keymap.set('n', '<S-F11>', dap.step_out, { desc = 'Debug: step out' })
+EOF
+  cat >"$CHECK_KEYBINDINGS_NVIM_DIR/plugins/yanky.lua" <<'EOF'
+vim.keymap.set({ 'n', 'x' }, 'gp', '<Plug>(YankyGPutAfter)', { desc = 'Put after' })
+vim.keymap.set('n', '<C-p>', '<Plug>(YankyPreviousEntry)', { desc = 'Yank ring: older' })
 EOF
   cat >"$CHECK_KEYBINDINGS_ZSHRC" <<'EOF'
 bindkey -e
@@ -245,7 +273,9 @@ EOF
 | ⌃+h/j/k/l | Move between windows |
 | Space+1~3 | Go to buffer 1~3 |
 | Space+n / p | Next / previous buffer |
+| ⌃+o / ⌃+i | Jump back / forward (jumplist) |
 | ⌃+Space | Toggle terminal |
+| Esc | Clear search highlight |
 
 ### Telescope
 
@@ -254,6 +284,31 @@ EOF
 | Space+ff | Find files |
 | Space+dr / Space+dl | Open REPL / run last |
 | Space+j | Jump to definition (any-jump) |
+
+### LSP / completion
+
+| Key | Action |
+|-----|--------|
+| gd / gy / gi | Definition / type definition / implementation |
+| grn / gra / grr | Rename / code action / references (nvim builtin) |
+| K | Hover (nvim builtin) |
+| ⌃+Y (insert) | Accept the selected completion |
+| ⌃+N / ⌃+P (insert) | Next / previous completion |
+
+### Debug (nvim-dap)
+
+| Key | Action |
+|-----|--------|
+| F5 | Continue |
+| F9 | Toggle breakpoint |
+| F10 / F11 / ⇧+F11 | Step over / into / out |
+
+### Plugin defaults worth knowing
+
+| Key | Action |
+|-----|--------|
+| gcc / gc{motion} | Toggle comment (Comment.nvim) |
+| ys / cs / ds | Add / change / delete surround (vim-surround) |
 EOF
 }
 
@@ -715,4 +770,107 @@ EOF
   run "$SCRIPT"
   [ "$status" -eq 1 ]
   [[ "$output" == *"cannot expand <leader> .. key"* ]]
+}
+
+@test "fails when a Neovim window key is renamed out from under the doc" {
+  sed -i.bak "s/'<C-h>'/'<C-a>'/" "$CHECK_KEYBINDINGS_NVIM_DIR/keymaps.lua"
+  run "$SCRIPT"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"binds 'ctrl+a' but KEYBINDINGS.md's Neovim Windows table has no row"* ]]
+  [[ "$output" == *"Neovim Windows table names 'ctrl+h' but no"* ]]
+}
+
+@test "fails when a Neovim window key is commented out" {
+  sed -i.bak "s/^vim.keymap.set('n', '<C-k>'/-- vim.keymap.set('n', '<C-k>'/" \
+    "$CHECK_KEYBINDINGS_NVIM_DIR/keymaps.lua"
+  run "$SCRIPT"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"Neovim Windows table names 'ctrl+k' but no"* ]]
+}
+
+@test "fails when the doc drops a Neovim window key" {
+  sed -i.bak 's/| ⌃+h\/j\/k\/l |/| ⌃+h\/j\/k |/' "$CHECK_KEYBINDINGS_DOC"
+  run "$SCRIPT"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"window keymaps binds 'ctrl+l' but KEYBINDINGS.md's Neovim Windows table has no row"* ]]
+}
+
+@test "fails when an LSP go-to map is renamed in case or letter" {
+  sed -i.bak "s/'gd'/'gD'/" "$CHECK_KEYBINDINGS_NVIM_DIR/plugins/lsp.lua"
+  run "$SCRIPT"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"LSP keymaps binds 'gD' but KEYBINDINGS.md's Neovim LSP table has no row"* ]]
+  [[ "$output" == *"Neovim LSP table names 'gd' but no"* ]]
+}
+
+@test "fails when the middle key of the LSP go-to row changes in the doc" {
+  sed -i.bak 's/| gd \/ gy \/ gi |/| gd \/ gt \/ gi |/' "$CHECK_KEYBINDINGS_DOC"
+  run "$SCRIPT"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"LSP keymaps binds 'gy' but KEYBINDINGS.md's Neovim LSP table has no row"* ]]
+  [[ "$output" == *"Neovim LSP table names 'gt' but no"* ]]
+}
+
+@test "accepts direct vim.keymap.set calls for LSP go-to maps" {
+  cat >"$CHECK_KEYBINDINGS_NVIM_DIR/plugins/lsp.lua" <<'EOF'
+vim.keymap.set('n', 'gd', vim.lsp.buf.definition, { desc = 'LSP: definition' })
+vim.keymap.set('n', 'gy', vim.lsp.buf.type_definition, { desc = 'LSP: type definition' })
+vim.keymap.set('n', 'gi', vim.lsp.buf.implementation, { desc = 'LSP: implementation' })
+EOF
+  run "$SCRIPT"
+  [ "$status" -eq 0 ]
+}
+
+@test "fails when a Neovim debug key is renamed out from under the doc" {
+  sed -i.bak "s/'<F5>'/'<F6>'/" "$CHECK_KEYBINDINGS_NVIM_DIR/plugins/dap.lua"
+  run "$SCRIPT"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"debug keymaps binds 'f6' but KEYBINDINGS.md's Neovim Debug table has no row"* ]]
+  [[ "$output" == *"Neovim Debug table names 'f5' but no"* ]]
+}
+
+@test "fails when the middle key of the debug step row changes in config" {
+  sed -i.bak "s/'<F11>'/'<F12>'/" "$CHECK_KEYBINDINGS_NVIM_DIR/plugins/dap.lua"
+  run "$SCRIPT"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"debug keymaps binds 'f12' but KEYBINDINGS.md's Neovim Debug table has no row"* ]]
+  [[ "$output" == *"Neovim Debug table names 'f11' but no"* ]]
+}
+
+@test "fails when Shift+F11 is renamed in config" {
+  sed -i.bak "s/'<S-F11>'/'<S-F10>'/" "$CHECK_KEYBINDINGS_NVIM_DIR/plugins/dap.lua"
+  run "$SCRIPT"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"debug keymaps binds 'shift+f10' but KEYBINDINGS.md's Neovim Debug table has no row"* ]]
+  [[ "$output" == *"Neovim Debug table names 'shift+f11' but no"* ]]
+}
+
+@test "fails when the doc changes the modifier on Shift+F11" {
+  sed -i.bak 's/⇧+F11/⌃+F11/' "$CHECK_KEYBINDINGS_DOC"
+  run "$SCRIPT"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"debug keymaps binds 'shift+f11' but KEYBINDINGS.md's Neovim Debug table has no row"* ]]
+  [[ "$output" == *"Neovim Debug table names 'ctrl+f11' but no"* ]]
+}
+
+@test "built-in Neovim keys and plugin defaults are not reported" {
+  run "$SCRIPT"
+  [ "$status" -eq 0 ]
+  [[ "$output" != *"grn"* ]]
+  [[ "$output" != *"gcc"* ]]
+  [[ "$output" != *"ctrl+o"* ]]
+}
+
+@test "fails when a covered Neovim group's maps and doc rows are both gone" {
+  : >"$CHECK_KEYBINDINGS_NVIM_DIR/plugins/lsp.lua"
+  sed -i.bak '/| gd \/ gy \/ gi |/d' "$CHECK_KEYBINDINGS_DOC"
+  run "$SCRIPT"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"no goto maps found under the Neovim config"* ]]
+}
+
+@test "a dangling symlink under CHECK_KEYBINDINGS_NVIM_DIR does not break the check" {
+  ln -s nonexistent/target.lua "$CHECK_KEYBINDINGS_NVIM_DIR/usage_tsv.lua"
+  run "$SCRIPT"
+  [ "$status" -eq 0 ]
 }
