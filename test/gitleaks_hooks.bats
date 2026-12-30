@@ -286,12 +286,13 @@ commit_scan() {
 }
 
 @test "commit: a file the scan could not read does not refuse a clean commit" {
-  command -v gitleaks >/dev/null || skip "gitleaks not installed"
   mkrepo
   # xargs exits 123 when a file fails to open; root reads anything, so stand in.
   mkdir -p "$TMP/bin"
   printf '#!/bin/sh\n"%s" "$@"\nexit 123\n' "$(command -v xargs)" >"$TMP/bin/xargs"
-  chmod +x "$TMP/bin/xargs"
+  # A clean verdict from a stand-in, so this runs where gitleaks is not installed.
+  printf '#!/bin/sh\ncat >/dev/null\n' >"$TMP/bin/gitleaks"
+  chmod +x "$TMP/bin/xargs" "$TMP/bin/gitleaks"
   printf 'hello\n' >"$REPO/a.txt"
   PATH="$TMP/bin:$PATH" commit_scan 'git add a.txt && git commit -m x'
   [ "$status" -eq 0 ]
