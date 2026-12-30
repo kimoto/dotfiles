@@ -5,18 +5,18 @@
 # Service mode (.aerospace.toml's `key = command` bindings), tmux's With
 # prefix and Copy mode (.tmux.conf), tmux's no-prefix tables (.tmux.conf's -n
 # binds, through the keys Ghostty sends), Text editing (hammerspoon/init.lua's
-# remaps, in one direction: the rest of that table is macOS built-in), and
+# remaps, in one direction: the rest of that table is macOS built-in),
 # zsh's keys (.zshrc's `bindkey` lines) and Abbreviations
-# (config/zsh/abbr.zsh's ABBR_MAP), and Neovim's Space (leader) keys
-# (config/nvim/lua's `vim.keymap.set` lines). A
+# (config/zsh/abbr.zsh's ABBR_MAP), and Neovim's Space (leader), window
+# (Ctrl+h/j/k/l), LSP go-to (gd/gy/gi) and debug (F5/F9/F10/F11/Shift+F11)
+# keys (config/nvim/lua's `vim.keymap.set` and local `map` calls). A
 # renamed or removed keybind fails here instead of leaving the reference
 # quietly wrong — the failure mode claudecode/rules/tooling.md names: a rule
 # held up by remembering.
 #
-# Not covered yet: Neovim's non-leader keys (Ctrl, Tab, g-prefixed LSP maps,
-# insert-mode completion), whose cells mix plugin defaults and builtins with
-# maps;
-# and the tables no config here binds.
+# Not covered yet: Neovim's remaining non-leader keys (Tab, Esc, jumplist
+# Ctrl+o/i, Ctrl+Space, yank-ring and insert-mode completion), whose cells mix
+# plugin defaults and builtins with maps; and the tables no config here binds.
 
 set -euo pipefail
 
@@ -65,6 +65,8 @@ NVIM_LEADER_BOUND_ELSEWHERE=(
   "Space+j" # any-jump.vim's own default mapping
 )
 
+NVIM_LUA_FILES=()
+
 # canon_to <key spec>: REPLY is the spec in canonical form. In REPLY and not
 # printed, because reading it back with "$(...)" would start a process per key.
 # A spec (a Ghostty trigger like "super+shift+o", or a KEYBINDINGS.md token
@@ -81,6 +83,10 @@ canon_to() {
   # Guarded because bash 3.2 under `set -u` exits on an empty "${parts[@]}",
   # which an empty key name produces.
   for part in ${parts[@]+"${parts[@]}"}; do
+    if [[ "$part" == *[[:upper:]]* ]]; then
+      lowercase_to "$part"
+      part="$REPLY"
+    fi
     case "$part" in
       super | cmd | '⌘') have_cmd=1 ;;
       alt | option | '⌥') have_alt=1 ;;
@@ -98,10 +104,6 @@ canon_to() {
       backslash) base="\\" ;;
       semicolon) base=";" ;;
       minus) base="-" ;;
-      *[[:upper:]]*)
-        lowercase_to "$part"
-        base="$REPLY"
-        ;;
       *) base="$part" ;;
     esac
   done
@@ -307,15 +309,16 @@ tmux_configured_keys() {
 # $3, if given, is a grep -E pattern for whole rows (Key *and* Action
 # columns) to drop before the Key column is extracted — matching against
 # the Key column alone would be too late to see text like "(Windows only)"
-# that lives in Action.
+# that lives in Action. $4, if given, keeps only rows matching it.
 table_cells() {
   # The patterns go in by the environment: awk -v would eat their backslashes.
-  START_RE="$1" STOP_RE="$2" EXCLUDE_RE="${3:-}" awk '
+  START_RE="$1" STOP_RE="$2" EXCLUDE_RE="${3:-}" INCLUDE_RE="${4:-}" awk '
     $0 ~ ENVIRON["START_RE"] { insection = 1; next }
     !insection { next }
     $0 ~ ENVIRON["STOP_RE"] { exit }
     !/^\| / || /^\| (Key|Word|Command) +\|/ { next }
     ENVIRON["EXCLUDE_RE"] != "" && $0 ~ ENVIRON["EXCLUDE_RE"] { next }
+    ENVIRON["INCLUDE_RE"] != "" && $0 !~ ENVIRON["INCLUDE_RE"] { next }
     {
       # A key cell can hold the | key only escaped, as \|, which must not end it.
       gsub(/\\\|/, "@PIPE@")
@@ -624,14 +627,29 @@ shell_helper_documented_names() {
   printf '%s\n' "$names"
 }
 
+# Populate NVIM_LUA_FILES with every readable .lua file under $NVIM_DIR,
+# skipping dangling symlinks (e.g. usage_tsv.lua in a `cp -r` copy).
+nvim_lua_files_load() {
+  local f
+  NVIM_LUA_FILES=()
+  while IFS= read -r f; do
+    if [ -f "$f" ]; then
+      NVIM_LUA_FILES+=("$f")
+    fi
+  done < <(find "$NVIM_DIR" -name '*.lua' 2>/dev/null | sort)
+  if [ "${#NVIM_LUA_FILES[@]}" -eq 0 ]; then
+    NVIM_LUA_FILES=(/dev/null)
+  fi
+}
+
 # The leader keys config/nvim's Lua maps, one "Space+<keys>" per line:
 # every `'<leader>xx'` lhs of a `vim.keymap.set` line, and a
 # `'<leader>' .. i` lhs expanded over the `for i = lo, hi do` above it.
 # Exits non-zero when none is found, so a moved config fails instead of
 # comparing an empty set.
 nvim_configured_leader_keys() {
-  find "$NVIM_DIR" -name '*.lua' -exec cat {} + |
-    awk '
+  nvim_lua_files_load
+  awk '
       /^[[:space:]]*--/ { next }
       match($0, /for [A-Za-z_]+ = [0-9]+, *[0-9]+ do/) {
         split(substr($0, RSTART + 4, RLENGTH - 7), f, /[ =,]+/)
@@ -651,7 +669,7 @@ nvim_configured_leader_keys() {
         if (!found) print "x no <leader> maps found under the Neovim config" > "/dev/stderr"
         if (!found || bad) exit 1
       }
-    ' | sort -u
+    ' "${NVIM_LUA_FILES[@]}" | sort -u
 }
 
 # The Space keys the Neovim tables name, one "Space+<keys>" per line. A cell
@@ -677,6 +695,217 @@ nvim_documented_leader_keys() {
           printf 'Space+%s\n' "$keys"
         fi
       done <<<"${cell// \/ /$nl}"
+    done | sort -u
+}
+
+# nvim_canon_to <lhs>: REPLY is a Neovim lhs in canonical form. A single
+# bracketed key spec (<C-h>, <F5>, <S-F11>) normalizes through canon_to to
+# match KEYBINDINGS.md's modifier notation; plain key sequences (gd, gD) keep
+# their case because Neovim binds lowercase and uppercase separately.
+nvim_canon_to() {
+  local raw="$1" inner spec=""
+  if [[ "$raw" == "<"*">" && "${#raw}" -gt 2 ]]; then
+    inner="${raw#<}"
+    inner="${inner%>}"
+    if [[ "$inner" != *"<"* && "$inner" != *">"* ]]; then
+      while [[ "$inner" == [CcSsMmAaDd]-?* ]]; do
+        case "${inner:0:1}" in
+          C | c) spec="${spec}ctrl+" ;;
+          S | s) spec="${spec}shift+" ;;
+          M | m | A | a) spec="${spec}alt+" ;;
+          D | d) spec="${spec}cmd+" ;;
+        esac
+        inner="${inner:2}"
+      done
+      canon_to "${spec}${inner}"
+      return
+    fi
+  fi
+  REPLY="$raw"
+}
+
+# nvim_doc_canon_to <token>: REPLY is one Neovim KEYBINDINGS.md token in the
+# same canonical form as nvim_canon_to. Modifier combos, F-keys and named
+# special keys normalize through canon_to; plain key sequences keep their case.
+nvim_doc_canon_to() {
+  local tok="$1"
+  local fkey_re='^[Ff][0-9]+$'
+  if [[ "$tok" == *+* ]] || [[ "$tok" =~ $fkey_re ]]; then
+    canon_to "$tok"
+    return
+  fi
+  case "$tok" in
+    Esc | Tab | Enter | Space | Backspace | Left | Right | Up | Down)
+      canon_to "$tok"
+      return
+      ;;
+  esac
+  REPLY="$tok"
+}
+
+# One key cell from a Neovim table expanded into its canonical non-leader
+# key(s), one per line: " / " alternates (sharing the preceding alternate's
+# modifiers when a later one has none of its own) and unspaced "/" base lists
+# ("⌃+h/j/k/l") become separate lines. Space+ (leader) entries are skipped
+# because nvim_documented_leader_keys covers them.
+expand_nvim_cell() {
+  local cell="$1" part base prefix mods_prefix="" item
+  local nl=$'\n'
+  local -a items
+  while IFS= read -r part; do
+    if [[ "$part" == *+* ]]; then
+      mods_prefix="${part%+*}+"
+    elif [ -n "$mods_prefix" ]; then
+      part="${mods_prefix}${part}"
+    fi
+    if [[ "$part" == Space+* ]]; then
+      continue
+    fi
+    base="${part##*+}"
+    if [[ "$base" == *"/"* && "$base" != "/" ]]; then
+      prefix="${part%+*}"
+      if [ "$prefix" = "$part" ]; then
+        prefix=""
+      else
+        prefix="${prefix}+"
+      fi
+      IFS='/' read -ra items <<<"$base"
+      for item in ${items[@]+"${items[@]}"}; do
+        nvim_doc_canon_to "${prefix}${item}"
+        printf '%s\n' "$REPLY"
+      done
+    else
+      nvim_doc_canon_to "$part"
+      printf '%s\n' "$REPLY"
+    fi
+  done <<<"${cell// \/ /$nl}"
+}
+
+# Non-leader Neovim maps for one covered group ("window", "goto", or "debug"),
+# one canonical key per line. Recognizes both direct `vim.keymap.set(...)`
+# calls and calls through a file-local helper such as `plugins/lsp.lua`'s
+# `local function map(lhs, fn, desc)`. Exits non-zero when none is found, so a
+# moved or reshaped config fails instead of comparing an empty set.
+nvim_configured_non_leader_keys() {
+  local kind="$1" lhs
+  nvim_lua_files_load
+  awk -v kind="$kind" '
+    BEGIN {
+      q = "(\"[^\"]+\"|\047[^\047]+\047)"
+      mode = "(" q "|[{][^}]+[}])"
+      ks_prefix = "keymap\\.set\\([[:space:]]*" mode "[[:space:]]*,[[:space:]]*"
+      ks_re = ks_prefix q "[[:space:]]*,"
+      fn_re = "local[[:space:]]+function[[:space:]]+[A-Za-z_][A-Za-z0-9_]*"
+      fn_re = fn_re "[[:space:]]*\\([[:space:]]*[A-Za-z_][A-Za-z0-9_]*"
+    }
+    FNR == 1 {
+      helper = ""
+      cand = ""
+      cand_param = ""
+    }
+    /^[[:space:]]*--/ { next }
+    {
+      if (cand == "" && match($0, fn_re)) {
+        sig = substr($0, RSTART, RLENGTH)
+        sub(/^local[[:space:]]+function[[:space:]]+/, "", sig)
+        split(sig, p, /[[:space:]]*\([[:space:]]*/)
+        cand = p[1]
+        cand_param = p[2]
+      }
+      if (cand != "") {
+        if ($0 ~ /keymap\.set\(/ &&
+            $0 ~ (",[[:space:]]*" cand_param "[[:space:]]*,")) {
+          helper = cand
+          cand = ""
+          cand_param = ""
+          next
+        }
+        if ($0 ~ /(^|[[:space:]])end([[:space:]]|$)/) {
+          cand = ""
+          cand_param = ""
+          next
+        }
+      }
+
+      lhs = ""
+      rhs = ""
+      if ($0 ~ /keymap\.set\(/ && match($0, ks_re)) {
+        call = substr($0, RSTART, RLENGTH)
+        rhs = substr($0, RSTART + RLENGTH)
+        sub(ks_prefix, "", call)
+        sub(/[[:space:]]*,$/, "", call)
+        lhs = substr(call, 2, length(call) - 2)
+      } else if (helper != "") {
+        h_prefix = "^[[:space:]]*" helper "[[:space:]]*\\([[:space:]]*"
+        h_re = h_prefix q "[[:space:]]*,"
+        if (match($0, h_re)) {
+          call = substr($0, RSTART, RLENGTH)
+          rhs = substr($0, RSTART + RLENGTH)
+          sub(h_prefix, "", call)
+          sub(/[[:space:]]*,$/, "", call)
+          lhs = substr(call, 2, length(call) - 2)
+        }
+      }
+
+      if (lhs == "" || lhs ~ /^<[Ll][Ee][Aa][Dd][Ee][Rr]>/) next
+
+      rhs_arg = rhs
+      if (rhs_arg !~ /^[[:space:]]*function[[:space:]]*\(/) {
+        sub(/,.*/, "", rhs_arg)
+      }
+
+      hit = 0
+      if (kind == "window") {
+        if (rhs_arg ~ /<[Cc]-[Ww]>/ || rhs_arg ~ /wincmd/) hit = 1
+      } else if (kind == "goto") {
+        if (FILENAME ~ /(^|\/)lsp\.lua$/ || rhs_arg ~ /vim\.lsp\.buf\./) hit = 1
+      } else if (kind == "debug") {
+        if (FILENAME ~ /(^|\/)dap\.lua$/ ||
+            lhs ~ /^<([CcSsMmAaDd]-)*[Ff][0-9]+>$/) hit = 1
+      }
+      if (hit) {
+        print lhs
+        found++
+      }
+    }
+    END {
+      if (!found) {
+        print "x no " kind " maps found under the Neovim config" > "/dev/stderr"
+        exit 1
+      }
+    }
+  ' "${NVIM_LUA_FILES[@]}" |
+    while IFS= read -r lhs; do
+      nvim_canon_to "$lhs"
+      printf '%s\n' "$REPLY"
+    done | sort -u
+}
+
+# The Neovim window-navigation keys documented in "### Windows / buffers / tools".
+nvim_documented_window_keys() {
+  local cell
+  table_cells '^### Windows / buffers' '^### |^---$' '^\| *Space\+' '[Ww]indow' |
+    while IFS= read -r cell; do
+      expand_nvim_cell "$cell"
+    done | sort -u
+}
+
+# The Neovim LSP go-to keys documented in "### LSP / completion"
+# (excluding nvim builtins and insert-mode completion keys).
+nvim_documented_goto_keys() {
+  local cell
+  table_cells '^### LSP' '^### |^---$' '\(nvim builtin\)|\(insert\)|^\| *Space\+' |
+    while IFS= read -r cell; do
+      expand_nvim_cell "$cell"
+    done | sort -u
+}
+
+# The non-leader debug keys documented in "### Debug (nvim-dap)".
+nvim_documented_debug_keys() {
+  local cell
+  table_cells '^### Debug' '^### |^---$' '^\| *Space\+' |
+    while IFS= read -r cell; do
+      expand_nvim_cell "$cell"
     done | sort -u
 }
 
@@ -767,5 +996,17 @@ nvim_keys="$(nvim_configured_leader_keys)" || rc=1
 compare_keys "config/nvim's keymaps" "$nvim_keys" \
   "KEYBINDINGS.md's Neovim section" "$(nvim_documented_leader_keys)" \
   "$(printf '%s\n' "${NVIM_LEADER_BOUND_ELSEWHERE[@]}")" || rc=1
+
+nvim_window_keys="$(nvim_configured_non_leader_keys window)" || rc=1
+compare_keys "config/nvim's window keymaps" "$nvim_window_keys" \
+  "KEYBINDINGS.md's Neovim Windows table" "$(nvim_documented_window_keys)" || rc=1
+
+nvim_goto_keys="$(nvim_configured_non_leader_keys goto)" || rc=1
+compare_keys "config/nvim's LSP keymaps" "$nvim_goto_keys" \
+  "KEYBINDINGS.md's Neovim LSP table" "$(nvim_documented_goto_keys)" || rc=1
+
+nvim_debug_keys="$(nvim_configured_non_leader_keys debug)" || rc=1
+compare_keys "config/nvim's debug keymaps" "$nvim_debug_keys" \
+  "KEYBINDINGS.md's Neovim Debug table" "$(nvim_documented_debug_keys)" || rc=1
 
 exit "$rc"
