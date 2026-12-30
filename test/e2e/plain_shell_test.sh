@@ -33,6 +33,11 @@ run_in_pty() {
     script -q -e -c "$1" /dev/null </dev/null 2>&1
 }
 
+run_bash_stdin() {
+  env -i HOME="$HOME_DIR" PATH="$PATH" TERM=xterm-256color LANG=C.UTF-8 \
+    bash --rcfile "$REPO/.bashrc" -i <"$1" 2>&1
+}
+
 errors='command not found|not found:|No such file|no such file|parse error|syntax error'
 
 check() {
@@ -55,6 +60,49 @@ command -v "$(git var GIT_EDITOR)" >/dev/null && echo BASH_GIT_EDITOR_OK
 PROBE
 bash_out="$(run_in_pty "bash -i -c 'source $HOME_DIR/probe.bash'")"
 check "bash -i" "$bash_out" BASH_LS_OK BASH_GIT_PAGER_OK BASH_GIT_EDITOR_OK
+
+# Interactive bash reading stdin (not -c, which never prints PS0): command
+# output must start with no extra prompt text, and PS0 must stay unset.
+cat >"$HOME_DIR/stdin.bash" <<'PROBE'
+printf "MARKER\n"
+if [ -z "${PS0+x}" ]; then printf "PS0_UNSET\n"; fi
+exit 0
+PROBE
+bash_stdin_out="$(run_bash_stdin "$HOME_DIR/stdin.bash")"
+printf '== bash stdin ==\n%s\n' "$bash_stdin_out"
+if grep -E "$errors" <<<"$bash_stdin_out"; then
+  die "bash stdin printed an error"
+fi
+grep -qxF 'MARKER' <<<"$bash_stdin_out" ||
+  die "bash stdin: expected exact line MARKER (extra prompt text before command output)"
+grep -qxF 'PS0_UNSET' <<<"$bash_stdin_out" ||
+  die "bash stdin: PS0 should stay unset"
+
+# px swaps PS1 between the long and short prompts and back, leaving PS0 unset.
+cat >"$HOME_DIR/px.bash" <<'PROBE'
+printf 'PX_BEFORE=%s\n' "$PS1"
+px
+printf 'PX_AFTER1=%s\n' "$PS1"
+if [ -z "${PS0+x}" ]; then printf "PS0_UNSET_1\n"; fi
+px
+printf 'PX_AFTER2=%s\n' "$PS1"
+if [ -z "${PS0+x}" ]; then printf "PS0_UNSET_2\n"; fi
+exit 0
+PROBE
+bash_px_out="$(run_bash_stdin "$HOME_DIR/px.bash")"
+printf '== bash px ==\n%s\n' "$bash_px_out"
+if grep -E "$errors" <<<"$bash_px_out"; then
+  die "bash px printed an error"
+fi
+px_before="$(sed -n 's/^PX_BEFORE=//p' <<<"$bash_px_out")"
+px_after1="$(sed -n 's/^PX_AFTER1=//p' <<<"$bash_px_out")"
+px_after2="$(sed -n 's/^PX_AFTER2=//p' <<<"$bash_px_out")"
+[ -n "$px_before" ] || die "bash px: missing initial PS1"
+[ -n "$px_after1" ] || die "bash px: missing swapped PS1"
+[ "$px_after1" != "$px_before" ] || die "bash px: first px did not change PS1"
+[ "$px_after2" = "$px_before" ] || die "bash px: second px did not restore PS1"
+grep -qxF 'PS0_UNSET_1' <<<"$bash_px_out" || die "bash px: PS0 set after first px"
+grep -qxF 'PS0_UNSET_2' <<<"$bash_px_out" || die "bash px: PS0 set after second px"
 
 # Each probe prints a marker only when the command it names really worked.
 probe="$HOME_DIR/probe.zsh"

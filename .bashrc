@@ -4,7 +4,7 @@ ulimit -c 0
 # Interactive shells only.
 if [[ "$PS1" ]]; then
   workdir="\[\e[34m\]\w\[\e[m\]"
-  PS0="\u $workdir\\$ "
+  _px_alt_ps1="\u $workdir\\$ "
   PS1="\u@\H $workdir\\$ "
   unset workdir
 
@@ -61,7 +61,7 @@ if [[ "$PS1" ]]; then
 
   # Swap between the short and the long prompt.
   function px {
-    local tmp=$PS0; PS0=$PS1; PS1=$tmp;
+    local tmp="$_px_alt_ps1"; _px_alt_ps1="$PS1"; PS1="$tmp";
   }
 
   if [[ -e "$HOME/.bashrc.local" ]]; then
