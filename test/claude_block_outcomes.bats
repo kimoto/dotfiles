@@ -111,6 +111,23 @@ prompt() { # <text>
   [[ "$output" == *"$(printf '1\tauto_mode\tdestructive_or_unwanted_actions\tnot_retried')"* ]]
 }
 
+@test "each guard's stop is told from unrelated work and from its rework" {
+  local case said why
+  for case in "$PRIVATE|privacy_check" 'gitleaks found what looks like a secret|secret_scan' \
+    'This push publishes 3 commits|review_gate'; do
+    why="${case#*|}"
+    said="PreToolUse:Bash hook error: ${case%|*}"
+    : >"$T"
+    bash_call a 'git commit -m "one two three four" && git push' "$said" true
+    bash_call b 'ls' fine
+    outcomes "$T"
+    [[ "$output" == "$(printf '1\t%s\t' "$why")"*not_retried ]]
+    bash_call c 'git commit -m "wholly other and longer words, five six seven" && git push -u origin x' done
+    outcomes "$T"
+    [[ "$output" == "$(printf '1\t%s\t' "$why")"*changed_then_passed ]]
+  done
+}
+
 @test "a retry that fails or is stopped again is not a pass" {
   bash_call a 'git push' "$PRIVATE" true
   bash_call b 'git push' "$PRIVATE" true

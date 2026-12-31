@@ -159,7 +159,7 @@ judge='
         privacy_check: "\\b(git\\b[^;&|]*\\b(commit|push)|gh +(api|pr|issue|release|gist|repo))\\b",
         secret_scan: "\\bgit\\b[^;&|]*\\bcommit\\b",
         review_gate: "\\b(git\\b[^;&|]*\\bpush|gh +(api|pr))\\b"}[$guard];
-    def kinds($re): [match($re; "g").captures[0].string | [scan("^[a-z]+|[a-z]+$")] | join(" ")] | unique;
+    def kinds($re): [match($re; "g").string | [scan("^[a-z]+|[a-z]+$")] | join(" ")] | unique;
     # A guard that names its replacement.
     def instead($guard): {send_later_gate: "create_trigger$"}[$guard];
 
