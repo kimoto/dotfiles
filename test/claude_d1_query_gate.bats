@@ -79,6 +79,22 @@ denied() {
   denied 手元の
 }
 
+@test "a quote inside a quote, a missing space or a second statement hides no join" {
+  for q in 'SELECT "--" FROM a JOIN b ON 1' "SELECT \"a'b\" FROM x JOIN y ON x.i=y.i WHERE c='z'" \
+    'SELECT * FROM"a" JOIN"b"' 'SELECT * FROM (a), b' \
+    'EXPLAIN QUERY PLAN SELECT 1; SELECT * FROM a JOIN b' $'SELECT * FROM a JOIN b ON\nexplain query plan'; do
+    gate "$q"
+    denied 手元の
+  done
+}
+
+@test "the elements of one JSON value are not a second table" {
+  q="SELECT value FROM json_each('[1]', '\$')"
+  planned "$q" 'SEARCH json_each VIRTUAL TABLE INDEX 1:'
+  gate "$q"
+  passed
+}
+
 @test "words in quotes and comments are not tables" {
   q="SELECT 1 FROM a WHERE t='it''s from b join c' -- from d
     /* join e */ AND u IS NOT DISTINCT FROM 1 AND attrs->>'\$.\"from x\"'='1'"
@@ -106,6 +122,9 @@ denied() {
   planned "SELECT 1 FROM a WHERE x=1;" 'SCAN a USING COVERING INDEX i'
   gate "SELECT 1  FROM a WHERE x=1"
   denied SCAN
+  planned "SELECT 1 FROM a WHERE n='walk ok'" 'SCAN a'
+  gate "SELECT 1 FROM a WHERE n='walk ok'"
+  denied SCAN
   gate "SELECT 1 FROM a WHERE x=1 /* walk ok: 40 rows */"
   passed
 }
@@ -128,6 +147,7 @@ denied() {
 @test "an answer kept twice counts once, and other tools' text not at all" {
   answered c1 600000
   answered c1 600000
+  export CLAUDE_D1_SESSION_ROWS=1e3
   answered c2 9000000 Bash
   planned "SELECT 1 FROM a" 'SEARCH a USING INDEX i (x=?)'
   gate "SELECT 1 FROM a"

@@ -23,21 +23,25 @@ set -u
 # A fifth of the free 5M: room for a real look, and five such sessions still
 # fit in a day.
 MAX_ROWS="${CLAUDE_D1_SESSION_ROWS:-1000000}"
+case "$MAX_ROWS" in *[!0-9]*) MAX_ROWS=1000000 ;; esac
 # Sibling scripts sit next to the real file, not next to a link to it.
 here=$(dirname "$(readlink -f "$0" 2>/dev/null || printf %s "$0")")
 
 command -v jq >/dev/null 2>&1 || exit 0
 payload=$(cat 2>/dev/null) || exit 0
 
-# "ok", "plan" for a query that only asks for one, or "joins" for more than one table reference. Text in quotes and
-# comments goes first, so a word inside them is not counted.
+# "ok", "plan" for a query that only asks for one, or "joins" for more than one
+# table reference or statement. Text in quotes and comments goes first, in one
+# pass, so a word or a quote inside them is not counted.
 shape=$(printf '%s' "$payload" | jq -r '
   select(.hook_event_name == "PreToolUse") | .tool_input.sql | select(type == "string")
-  | gsub("\u0027(?:[^\u0027]|\u0027\u0027)*\u0027|--[^\n]*|/\\*(?:[^*]|\\*(?!/))*\\*/"; " ")
-  | gsub("\"[^\"]*\"|`[^`]*`|\\[[^\\]]*\\]"; "q") | ascii_downcase
-  | gsub("\\bdistinct\\s+from\\b"; " ")
-  | if test("^\\s*explain\\s+query\\s+plan\\b") then "plan"
-    elif ([scan("\\bfrom\\b|\\bjoin\\b|^\\s*update\\b")] | length) > 1 then "joins"
+  | gsub("(?<comment>--[^\n]*|/\\*(?:[^*]|\\*(?!/))*\\*/)"
+      + "|\u0027(?:[^\u0027]|\u0027\u0027)*\u0027|\"[^\"]*\"|`[^`]*`|\\[[^\\]]*\\]";
+      if .comment then " " else " q " end)
+  | ascii_downcase | gsub("\\bdistinct\\s+from\\b|\\bjson_(?:each|tree)\\s*\\([^()]*\\)"; " q ")
+  | if test(";\\s*[^;\\s]") or test("\\bfrom\\s*\\((?!\\s*select\\b)") then "joins"
+    elif test("\\A\\s*explain\\s+query\\s+plan\\b") then "plan"
+    elif ([scan("\\bfrom\\b|\\bjoin\\b|\\A\\s*update\\b")] | length) > 1 then "joins"
     elif test("\\bfrom\\s(?:(?!\\b(?:where|group|order|limit|having|window|union|returning)\\b)[^;)])*,") then "joins"
     else "ok" end' 2>/dev/null) || exit 0
 [ -n "$shape" ] || exit 0
@@ -50,7 +54,7 @@ rows_read() {
   [ -r "$transcript" ] || return 0
   grep -E 'd1_database_query|rows_read' "$transcript" 2>/dev/null | jq -Rnr '
     reduce (inputs | fromjson? | .message.content? | arrays | .[] | objects) as $c ({};
-      if $c.type == "tool_use" and (($c.name // "") | endswith("__d1_database_query")) then .[$c.id] = 0
+      if $c.type == "tool_use" and (($c.name // "") | endswith("__d1_database_query")) then .[$c.id] //= 0
       elif $c.type == "tool_result" and has($c.tool_use_id // "") then
         .[$c.tool_use_id] = ([$c.content | if type == "string" then . else (.[]? | .text? // empty) end
           | scan("\"rows_read\"\\s*:\\s*([0-9]+)")[0] | tonumber] | add // 0)
@@ -62,7 +66,7 @@ rows_read() {
 plan_seen() {
   grep -F d1_database_query "$transcript" 2>/dev/null >/dev/null || { echo none; return 0; }
   sql=$(printf '%s' "$payload" | jq -r .tool_input.sql)
-  jq -Rnr --arg sql "$sql" '
+  grep -E 'd1_database_query|detail' "$transcript" | jq -Rnr --arg sql "$sql" '
     def plain: gsub("--[^\n]*|/\\*(?:[^*]|\\*(?!/))*\\*/"; " ") | gsub("[\\s;]+"; " ") | sub("^ "; "") | sub(" $"; "");
     ("explain query plan " + ($sql | plain) | ascii_downcase) as $want
     | reduce (inputs | fromjson? | .message.content? | arrays | .[] | objects) as $c ({ids: {}, plan: null};
@@ -74,7 +78,7 @@ plan_seen() {
         else . end)
     | if .plan == null then "none"
       else ([.plan | scan("\"detail\"\\s*:\\s*\"SCAN ([^ \"]+)")[0]][0]) as $w
-        | if $w then "walk \($w)" else "seek" end end' "$transcript" 2>/dev/null
+        | if $w then "walk \($w)" else "seek" end end' 2>/dev/null
 }
 
 deny() {
@@ -89,7 +93,7 @@ deny() {
 way='要る行を日付などで絞って1回だけ取り、手元の SQLite に入れて結合・集計する。'
 if [ "$shape" = joins ]; then
   deny many_tables "$(printf '%s' \
-    'D1 の生 SQL は、表を1回だけ読む形に限る（JOIN・副問い合わせ・WITH・表の並べ書きは止める）。' \
+    'D1 の生 SQL は、表を1回だけ読む形に限る（JOIN・副問い合わせ・WITH・表の並べ書き・; でつないだ2文目は止める）。' \
     '読んだ行はかけ算で増え、1日の無料枠はアカウント全体で1つなので、' \
     "使い切ると全部の DB が 00:00 UTC まで止まる。$way")"
 fi
@@ -105,7 +109,8 @@ none)
     'D1 の生 SQL は、先に同じ文の頭に EXPLAIN QUERY PLAN を付けて実行計画を見る（読んだ行は 0 のまま）。' \
     'SEARCH なら同じ文をそのまま流せる。')" ;;
 walk*)
-  printf '%s' "$payload" | jq -e '.tool_input.sql | test("walk ok"; "i")' >/dev/null 2>&1 ||
+  printf '%s' "$payload" | jq -e '.tool_input.sql
+      | test("--[^\\n]*walk ok|/\\*(?:(?!\\*/).)*walk ok"; "im")' >/dev/null 2>&1 ||
     deny full_walk "$(printf '%s' \
       '実行計画が SCAN（表の全行を読む）。索引の先頭の列でも絞る。' \
       "全行でも小さい表なら、文に /* walk ok: 約N行 */ を足せば通る。$way")" ;;
