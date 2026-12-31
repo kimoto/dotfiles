@@ -93,6 +93,10 @@ denied() {
   planned "$q" 'SEARCH json_each VIRTUAL TABLE INDEX 1:'
   gate "$q"
   passed
+  q="SELECT value FROM json_each(json_extract('{}', '\$.a'), '\$')"
+  planned "$q" 'SEARCH json_each VIRTUAL TABLE INDEX 1:'
+  gate "$q"
+  passed
 }
 
 @test "words in quotes and comments are not tables" {
@@ -127,6 +131,39 @@ denied() {
   denied SCAN
   gate "SELECT 1 FROM a WHERE x=1 /* walk ok: 40 rows */"
   passed
+}
+
+# blank <sql>: this session asked for the plan, and D1 answered with no steps.
+blank() {
+  jq -cn --arg q "EXPLAIN QUERY PLAN $1" \
+    '{type:"assistant", message:{content:[{type:"tool_use", id:"b",
+      name:"mcp__x__d1_database_query", input:{sql:$q}}]}}' >>"$TRANSCRIPT"
+  jq -cn '{type:"user", message:{content:[{type:"tool_result", tool_use_id:"b",
+      content:[{type:"text", text:([{results:[], success:true}] | tojson)}]}]}}' >>"$TRANSCRIPT"
+}
+
+@test "an empty plan lets a row or a table in, and asks about the rest" {
+  for q in "INSERT INTO t VALUES (1)" "CREATE TABLE x (a)"; do
+    blank "$q"
+    gate "$q"
+    passed
+  done
+  blank "CREATE INDEX i ON t(a)"
+  gate "CREATE INDEX i ON t(a)"
+  denied SCAN
+  gate "CREATE INDEX i ON t(a) /* walk ok: 40 */"
+  passed
+  planned "SELECT 1" "SCAN CONSTANT ROW"
+  gate "SELECT 1"
+  passed
+}
+
+@test "the plan of one text is not the plan of another" {
+  planned "SELECT * FROM t WHERE n='x--1'" "SEARCH t USING INDEX i (n=?)"
+  gate "SELECT * FROM t WHERE n='x--2' AND k>0"
+  denied EXPLAIN
+  gate "SELECT * FROM t WHERE n='X--1'"
+  denied EXPLAIN
 }
 
 @test "a query plan costs nothing, so any shape passes" {

@@ -30,15 +30,20 @@ here=$(dirname "$(readlink -f "$0" 2>/dev/null || printf %s "$0")")
 command -v jq >/dev/null 2>&1 || exit 0
 payload=$(cat 2>/dev/null) || exit 0
 
+# split_quotes: calls comments .comment and quoted text .quoted, whichever opens
+# first, so that neither is looked for inside the other.
+# shellcheck disable=SC2016 # jq source, not shell
+split_quotes='"(?<comment>--[^\n]*|/\\*(?:[^*]|\\*(?!/))*\\*/)"
+      + "|(?<quoted>\u0027(?:[^\u0027]|\u0027\u0027)*\u0027|\"[^\"]*\"|`[^`]*`|\\[[^\\]]*\\])"'
+
 # "ok", "plan" for a query that only asks for one, or "joins" for more than one
 # table reference or statement. Text in quotes and comments goes first, in one
 # pass, so a word or a quote inside them is not counted.
 shape=$(printf '%s' "$payload" | jq -r '
   select(.hook_event_name == "PreToolUse") | .tool_input.sql | select(type == "string")
-  | gsub("(?<comment>--[^\n]*|/\\*(?:[^*]|\\*(?!/))*\\*/)"
-      + "|\u0027(?:[^\u0027]|\u0027\u0027)*\u0027|\"[^\"]*\"|`[^`]*`|\\[[^\\]]*\\]";
+  | gsub('"$split_quotes"';
       if .comment then " " else " q " end)
-  | ascii_downcase | gsub("\\bdistinct\\s+from\\b|\\bjson_(?:each|tree)\\s*\\([^()]*\\)"; " q ")
+  | ascii_downcase | gsub("\\bdistinct\\s+from\\b|\\bjson_(?:each|tree)\\s*\\((?:[^()]|\\([^()]*\\))*\\)"; " q ")
   | if test(";\\s*[^;\\s]") or test("\\bfrom\\s*\\((?!\\s*select\\b)") then "joins"
     elif test("\\A\\s*explain\\s+query\\s+plan\\b") then "plan"
     elif ([scan("\\bfrom\\b|\\bjoin\\b|\\A\\s*update\\b")] | length) > 1 then "joins"
@@ -57,27 +62,32 @@ rows_read() {
       if $c.type == "tool_use" and (($c.name // "") | endswith("__d1_database_query")) then .[$c.id] //= 0
       elif $c.type == "tool_result" and has($c.tool_use_id // "") then
         .[$c.tool_use_id] = ([$c.content | if type == "string" then . else (.[]? | .text? // empty) end
-          | scan("\"rows_read\"\\s*:\\s*([0-9]+)")[0] | tonumber] | add // 0)
+          | scan("rows_read\\\\*\"\\s*:\\s*([0-9]+)")[0] | tonumber] | add // 0)
       else . end) | add // 0' 2>/dev/null
 }
 
 # What this session's EXPLAIN QUERY PLAN of the same query answered: "none",
-# "walk <table>" for a full pass, or "seek".
+# "walk <table>" for a full pass, or "seek". An empty plan is an answer too, and
+# hides a full pass for all but the statements that only add a row or a table.
 plan_seen() {
   grep -F d1_database_query "$transcript" 2>/dev/null >/dev/null || { echo none; return 0; }
   sql=$(printf '%s' "$payload" | jq -r .tool_input.sql)
-  grep -E 'd1_database_query|detail' "$transcript" | jq -Rnr --arg sql "$sql" '
-    def plain: gsub("--[^\n]*|/\\*(?:[^*]|\\*(?!/))*\\*/"; " ") | gsub("[\\s;]+"; " ") | sub("^ "; "") | sub(" $"; "");
-    ("explain query plan " + ($sql | plain) | ascii_downcase) as $want
+  grep -E 'd1_database_query|detail|results' "$transcript" | jq -Rnr --arg sql "$sql" '
+    def plain: gsub('"$split_quotes"'; if .comment then " " else .quoted end)
+      | gsub("[\\s;]+"; " ") | sub("^ "; "") | sub(" $"; "");
+    ($sql | plain) as $want
     | reduce (inputs | fromjson? | .message.content? | arrays | .[] | objects) as $c ({ids: {}, plan: null};
         if $c.type == "tool_use" and (($c.name // "") | endswith("__d1_database_query"))
-          and ((($c.input.sql? // "") | tostring | plain | ascii_downcase) == $want) then .ids[$c.id] = true
+          and (($c.input.sql? // "") | tostring | plain | test("\\Aexplain query plan "; "i")
+            and sub("\\Aexplain query plan "; ""; "i") == $want) then .ids[$c.id] = true
         elif $c.type == "tool_result" and (.ids[$c.tool_use_id // ""] // false) then
           ([$c.content | if type == "string" then . else (.[]? | .text? // empty) end] | join(" ")) as $t
-          | if ($t | contains("\"detail\"")) then .plan = $t else . end
+          | if ($t | test("\"detail\"|\"results\"\\s*:\\s*\\[\\s*\\]")) then .plan = $t else . end
         else . end)
     | if .plan == null then "none"
-      else ([.plan | scan("\"detail\"\\s*:\\s*\"SCAN ([^ \"]+)")[0]][0]) as $w
+      elif (.plan | contains("\"detail\"") | not) then
+        if $want | test("\\A(?:insert|replace|create\\s+table)\\b"; "i") then "seek" else "walk ?" end
+      else ([.plan | scan("\"detail\"\\s*:\\s*\"SCAN (?!CONSTANT ROW)([^ \"]+)")[0]][0]) as $w
         | if $w then "walk \($w)" else "seek" end end' 2>/dev/null
 }
 
@@ -109,10 +119,10 @@ none)
     'D1 の生 SQL は、先に同じ文の頭に EXPLAIN QUERY PLAN を付けて実行計画を見る（読んだ行は 0 のまま）。' \
     'SEARCH なら同じ文をそのまま流せる。')" ;;
 walk*)
-  printf '%s' "$payload" | jq -e '.tool_input.sql
-      | test("--[^\\n]*walk ok|/\\*(?:(?!\\*/).)*walk ok"; "im")' >/dev/null 2>&1 ||
+  printf '%s' "$payload" | jq -e '[.tool_input.sql | match('"$split_quotes"'; "g").captures[]
+      | select(.name == "comment").string // ""] | any(test("walk ok"; "i"))' >/dev/null 2>&1 ||
     deny full_walk "$(printf '%s' \
-      '実行計画が SCAN（表の全行を読む）。索引の先頭の列でも絞る。' \
+      '実行計画が SCAN か空（表の全行を読みうる）。索引の先頭の列でも絞る。' \
       "全行でも小さい表なら、文に /* walk ok: 約N行 */ を足せば通る。$way")" ;;
 esac
 exit 0
