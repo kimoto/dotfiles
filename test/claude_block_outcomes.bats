@@ -155,6 +155,22 @@ prompt() { # <text>
   [ "$output" = "$(printf '1\tsend_later_gate\tcold_wake\tother_route')" ]
 }
 
+@test "the D1 gate's two stops keep their own names" {
+  for q in "SELECT * FROM a, b" "SELECT 1 FROM a"; do
+    why=$(jq -cn --arg q "$q" --arg t "$WORK/d1.jsonl" '{hook_event_name:"PreToolUse",
+      transcript_path:$t, tool_input:{sql:$q}}' >"$WORK/p.json"
+      : >"$WORK/d1.jsonl"
+      env -u TELEMETRY_URL -u TELEMETRY_INGEST_TOKEN CLAUDE_D1_SESSION_ROWS=0 \
+        "$REPO_ROOT/bin/claude_d1_query_gate.sh" <"$WORK/p.json" |
+        jq -r .hookSpecificOutput.permissionDecisionReason)
+    call "$q" mcp__x__d1_database_query '{"sql":"x"}' "$why" true
+  done
+  jq -c 'if .type == "user" then .permissionDecision = {decision:"reject", source:"hook"} else . end' "$T" >"$T.n"
+  mv "$T.n" "$T"
+  outcomes "$T"
+  [[ "$output" == *"d1_query_gate"*"many_tables"* && "$output" == *"d1_query_gate"*"session_rows"* ]]
+}
+
 @test "a check that could not run is told from one that found something" {
   bash_call a 'git push' "$UNREAD" true
   outcomes "$T"
