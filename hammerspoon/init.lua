@@ -76,6 +76,9 @@ setHotkeysEnabled(not frontmost or isRemapTarget(frontmost:name()))
 -- ⌃1 Chrome, ⌃2 Ghostty, ⌃3 Claude: forward, or hidden on a second press (hammerspoon/app_toggle.lua).
 require("app_toggle").setup()
 
+-- Ghostty comes forward with the English input source on (hammerspoon/terminal_ascii.lua).
+require("terminal_ascii").setup()
+
 -- Caps Lock+X: a small shell by the pointer with a one-line clipboard command typed in (hammerspoon/quick_term.lua).
 require("quick_term").setup()
 
