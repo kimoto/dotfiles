@@ -46,7 +46,7 @@ stop_hook() {
 sent() {
   find "$SENT" -name '*.json' -exec cat {} + | jq -r '.resourceLogs[0].scopeLogs[0].logRecords[0].attributes
     | map({(.key): .value.stringValue}) | add
-    | [."event.name", ."hook.guard", ."hook.why", ."hook.outcome", ."session.id"] | join(" ")' | sort
+    | [."event.name", ."hook.guard", ."hook.why", ."hook.outcome", ."session.id"] | join(" ")' | tr -d '\r' | sort
 }
 
 @test "an outcome is sent once, and again when the owner later lets the call through" {

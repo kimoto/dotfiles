@@ -18,8 +18,9 @@ set -uo pipefail
 [ -n "${TELEMETRY_INGEST_TOKEN:-}" ] && [ -n "${TELEMETRY_URL:-}" ] || exit 0
 command -v jq >/dev/null 2>&1 || exit 0
 payload=$(cat)
-session=$(jq -r '.session_id // empty' <<<"$payload" 2>/dev/null)
-transcript=$(jq -r '.transcript_path // empty' <<<"$payload" 2>/dev/null)
+# A native jq.exe under Git Bash ends each line with CR LF.
+session=$(jq -r '.session_id // empty' <<<"$payload" 2>/dev/null | tr -d '\r')
+transcript=$(jq -r '.transcript_path // empty' <<<"$payload" 2>/dev/null | tr -d '\r')
 # The id names a file below.
 [[ $session =~ ^[A-Za-z0-9_-]{1,64}$ ]] && [ -r "$transcript" ] || exit 0
 

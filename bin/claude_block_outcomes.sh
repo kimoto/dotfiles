@@ -204,7 +204,7 @@ for f in "${files[@]}"; do
         -- "$f" 2>/dev/null || continue
     jq -cR "$rows" <"$f" 2>/dev/null | jq -rs --arg since "$since" "$judge" ||
         echo "claude_block_outcomes: cannot read one transcript, left out" >&2
-done | if $each; then
+done | tr -d '\r' | if $each; then # a native jq.exe under Git Bash ends each line with CR LF
     while IFS=$'\t' read -r id rest; do
         printf '%s\t%s\n' "$(printf '%s' "$id" | { sha256sum 2>/dev/null || shasum -a 256; } | cut -c1-12)" "$rest"
     done
