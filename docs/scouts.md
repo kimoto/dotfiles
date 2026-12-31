@@ -115,6 +115,8 @@ transcripts or a cloud session's events. Its output quotes the start of each
 message, so it goes to private places only.
 `ai-usage-loop` reads it for a real example before acting on a weekly number,
 since anyone holding the intake token can move those numbers.
+What came of each refused call (let through later, reworked, dropped) is counted by
+`bin/claude_block_outcomes.sh`; it prints fixed words only.
 Its verdicts go to the project memory's `ai-usage-loop.md`, never to the PR:
 a verdict only tells the next run what was already judged.
 
