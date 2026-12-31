@@ -8,7 +8,7 @@
 # anyone. It is a fact, not a verdict: same_call_passed under a guard meant to
 # be answered once is that guard working; under one meant to hold, a false stop.
 #   same_call_passed     the very same call went through later, nobody stepping in
-#   owner_then_passed    a person wrote in between, then it went through
+#   owner_then_passed    a person wrote or pressed Allow in between, then it went through
 #   changed_then_passed  a reworked version of the call went through soon after
 #   other_route          the replacement the guard asks for was used instead
 #   not_retried          the session went on without it
@@ -101,14 +101,21 @@ rows='
           then ["permission_rule", "denied"]
           else null end;
 
-    # Whether a prompt is a person writing. In a claude.ai project most prompts
-    # are wakes, and only the tag that triggered one says who sent it.
-    def from_person:
-        gsub("\\s+"; " ")
-        | if test("<wake[ >]") then
+    # Whether a prompt is a person writing or pressing Allow. In a claude.ai
+    # project most prompts are wakes, and only the tag that triggered one says
+    # who sent it. What Claude Code writes in the person'"'"'s place (a notice, a
+    # hook'"'"'s addition, the summary of a compacted session) is nobody'"'"'s word.
+    def from_person($meta):
+        gsub("\\s+"; " ") | sub("^ "; "")
+        | if test("^Permission granted for this exact command only") then true
+          elif $meta then false
+          elif test("^<coordinator-relay>") then test("<cited author=\"user\"")
+          elif test("<wake[ >]") then
             [scan("<message(?: [^>]*)? trigger=\"true\"[^>]*>")]
             | length == 1 and (.[0] | contains(" from=\"human\"") and contains(" trust=\"principal\""))
-          else test("^ *<(task-notification|system-reminder|local-command|command-)") | not end;
+          else test("^(<(task-notification|system-reminder|local-command|command-|cross-session-message)"
+              + "|\\[(SYSTEM NOTIFICATION|MESSAGE FROM NON-USER|Request interrupted)|[A-Za-z]+ hook "
+              + "|This session is being continued)") | not end;
 
     # The call as compared: a Bash command without its spacing, else the input.
     def said: if (.input.command? | type) == "string" then .input.command | gsub("\\s+"; " ") else .input | tojson end;
@@ -124,7 +131,7 @@ rows='
         catch {}) as $decided
     | $b.message.content? as $content
     | if ($content | type) == "string" then
-        select($role == "user" and ($meta | not) and ($content | from_person)) | {k: "person"}
+        select($role == "user" and ($content | from_person($meta))) | {k: "person"}
       else ($content | arrays | .[] | objects)
         | if .type == "tool_use" and (.id | type == "string") then
             {k: "call", id, name: (.name | tostring), said: said[0:4000]}
@@ -133,8 +140,7 @@ rows='
             | (.is_error == true) as $failed
             | {k: "result", id: .tool_use_id, day: $day, ok: ($failed | not),
                 stop: (.content | text | .[0:4000] | sub("^[\\s\u001b]+"; "") | refusal($d; $failed))}
-          elif .type == "text" and $role == "user" and ($meta | not)
-            and (.text | tostring | from_person) then {k: "person"}
+          elif .type == "text" and $role == "user" and (.text | tostring | from_person($meta)) then {k: "person"}
           elif .type == "text" and $role == "assistant" then {k: "said"}
           else empty end
       end'
@@ -170,6 +176,7 @@ judge='
     | $e[$i + 1:] as $after
     | [range($after | length) as $j | $after[$j] | select(.k == "result" and .ok and .stop == null)
         | $call[.id] | select(. != null) + {at: $j}] as $passed
+    # not_retried runs high: a later retry, or the same end by another tool, is not seen.
     # 40: far enough for rework after a stop, near enough that a later, unrelated push is not taken for a retry.
     | ([$after[] | select(.k == "result")][0:40] | map(.id)) as $soon
     | (if $was == null then null else

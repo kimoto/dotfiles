@@ -71,6 +71,27 @@ prompt() { # <text>
   [ "$output" = "$(printf '1\tauto_mode\tdestructive_or_unwanted_actions\tsame_call_passed')" ]
 }
 
+@test "pressing Allow is the owner's word; an automatic notice and a summary are not" {
+  stopped_then() { # <isMeta> <text>
+    : >"$T"
+    bash_call a 'rm -rf build' "$CLASSIFIER" true
+    jq -nc --argjson m "$1" --arg t "$2" '{type:"user", isMeta:$m, timestamp:"2026-12-20T01:00:02Z",
+      message:{role:"user", content:$t}}' >>"$T"
+    bash_call b 'rm -rf build' done
+    outcomes "$T"
+  }
+  stopped_then true 'Permission granted for this exact command only.'
+  [[ "$output" == *owner_then_passed ]]
+  local text
+  for text in '<task-notification>done</task-notification>' 'Stop hook feedback: commit it' \
+    '[SYSTEM NOTIFICATION - NOT USER INPUT] done' 'This session is being continued from an earlier one'; do
+    stopped_then false "$text"
+    [[ "$output" == *same_call_passed ]]
+  done
+  stopped_then true 'any other text Claude Code adds'
+  [[ "$output" == *same_call_passed ]]
+}
+
 @test "a reworked call counts as changed; an unrelated one of the same tool does not" {
   bash_call a 'git commit -m "about my home" && git push' "$PRIVATE" true
   bash_call b 'git commit --amend -m "a plain and much longer message than before"' done
