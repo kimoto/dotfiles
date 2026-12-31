@@ -95,6 +95,9 @@ ignore rule would apply in every repo on the machine.
   an hour ahead from a long session, whose wake would rewrite the whole
   context into the expired prompt cache, and points at a one-shot task in a
   fresh session instead (`bin/claude_send_later_gate.sh`).
+  Another stops a decision card once when the same session put one up in the
+  last half hour, so one question is not asked in several rewordings; the same
+  call sent again goes through (`bin/claude_card_pace.sh`).
   It sets no idle compaction: the cloud host ends an idle session's process
   after about 5 minutes, and even told to compact after 3
   (`CLAUDE_CODE_IDLE_THRESHOLD_MINUTES`, a name found only in the binary) no

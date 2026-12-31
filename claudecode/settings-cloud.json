@@ -100,6 +100,16 @@
         ]
       },
       {
+        "matcher": "^mcp__hearthbot__request_decision$",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "d=$(dirname \"$(dirname \"$(readlink -f ~/.claude/settings.json)\")\"); [ ! -x \"$d/bin/claude_card_pace.sh\" ] || \"$d/bin/claude_card_pace.sh\"; exit 0",
+            "timeout": 5
+          }
+        ]
+      },
+      {
         "matcher": "mcp__hearthbot__post_message|mcp__hearthbot__request_decision",
         "hooks": [
           {
