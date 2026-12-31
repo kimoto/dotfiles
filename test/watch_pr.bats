@@ -242,6 +242,16 @@ answer() {
   [ "$(waits)" = "30 60" ]
 }
 
+@test "a pending require-checklist status alone keeps waiting for CI" {
+  local owner='{"context":"require-checklist","state":"PENDING"}'
+  for n in 1 2 3; do answer "$n" OPEN "$owner"; done
+  answer 4 OPEN "$owner" '{"name":"ci","conclusion":"FAILURE"}'
+  run "$SCRIPT" 7
+  [ "$status" -eq 1 ]
+  [ "$output" = "check failed (ci): https://github.com/o/r/pull/7" ]
+  [ "$(waits)" = "30 60 60" ]
+}
+
 @test "another pending commit status still counts as running" {
   answer 1 OPEN '{"name":"ci","conclusion":"SUCCESS"}' '{"context":"deploy","state":"PENDING"}'
   answer 2 OPEN '{"name":"ci","conclusion":"SUCCESS"}' '{"context":"deploy","state":"PENDING"}'
