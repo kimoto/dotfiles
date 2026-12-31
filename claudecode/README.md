@@ -91,6 +91,9 @@ ignore rule would apply in every repo on the machine.
   holds back the first PR create on a branch, so its title and body are
   checked against the rules; what a push carries is the agent's own reread
   (`rules/git.md`).
+  A cloud-only `Stop` hook (`bin/claude_block_report.sh`) sends the telemetry
+  receiver what came of each call a hook or auto mode refused;
+  `bin/claude_block_outcomes.sh` counts the same from transcripts on disk.
   A cloud-only `PreToolUse` hook stops a `send_later` check-in set more than
   an hour ahead from a long session, whose wake would rewrite the whole
   context into the expired prompt cache, and points at a one-shot task in a

@@ -139,6 +139,11 @@
             "type": "command",
             "command": "d=$(dirname \"$(dirname \"$(readlink -f ~/.claude/settings.json)\")\"); [ ! -x \"$d/bin/claude_auto_merge_check.sh\" ] || \"$d/bin/claude_auto_merge_check.sh\"",
             "timeout": 20
+          },
+          {
+            "type": "command",
+            "command": "d=$(dirname \"$(dirname \"$(readlink -f ~/.claude/settings.json)\")\"); [ ! -x \"$d/bin/claude_block_report.sh\" ] || \"$d/bin/claude_block_report.sh\"; exit 0",
+            "timeout": 5
           }
         ]
       }
