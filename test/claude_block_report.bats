@@ -64,6 +64,19 @@ sent() {
   ! grep -rq secret-dir "$SENT" "$XDG_STATE_HOME"
 }
 
+@test "an outcome the receiver did not take is sent again next time" {
+  { use a; got a true "$DENIED"; } >"$T"
+  mv "$TMP/bin/curl" "$TMP/curl"
+  printf '#!/bin/bash\ncat >/dev/null\ntouch "$SENT/refused"\nexit 22\n' >"$TMP/bin/curl"
+  chmod +x "$TMP/bin/curl"
+  stop_hook 0
+  for _ in $(seq 1 50); do [ -e "$SENT/refused" ] && break; sleep 0.1; done
+  [ -e "$SENT/refused" ]
+  mv "$TMP/curl" "$TMP/bin/curl"
+  stop_hook 1
+  [ "$(sent)" = "block_outcome auto_mode undermining_oversight unknown s1" ]
+}
+
 @test "a subagent's stop is sent too" {
   line user '"hello"' >"$T"
   mkdir -p "$TMP/t/subagents"

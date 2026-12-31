@@ -68,10 +68,10 @@ rows='
         elif test("^[^\\n]*gitleaks could not scan") then ["secret_scan", "could_not_scan"]
         elif test("gitleaks found what looks like a secret") then ["secret_scan", "secret_found"]
         elif test("Before opening the PR for ") then ["review_gate", "pr_text"]
-        elif test("This push publishes|review-branch") then ["review_gate", "push_unreviewed"]
+        elif test("This push publishes ") then ["review_gate", "push_unreviewed"]
         elif test("create_trigger の一回きり") then ["send_later_gate", "cold_wake"]
         elif test("分前にも決定カードを出している") then ["card_pace", "second_card"]
-        elif test("worktree"; "i") then ["worktree_guard", "main_checkout"]
+        elif test("Make the worktree with|EnterWorktree") then ["worktree_guard", "main_checkout"]
         else ["other_hook", "other"] end;
     def classifier_why:
         (capture("\\[(?<c>[A-Za-z _-]{1,60})\\]").c // "" | ascii_downcase | gsub("[ -]"; "_"))
@@ -87,17 +87,17 @@ rows='
         | (($d.decision // "") | tostring | IN("reject", "deny")) as $refused
         | if ($refused or $failed) | not then null
           elif $by == "hook" or ($t | test("^[A-Za-z]+(:[^ ]+)? hook error")) then $t | hook_guard
-          elif ($t | test("auto mode classifier")) or ($refused and $by == "classifier") then
+          elif ($t | test("^(?!Exit code)[^\n]*auto mode classifier")) or ($refused and $by == "classifier") then
             ["auto_mode", (($t | classifier_why) as $why
                 | if $why != "other" then $why
                   elif $t | test("built-in Claude Code safety check") then "built_in_check"
                   elif $t | test("unavailable|could not be (reached|evaluated)") then "unavailable"
                   else $why end)]
-          elif ($t | test("^(The user doesn.t want to proceed|User rejected)")) or ($by | test("^user"))
+          elif ($t | test("^(The user doesn.t want to proceed|User rejected)")) or ($by | test("^user_(reject|abort)"))
           then ["person", "said_no"]
           elif $refused
             or ($t | test("^Permission (for this [a-z]+ was denied|to use .* (has been|was) denied)"))
-            or ($t | test("haven.t granted it"))
+            or ($t | test("^(?!Exit code)[^\n]*haven.t granted it"))
           then ["permission_rule", "denied"]
           else null end;
 
@@ -198,17 +198,26 @@ judge='
        else $hit.how end) as $outcome
     | [$stop.id, $guard, $stop.stop[1], $outcome] | @tsv'
 
+refused_words='hook error|auto mode classifier|was denied|been denied|granted it|want to proceed'
+refused_words+='|User rejected|"decision": ?"(reject|deny)"'
 for f in "${files[@]}"; do
     # Most transcripts hold no stop; leave before parsing one.
-    grep -qE 'hook error|was denied|been denied|granted it|want to proceed|User rejected|"decision": ?"(reject|deny)"' \
+    grep -qE "$refused_words" \
         -- "$f" 2>/dev/null || continue
     jq -cR "$rows" <"$f" 2>/dev/null | jq -rs --arg since "$since" "$judge" ||
         echo "claude_block_outcomes: cannot read one transcript, left out" >&2
-done | tr -d '\r' | if $each; then # a native jq.exe under Git Bash ends each line with CR LF
+done | tr -d '\r' | awk -F '\t' ' # tr: a native jq.exe under Git Bash ends each line with CR LF
+    # A stop in two files (overlapping pages, a resumed session) counts
+    # once, by the file that saw most of what followed.
+    function known(o) { return o == "unknown" ? 0 : o == "not_retried" ? 1 : 2 }
+    !($1 in row) { ids[++n] = $1 }
+    !($1 in row) || known($4) > known(last[$1]) { row[$1] = $0; last[$1] = $4 }
+    END { for (i = 1; i <= n; i++) print row[ids[i]] }
+' | if $each; then
     while IFS=$'\t' read -r id rest; do
         printf '%s\t%s\n' "$(printf '%s' "$id" | { sha256sum 2>/dev/null || shasum -a 256; } | cut -c1-12)" "$rest"
     done
 else
-    LC_ALL=C sort -u | cut -f2- | LC_ALL=C sort | uniq -c | LC_ALL=C sort -k1,1nr -k2 |
+    cut -f2- | LC_ALL=C sort | uniq -c | LC_ALL=C sort -k1,1nr -k2 |
         awk '{ n = $1; sub(/^ *[0-9]+ /, ""); printf "%d\t%s\n", n, $0 }'
 fi

@@ -6,6 +6,9 @@
 
 setup() {
   REPO_ROOT="$(cd "$BATS_TEST_DIRNAME/.." && pwd)"
+  # shellcheck source=/dev/null
+  . "$REPO_ROOT/bin/git_fixture_helpers.sh"
+  isolate_git_env
   WORK="$(mktemp -d)"
   T="$WORK/t.jsonl"
 }
@@ -164,6 +167,9 @@ prompt() { # <text>
   cp "$T" "$WORK/again.jsonl"
   outcomes "$T" "$WORK/again.jsonl"
   [ "$output" = "$(printf '1\tprivacy_check\tprivate_text\tunknown')" ]
+  bash_call b 'git push' done
+  outcomes "$WORK/again.jsonl" "$T"
+  [ "$output" = "$(printf '1\tprivacy_check\tprivate_text\tsame_call_passed')" ]
   outcomes --since 2026-12-21 "$T"
   [ "$status" -eq 0 ]
   [ -z "$output" ]

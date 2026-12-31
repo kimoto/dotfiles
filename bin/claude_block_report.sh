@@ -35,11 +35,15 @@ report() {
   local files=("$transcript") f line _ block guard why outcome
   mkdir -p "$state_dir" || return 0
   # One reader per session: two turns ending together would send a stop twice.
-  # 10 s: past any read seen, so a lock older than that was left by a killed one.
+  # A reader still going after 10 s is left to finish; the next turn sends what it missed. One from
+  # 10 minutes ago was killed.
+  [ -z "$(find "$sent.lock" -prune -mmin +10 2>/dev/null)" ] || rmdir "$sent.lock" 2>/dev/null
+  local got=false
   for _ in $(seq 1 50); do
-    mkdir "$sent.lock" 2>/dev/null && break
+    mkdir "$sent.lock" 2>/dev/null && got=true && break
     sleep 0.2
   done
+  $got || return 0
   trap 'rmdir "$sent.lock" 2>/dev/null' EXIT
   touch "$sent" || return 0
   # Subagents keep their own transcripts beside the session's.
@@ -50,6 +54,8 @@ report() {
     [ -n "$outcome" ] || continue
     telemetry_send block_outcome "$session" hook.block "$block" hook.guard "$guard" \
       hook.why "$why" hook.outcome "$outcome"
+    # Kept only once the receiver took it, so the next turn tries again.
+    wait "$!" || return 0
     # The newest outcome of a block is the last line that names it.
     { grep -v "^$block"$'\t' "$sent"; printf '%s\n' "$line"; } >"$sent.new" && mv "$sent.new" "$sent"
   done < <("$here/claude_block_outcomes.sh" --each -- "${files[@]}" 2>/dev/null)

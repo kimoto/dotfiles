@@ -11,7 +11,8 @@
 # variable is not read: any tool or repo setting can point it elsewhere, and
 # the ingest token goes wherever the endpoint says. The send runs detached
 # with every descriptor closed, so the hook returns at once and Claude Code is
-# not left waiting on a held pipe.
+# not left waiting on a held pipe. A caller that must know whether it arrived
+# waits on $!, the send, which fails when the receiver refused it.
 # ⚠️ The token goes to curl on stdin, never in argv (security.md).
 
 telemetry_send() {
@@ -38,7 +39,7 @@ telemetry_send() {
   # The key rides in x-ingest-key too: through a cloud environment that holds a network secret
   # for the receiver, the sender's own Authorization does not arrive.
   (printf 'header = "Authorization: Bearer %s"\nheader = "x-ingest-key: %s"\n' "$token" "$token" |
-    curl -sS -o /dev/null --max-time 5 -K - -H 'content-type: application/json' \
+    curl -sS --fail -o /dev/null --max-time 5 -K - -H 'content-type: application/json' \
       --data-binary "$body" "$endpoint") </dev/null >/dev/null 2>&1 &
   return 0
 }
