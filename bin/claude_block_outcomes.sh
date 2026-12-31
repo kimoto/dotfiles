@@ -107,14 +107,15 @@ rows='
     # hook'"'"'s addition, the summary of a compacted session) is nobody'"'"'s word.
     def from_person($meta):
         gsub("\\s+"; " ") | sub("^ "; "")
-        | if test("^Permission granted for this exact command only") then true
+        | if test("^Permission granted for this exact (command|call) only") then true
           elif $meta then false
-          elif test("^<coordinator-relay>") then test("<cited author=\"user\"")
+          elif test("<(coordinator-)?relay[ >]") then test("<cited author=\"user\"")
           elif test("<wake[ >]") then
             [scan("<message(?: [^>]*)? trigger=\"true\"[^>]*>")]
             | length == 1 and (.[0] | contains(" from=\"human\"") and contains(" trust=\"principal\""))
           else test("^(<(task-notification|system-reminder|local-command|command-|cross-session-message)"
               + "|\\[(SYSTEM NOTIFICATION|MESSAGE FROM NON-USER|Request interrupted)|[A-Za-z]+ hook "
+              + "|Tool loaded|Another Claude session sent a message"
               + "|This session is being continued)") | not end;
 
     # The call as compared: a Bash command without its spacing, else the input.
