@@ -86,12 +86,12 @@ failing="$jq_defs"'
     | check_label] | join(", ")'
 running="$jq_defs"'
   any(latest[]; (in_progress or (.state // "") == "PENDING") and (owner | not))'
-# Passed means at least one check, and the newest run of every check concluded
-# with something other than a failure or a cancel. A cancelled newest run is
-# waiting for its replacement, so it is not a pass yet.
+# The owner status can arrive before CI. Require at least one other check,
+# and wait for a replacement if the newest run of any check was cancelled.
 passed="$jq_defs"'
-  latest | length > 0 and all(.[]; owner or ((in_progress | not) and ((.conclusion // .state // "")
-      | IN("SUCCESS", "SKIPPED", "NEUTRAL"))))'
+  latest | map(select(owner | not))
+  | length > 0 and all(.[]; (in_progress | not)
+      and ((.conclusion // .state // "") | IN("SUCCESS", "SKIPPED", "NEUTRAL")))'
 has_owner="$jq_defs"'any(latest[]; owner)'
 
 wait_and_back_off() {
