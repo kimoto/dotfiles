@@ -99,6 +99,7 @@ import sys
 import threading
 import time
 import tomllib
+import unicodedata
 import urllib.parse
 from dataclasses import dataclass
 from pathlib import Path
@@ -487,24 +488,31 @@ def sign_in() -> str:
     return "サインインしました。PAT なしで使えます。"
 
 
-def is_mostly_japanese(text: str) -> bool:
-    ja = sum(1 for c in text if "\u3040" <= c <= "\u30ff" or "\u4e00" <= c <= "\u9fff")
-    latin = sum(1 for c in text if c.isascii() and c.isalpha())
-    # Japanese prose is full of English product names; a third is enough.
-    return ja > 0 and ja >= latin * 0.3
-
-
 def target_for(text: str | None, forced: str | None, language: str = DEFAULT_LANGUAGE) -> str:
-    """The language to translate into, or "auto" for the model to choose.
-
-    Japanese is told apart here, by script, so the model is told one target;
-    an image, or any other own language, leaves the choice to the model.
-    """
+    """The language to translate into, or "auto" for the model to choose."""
     if forced:
         return forced
     if text is None or language != "ja":
         return "auto"
-    return "en" if is_mostly_japanese(text) else "ja"
+
+    kana = han = latin = 0
+    for c in text:
+        if not c.isalpha():
+            continue
+        if c.isascii():
+            latin += 1
+            continue
+        name = unicodedata.name(c, "")
+        if name.startswith(("HIRAGANA", "KATAKANA", "HALFWIDTH KATAKANA")):
+            kana += 1
+        elif name.startswith(("CJK UNIFIED IDEOGRAPH", "CJK COMPATIBILITY IDEOGRAPH")):
+            han += 1
+
+    if not kana:
+        # Chinese and Japanese share Han characters.
+        return "auto" if han else "ja"
+    # Japanese prose is full of English product names; a third is enough.
+    return "en" if kana + han >= latin * 0.3 else "ja"
 
 
 def instruction(target: str, language: str = DEFAULT_LANGUAGE, image: bool = False) -> str:

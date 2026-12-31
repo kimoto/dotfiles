@@ -181,6 +181,13 @@ request_text() {
   [[ "$(request_text)" == "Translate the following into English."* ]]
 }
 
+@test "Chinese text with no kana leaves the target language to the model" {
+  run python3 "$SCRIPT" --quiet "今天天气很好，我们去公园吧。"
+  [ "$status" -eq 0 ]
+  local rule="If it is mostly Japanese, translate into English; otherwise translate into Japanese."
+  [[ "$(request_text)" == "Translate the following. $rule"* ]]
+}
+
 @test "--to fixes the target language" {
   run python3 "$SCRIPT" --quiet --to en "The quick brown fox"
   [ "$status" -eq 0 ]
