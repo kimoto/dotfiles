@@ -1,17 +1,22 @@
 #!/bin/sh
 # Claude Code PreToolUse hook (cloud sessions, matcher ^mcp__.*__d1_database_query$):
-# lets a hand-written D1 query through only when it names one table once, and
-# only until this session has read its share of the day's free rows.
+# lets a hand-written D1 query through only when it names one table once, its
+# plan was looked at first and seeks an index, and only until this session has
+# read its share of the day's free rows.
 #
 # Why: D1 bills the rows a query walks, not the rows it returns, and the free
 # plan's 5M a day is one pot for every database on the account; once it is
 # empty they all refuse until 00:00 UTC. A self-join over 600 rows walked 4M in
 # under a second. A query over one table cannot cost more than that table.
+# The plan alone would not have caught that join (every step was an index
+# seek), but it does catch the other costly shape, a window that walks a whole
+# table, and asking for one is free.
 #
 # ⚠️ Counts FROM, JOIN and the commas between tables; it does not parse SQL.
 #    What it cannot be sure of is stopped, and the way round is always open:
 #    fetch the rows once and join them in a local SQLite.
 # ⚠️ Knows this session's reads only, from the rows_read in earlier answers.
+# ⚠️ A small table may be walked: the query says so in a comment (`walk ok`).
 # ⚠️ Fails open on a payload or transcript it cannot read.
 set -u
 
@@ -24,14 +29,14 @@ here=$(dirname "$(readlink -f "$0" 2>/dev/null || printf %s "$0")")
 command -v jq >/dev/null 2>&1 || exit 0
 payload=$(cat 2>/dev/null) || exit 0
 
-# "ok", or "joins" for more than one table reference. Text in quotes and
+# "ok", "plan" for a query that only asks for one, or "joins" for more than one table reference. Text in quotes and
 # comments goes first, so a word inside them is not counted.
 shape=$(printf '%s' "$payload" | jq -r '
   select(.hook_event_name == "PreToolUse") | .tool_input.sql | select(type == "string")
   | gsub("\u0027(?:[^\u0027]|\u0027\u0027)*\u0027|--[^\n]*|/\\*(?:[^*]|\\*(?!/))*\\*/"; " ")
   | gsub("\"[^\"]*\"|`[^`]*`|\\[[^\\]]*\\]"; "q") | ascii_downcase
   | gsub("\\bdistinct\\s+from\\b"; " ")
-  | if test("^\\s*explain\\b") then "ok"
+  | if test("^\\s*explain\\s+query\\s+plan\\b") then "plan"
     elif ([scan("\\bfrom\\b|\\bjoin\\b|^\\s*update\\b")] | length) > 1 then "joins"
     elif test("\\bfrom\\s(?:(?!\\b(?:where|group|order|limit|having|window|union|returning)\\b)[^;)])*,") then "joins"
     else "ok" end' 2>/dev/null) || exit 0
@@ -52,6 +57,26 @@ rows_read() {
       else . end) | add // 0' 2>/dev/null
 }
 
+# What this session's EXPLAIN QUERY PLAN of the same query answered: "none",
+# "walk <table>" for a full pass, or "seek".
+plan_seen() {
+  grep -F d1_database_query "$transcript" 2>/dev/null >/dev/null || { echo none; return 0; }
+  sql=$(printf '%s' "$payload" | jq -r .tool_input.sql)
+  jq -Rnr --arg sql "$sql" '
+    def plain: gsub("--[^\n]*|/\\*(?:[^*]|\\*(?!/))*\\*/"; " ") | gsub("[\\s;]+"; " ") | sub("^ "; "") | sub(" $"; "");
+    ("explain query plan " + ($sql | plain) | ascii_downcase) as $want
+    | reduce (inputs | fromjson? | .message.content? | arrays | .[] | objects) as $c ({ids: {}, plan: null};
+        if $c.type == "tool_use" and (($c.name // "") | endswith("__d1_database_query"))
+          and ((($c.input.sql? // "") | tostring | plain | ascii_downcase) == $want) then .ids[$c.id] = true
+        elif $c.type == "tool_result" and (.ids[$c.tool_use_id // ""] // false) then
+          ([$c.content | if type == "string" then . else (.[]? | .text? // empty) end] | join(" ")) as $t
+          | if ($t | contains("\"detail\"")) then .plan = $t else . end
+        else . end)
+    | if .plan == null then "none"
+      else ([.plan | scan("\"detail\"\\s*:\\s*\"SCAN ([^ \"]+)")[0]][0]) as $w
+        | if $w then "walk \($w)" else "seek" end end' "$transcript" 2>/dev/null
+}
+
 deny() {
   # In the background: a slow report must not run the hook past its timeout and lose the decision.
   ("$here/claude_hook_report.sh" d1_query_gate "$1" "$session" >/dev/null 2>&1 &)
@@ -60,6 +85,7 @@ deny() {
   exit 0
 }
 
+[ "$shape" != plan ] || exit 0
 way='要る行を日付などで絞って1回だけ取り、手元の SQLite に入れて結合・集計する。'
 if [ "$shape" = joins ]; then
   deny many_tables "$(printf '%s' \
@@ -72,4 +98,16 @@ case "$used" in ''|*[!0-9]*) exit 0 ;; esac
 [ "$used" -lt "$MAX_ROWS" ] || deny session_rows "$(printf '%s' \
   "D1 の生 SQL で、このセッションはもう $used 行を読んだ（1セッションの上限 $MAX_ROWS 行）。" \
   "取ってある行で答えるか、続きは 00:00 UTC の後にする。$way")"
+[ -r "$transcript" ] || exit 0
+case "$(plan_seen)" in
+none)
+  deny no_plan "$(printf '%s' \
+    'D1 の生 SQL は、先に同じ文の頭に EXPLAIN QUERY PLAN を付けて実行計画を見る（読んだ行は 0 のまま）。' \
+    'SEARCH なら同じ文をそのまま流せる。')" ;;
+walk*)
+  printf '%s' "$payload" | jq -e '.tool_input.sql | test("walk ok"; "i")' >/dev/null 2>&1 ||
+    deny full_walk "$(printf '%s' \
+      '実行計画が SCAN（表の全行を読む）。索引の先頭の列でも絞る。' \
+      "全行でも小さい表なら、文に /* walk ok: 約N行 */ を足せば通る。$way")" ;;
+esac
 exit 0

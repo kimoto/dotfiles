@@ -70,6 +70,8 @@ rows='
         elif test("Before opening the PR for ") then ["review_gate", "pr_text"]
         elif test("This push publishes ") then ["review_gate", "push_unreviewed"]
         elif test("create_trigger の一回きり") then ["send_later_gate", "cold_wake"]
+        elif test("D1 の生 SQL は、先に") then ["d1_query_gate", "no_plan"]
+        elif test("実行計画が SCAN") then ["d1_query_gate", "full_walk"]
         elif test("D1 の生 SQL は、") then ["d1_query_gate", "many_tables"]
         elif test("D1 の生 SQL で、") then ["d1_query_gate", "session_rows"]
         elif test("分前にも決定カードを出している") then ["card_pace", "second_card"]

@@ -155,12 +155,18 @@ prompt() { # <text>
   [ "$output" = "$(printf '1\tsend_later_gate\tcold_wake\tother_route')" ]
 }
 
-@test "the D1 gate's two stops keep their own names" {
-  for q in "SELECT * FROM a, b" "SELECT 1 FROM a"; do
+@test "the D1 gate's stops keep their own names" {
+  for q in "SELECT * FROM a, b" "SELECT 1 FROM a" "SELECT 2 FROM a" "SELECT 3 FROM a"; do
+    share=1000000
+    [ "$q" != "SELECT 1 FROM a" ] || share=0
     why=$(jq -cn --arg q "$q" --arg t "$WORK/d1.jsonl" '{hook_event_name:"PreToolUse",
       transcript_path:$t, tool_input:{sql:$q}}' >"$WORK/p.json"
-      : >"$WORK/d1.jsonl"
-      env -u TELEMETRY_URL -u TELEMETRY_INGEST_TOKEN CLAUDE_D1_SESSION_ROWS=0 \
+      # The plan this session saw of the last one, and of no other.
+      jq -cn '{message:{content:[{type:"tool_use", id:"p", name:"mcp__x__d1_database_query",
+          input:{sql:"EXPLAIN QUERY PLAN SELECT 3 FROM a"}}]}},
+        {message:{content:[{type:"tool_result", tool_use_id:"p",
+          content:"[{\"detail\":\"SCAN a\"}]"}]}}' >"$WORK/d1.jsonl"
+      env -u TELEMETRY_URL -u TELEMETRY_INGEST_TOKEN CLAUDE_D1_SESSION_ROWS="$share" \
         "$REPO_ROOT/bin/claude_d1_query_gate.sh" <"$WORK/p.json" |
         jq -r .hookSpecificOutput.permissionDecisionReason)
     call "$q" mcp__x__d1_database_query '{"sql":"x"}' "$why" true
@@ -168,7 +174,9 @@ prompt() { # <text>
   jq -c 'if .type == "user" then .permissionDecision = {decision:"reject", source:"hook"} else . end' "$T" >"$T.n"
   mv "$T.n" "$T"
   outcomes "$T"
-  [[ "$output" == *"d1_query_gate"*"many_tables"* && "$output" == *"d1_query_gate"*"session_rows"* ]]
+  for why in many_tables session_rows no_plan full_walk; do
+    [[ "$output" == *"d1_query_gate"*"$why"* ]]
+  done
 }
 
 @test "a check that could not run is told from one that found something" {

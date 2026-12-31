@@ -36,6 +36,15 @@ answered() {
       content:[{type:"text", text:([{results:[], success:true, meta:{rows_read:$r}}] | tojson)}]}]}}' >>"$TRANSCRIPT"
 }
 
+# planned <sql> <detail>: this session looked at the plan of the query, and what it said.
+planned() {
+  jq -cn --arg q "EXPLAIN QUERY PLAN $1" \
+    '{type:"assistant", message:{content:[{type:"tool_use", id:"p",
+      name:"mcp__x__d1_database_query", input:{sql:$q}}]}}' >>"$TRANSCRIPT"
+  jq -cn --arg d "$2" '{type:"user", message:{content:[{type:"tool_result", tool_use_id:"p",
+      content:[{type:"text", text:([{results:[{id:2, detail:$d}], meta:{rows_read:0}}] | tojson)}]}]}}' >>"$TRANSCRIPT"
+}
+
 passed() {
   [ "$status" -eq 0 ] && [ -z "$output" ]
 }
@@ -47,7 +56,9 @@ denied() {
 }
 
 @test "one table, grouped and filtered, passes" {
-  gate "SELECT substr(ts,1,10) d, count(*) n FROM events WHERE service='a' AND ts>='2026-01-01' GROUP BY 1,2 ORDER BY 1"
+  q="SELECT substr(ts,1,10) d, count(*) n FROM events WHERE service='a' AND ts>='2026-01-01' GROUP BY 1,2 ORDER BY 1"
+  planned "$q" 'SEARCH events USING INDEX events_service_ts (service=? AND ts>?)'
+  gate "$q"
   passed
 }
 
@@ -69,8 +80,33 @@ denied() {
 }
 
 @test "words in quotes and comments are not tables" {
-  gate "SELECT 1 FROM a WHERE t='it''s from b join c' -- from d
+  q="SELECT 1 FROM a WHERE t='it''s from b join c' -- from d
     /* join e */ AND u IS NOT DISTINCT FROM 1 AND attrs->>'\$.\"from x\"'='1'"
+  planned "$q" 'SEARCH a USING INDEX i (t=?)'
+  gate "$q"
+  passed
+}
+
+@test "a query whose plan was not looked at is stopped, and told how to look" {
+  gate "SELECT 1 FROM a WHERE x=1"
+  denied 'EXPLAIN QUERY PLAN'
+  planned "SELECT 1 FROM a WHERE x=2" 'SEARCH a USING INDEX i (x=?)'
+  gate "SELECT 1 FROM a WHERE x=1"
+  denied 'EXPLAIN QUERY PLAN'
+}
+
+@test "a plan that failed to answer is not a plan" {
+  planned "SELECT 1 FROM a" x
+  sed -i.bak 's/detail/error/' "$TRANSCRIPT"
+  gate "SELECT 1 FROM a"
+  denied 'EXPLAIN QUERY PLAN'
+}
+
+@test "a plan that walks the table is stopped, unless the query says the table is small" {
+  planned "SELECT 1 FROM a WHERE x=1;" 'SCAN a USING COVERING INDEX i'
+  gate "SELECT 1  FROM a WHERE x=1"
+  denied SCAN
+  gate "SELECT 1 FROM a WHERE x=1 /* walk ok: 40 rows */"
   passed
 }
 
@@ -80,6 +116,7 @@ denied() {
 }
 
 @test "a session past its share is stopped, whatever the shape" {
+  planned "SELECT 1 FROM a" 'SEARCH a USING INDEX i (x=?)'
   answered c1 600000
   gate "SELECT 1 FROM a"
   passed
@@ -92,6 +129,7 @@ denied() {
   answered c1 600000
   answered c1 600000
   answered c2 9000000 Bash
+  planned "SELECT 1 FROM a" 'SEARCH a USING INDEX i (x=?)'
   gate "SELECT 1 FROM a"
   passed
 }

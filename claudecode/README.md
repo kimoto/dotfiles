@@ -99,7 +99,8 @@ ignore rule would apply in every repo on the machine.
   context into the expired prompt cache, and points at a one-shot task in a
   fresh session instead (`bin/claude_send_later_gate.sh`).
   Another lets a hand-written D1 query through only when it names one table
-  once and the session is under its share of the day's free rows
+  once, its plan was looked at first and seeks an index, and the session is
+  under its share of the day's free rows
   (`bin/claude_d1_query_gate.sh`).
   Another stops a decision card once when the same session put one up in the
   last half hour, so one question is not asked in several rewordings; the same
