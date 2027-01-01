@@ -90,6 +90,16 @@
         ]
       },
       {
+        "matcher": "^mcp__.*__d1_database_query$",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "d=$(dirname \"$(dirname \"$(readlink -f ~/.claude/settings.json)\")\"); [ ! -x \"$d/bin/claude_d1_query_gate.sh\" ] || \"$d/bin/claude_d1_query_gate.sh\"; exit 0",
+            "timeout": 5
+          }
+        ]
+      },
+      {
         "matcher": "Bash|PowerShell|mcp__.*__create_pull_request",
         "hooks": [
           {
