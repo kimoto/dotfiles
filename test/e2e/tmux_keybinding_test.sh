@@ -182,7 +182,8 @@ ranked="$(switcher_list | head -n2 | tr '\n' ' ')"
 expected="$(pane_target "$waiting_pane") $(pane_target "$done_pane") "
 [ "$ranked" = "$expected" ] ||
   die "switcher should rank waiting then done agent panes first: want '$expected', got '$ranked'"
-first_row=$(TMUX="$INNER_PATH,0,0" "$DIR/../../config/tmux-agent-status/scripts/switcher.sh" "$cur_pane" | head -n1)
+first_row=$(TMUX="$INNER_PATH,0,0" "$DIR/../../config/tmux-agent-status/scripts/switcher.sh" "$cur_pane" |
+  head -n1 || true)
 grep -q '⏳' <<<"$first_row" ||
   die "the waiting agent pane should carry the ⏳ marker"
 tmux -L "$INNER" set-option -pu -t "$waiting_pane" @agent_state \; \
