@@ -33,13 +33,13 @@ opt() { tmux -L "$SOCK" show-options -gqv "$1"; }
 expand() { tmux -L "$SOCK" display-message -p "$1" 2>/dev/null | tr -d '\000'; }
 
 # 1) status-left renders the session name.
-expand "$(opt status-left)" | grep -q "$SESS" \
+grep -q "$SESS" < <(expand "$(opt status-left)") \
   || die "status-left did not render the session name ($SESS)"
 echo "== status-left shows session name =="
 
 # 2) status-right renders today's date (the %F clock field).
 today="$(date +%F)"
-expand "$(opt status-right)" | grep -q "$today" \
+grep -q "$today" < <(expand "$(opt status-right)") \
   || die "status-right did not render today's date ($today)"
 echo "== status-right shows the clock ($today) =="
 
@@ -85,7 +85,7 @@ while read -r key pattern; do
       for (i = 1; i < NF; i++)
         if ($i == "-T" && $(i + 1) == "prefix") { if ($(i + 2) == k) print; break }
     }')"
-  printf '%s\n' "$bound" | grep -Eq "$pattern" \
+  grep -Eq "$pattern" <<<"$bound" \
     || die "the prefix hint names '$key', but prefix + $key is not /$pattern/ (bound: ${bound:-nothing})"
 done <<'EOF'
 ? show-wk-menu|display-menu|keys\.sh
@@ -111,7 +111,7 @@ echo "== prefix hint renders only while the prefix is held, replacing the clock 
 
 # 3) window-status-current-format renders the active window's #I:#W.
 cur="$(tmux -L "$SOCK" display-message -p '#I:#W')"
-expand "$(opt window-status-current-format)" | grep -qF "$cur" \
+grep -qF "$cur" < <(expand "$(opt window-status-current-format)") \
   || die "window-status-current-format did not render '$cur'"
 echo "== window-status-current-format shows '$cur' =="
 
@@ -131,7 +131,7 @@ got="$(expand "$arf")"
 echo "== automatic-rename-format falls back to path basename when split =="
 
 # 6) pane-border-format shows '#<index>: <title>' for the titled pane.
-expand "$(opt pane-border-format)" | grep -q "MYTITLE" \
+grep -q "MYTITLE" < <(expand "$(opt pane-border-format)") \
   || die "pane-border-format did not render the pane title"
 echo "== pane-border-format renders the pane title =="
 
@@ -213,7 +213,7 @@ else
   case "$(opt @status_info)" in
     *'⎈'*) die "no current context here, but the kube glyph is still drawn" ;;
   esac
-  expand "$(opt @status_info)" | grep -q "$today" \
+  grep -q "$today" < <(expand "$(opt @status_info)") \
     || die "the no-context branch dropped the clock along with the kube segment"
   echo "== no current context on this machine: the kube segment and its job are absent =="
 fi

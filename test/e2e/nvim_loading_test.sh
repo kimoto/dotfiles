@@ -242,14 +242,14 @@ screen=""
 for _ in $(seq 1 100); do
   screen="$(tmux -L "$SOCK" capture-pane -p 2>/dev/null || true)"
   # lualine's mode segment (globalstatus) shows once the UI is really up.
-  printf '%s\n' "$screen" | grep -qE 'NORMAL|\[No Name\]' && break
+  grep -qE 'NORMAL|\[No Name\]' <<<"$screen" && break
   sleep 0.2
 done
-if printf '%s\n' "$screen" | grep -qiE 'Press ENTER|E[0-9]{2,}:|Error detected|attempt to'; then
+if grep -qiE 'Press ENTER|E[0-9]{2,}:|Error detected|attempt to' <<<"$screen"; then
   echo "---- pane ----"; printf '%s\n' "$screen" >&2
   die "nvim showed an error / Press-ENTER prompt on real-terminal startup"
 fi
-printf '%s\n' "$screen" | grep -qE 'NORMAL|\[No Name\]' ||
+grep -qE 'NORMAL|\[No Name\]' <<<"$screen" ||
   { echo "---- pane ----"; printf '%s\n' "$screen" >&2; die "nvim did not reach a normal startup screen"; }
 echo "== real-terminal startup clean (normal screen, no Press-ENTER) =="
 
@@ -272,13 +272,13 @@ for _ in $(seq 1 20); do
   tmux -L "$SOCK" send-keys Space
   sleep 0.5
   popup="$(tmux -L "$SOCK" capture-pane -p 2>/dev/null || true)"
-  printf '%s\n' "$popup" | grep -q 'find (telescope)' && break
+  grep -q 'find (telescope)' <<<"$popup" && break
 done
-printf '%s\n' "$popup" | grep -q 'find (telescope)' ||
+grep -q 'find (telescope)' <<<"$popup" ||
   { echo "---- pane ----"; printf '%s\n' "$popup" >&2
     die "which-key popup did not list the <leader>f group"; }
 # A group label alone would still pass with every desc missing; check a real map.
-printf '%s\n' "$popup" | grep -q 'Toggle file tree' ||
+grep -q 'Toggle file tree' <<<"$popup" ||
   { echo "---- pane ----"; printf '%s\n' "$popup" >&2
     die "which-key popup rendered without the <leader>e desc"; }
 tmux -L "$SOCK" send-keys Escape

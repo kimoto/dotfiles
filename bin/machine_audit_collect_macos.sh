@@ -39,7 +39,7 @@ for dir in "$HOME/Library/LaunchAgents" /Library/LaunchAgents /Library/LaunchDae
     for plist in "$dir"/*.plist; do
         [ -e "$plist" ] || continue
         label=$(/usr/libexec/PlistBuddy -c 'Print :Label' "$plist" 2>/dev/null || basename "$plist" .plist)
-        if printf '%s\n' "$disabled" | grep -qF "\"$label\" => disabled"; then
+        if grep -qF "\"$label\" => disabled" <<<"$disabled"; then
             continue
         fi
         prog=$(/usr/libexec/PlistBuddy -c 'Print :Program' "$plist" 2>/dev/null \
@@ -121,7 +121,7 @@ case "$(defaults read "$su_plist" CriticalUpdateInstall 2>/dev/null)" in
 esac
 
 # Remote Login (sshd) shows up as an enabled com.openssh.sshd.
-if printf '%s\n' "$disabled_sys" | grep -qF '"com.openssh.sshd" => enabled'; then
+if grep -qF '"com.openssh.sshd" => enabled' <<<"$disabled_sys"; then
     setting remote-login on
 else
     setting remote-login off

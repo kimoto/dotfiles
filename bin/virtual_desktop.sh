@@ -27,7 +27,7 @@ missing_packages() {
   command -v xdotool >/dev/null 2>&1 || echo xdotool
   command -v import >/dev/null 2>&1 || echo imagemagick
   # Without a CJK font, Japanese UI text renders as boxes and looks like a bug.
-  if ! fc-list :lang=ja 2>/dev/null | grep -q .; then
+  if ! grep -q . < <(fc-list :lang=ja 2>/dev/null); then
     echo fonts-noto-cjk
   fi
 }

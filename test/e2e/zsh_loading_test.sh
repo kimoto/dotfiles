@@ -41,7 +41,7 @@ refute_grep() {
   local haystack="$2"
   local pattern="$3"
 
-  if printf '%s\n' "$haystack" | grep -q "$pattern"; then
+  if grep -q "$pattern" <<<"$haystack"; then
     die "$label: $(printf '%s\n' "$haystack" | grep "$pattern" | tr '\n' ' ')"
   fi
 }
@@ -51,7 +51,7 @@ require_grep() {
   local haystack="$2"
   local pattern="$3"
 
-  if ! printf '%s\n' "$haystack" | grep -q "$pattern"; then
+  if ! grep -q "$pattern" <<<"$haystack"; then
     die "$label"
   fi
 }

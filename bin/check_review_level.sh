@@ -42,7 +42,7 @@ hits=$(grep -E "$sensitive" || true)
 
 # Both halves: the level, on the first `What changes for you:` line where
 # docs/routine-prs.md puts it, and the box that makes require-checklist wait for the owner.
-if grep -m1 '^What changes for you: ' "$body_file" | grep -qE '\[review: required\]\(' \
+if grep -qE '\[review: required\]\(' < <(grep -m1 '^What changes for you: ' "$body_file") \
     && grep -qE '^[[:space:]]*[-*] \[[ xX]\] Owner read the diff' "$body_file"; then
     case "$body_edited_at" in
         '' | null) grep -qE '^[[:space:]]*[-*] \[[xX]\] Owner read the diff' "$body_file" || exit 0 ;;

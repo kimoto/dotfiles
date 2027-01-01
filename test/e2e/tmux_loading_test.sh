@@ -99,10 +99,10 @@ case "$(tmux -V)" in
   *" "[12].* | *" 3."[0-4] | *" 3."[0-4][!0-9]*)
     [ "$(tmux -L "$BARE_SOCK" show-option -sv escape-time)" = 0 ] || die "escape-time is not 0 on tmux < 3.5" ;;
 esac
-tmux -L "$BARE_SOCK" list-keys -T prefix '|' | grep -q 'split-window -h -c "#{pane_current_path}"' \
+grep -q 'split-window -h -c "#{pane_current_path}"' < <(tmux -L "$BARE_SOCK" list-keys -T prefix '|') \
   || die "prefix + | does not split right in the pane's cwd"
-tmux -L "$BARE_SOCK" list-keys -T prefix h | grep -q 'select-pane -L' || die "prefix + h does not select left"
-tmux -L "$BARE_SOCK" list-keys -T root WheelUpPane | grep -q 'copy-mode -e' \
+grep -q 'select-pane -L' < <(tmux -L "$BARE_SOCK" list-keys -T prefix h) || die "prefix + h does not select left"
+grep -q 'copy-mode -e' < <(tmux -L "$BARE_SOCK" list-keys -T root WheelUpPane) \
   || die "the wheel no longer enters copy mode"
 echo "== the config's own options, pane keys and wheel handling are set =="
 ver="$(tmux -V | sed -En 's/^tmux (next-)?([0-9]+)\.([0-9]+).*/\2 \3/p')"
@@ -115,9 +115,9 @@ if [ "${1:-0}" -gt 3 ] || { [ "${1:-0}" -eq 3 ] && [ "${2:-0}" -ge 7 ]; }; then
   # 3.8's floating-pane move table (g) and switch-mode (Tab) are default
   # bindings, so a config binding of its own to either key hides them.
   if [ "${1:-0}" -gt 3 ] || [ "${2:-0}" -ge 8 ]; then
-    tmux -L "$BARE_SOCK" list-keys -T prefix g | grep -q 'switch-client -T move' \
+    grep -q 'switch-client -T move' < <(tmux -L "$BARE_SOCK" list-keys -T prefix g) \
       || die "prefix + g is rebound; tmux 3.8's move table is unreachable"
-    tmux -L "$BARE_SOCK" list-keys -T prefix Tab | grep -q 'switch-mode' \
+    grep -q 'switch-mode' < <(tmux -L "$BARE_SOCK" list-keys -T prefix Tab) \
       || die "prefix + Tab is rebound; tmux 3.8's switch-mode is unreachable"
     echo "== tmux 3.8 defaults reachable: prefix + g (move), prefix + Tab (switch-mode) =="
   fi

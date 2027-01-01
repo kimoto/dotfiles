@@ -101,10 +101,10 @@ start_of() { tmux -L "$SOCK" display-message -p -t "$1" '#{pane_start_command}';
 # 1) EnterWorktree: PostToolUse carries the new directory in `cwd`.
 hook "{\"hook_event_name\":\"PostToolUse\",\"tool_name\":\"EnterWorktree\",\"cwd\":\"$B\"}"
 wait_path "$HUNK" "$B" "EnterWorktree"
-start_of "$HUNK" | grep -qF "$HUNK_CMD" \
+grep -qF "$HUNK_CMD" < <(start_of "$HUNK") \
   || die "EnterWorktree: the respawned v pane no longer runs '$HUNK_CMD'"
 wait_path "$BRANCH" "$B" "EnterWorktree (V)"
-start_of "$BRANCH" | grep -qF "$BRANCH_CMD" \
+grep -qF "$BRANCH_CMD" < <(start_of "$BRANCH") \
   || die "EnterWorktree: the respawned V pane runs '$(start_of "$BRANCH")', not $BRANCH_CMD"
 echo "== EnterWorktree moves both hunk panes, each keeping its own command =="
 

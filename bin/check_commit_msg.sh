@@ -22,7 +22,7 @@ case "$msg" in
     Merge*|Revert*|"fixup! "*|"squash! "*) exit 0 ;;
 esac
 
-if echo "$msg" | grep -qE '^(feat|fix|chore|docs|refactor|ci|test|revert)(\([a-z0-9-]+\))?!?: .+'; then
+if grep -qE '^(feat|fix|chore|docs|refactor|ci|test|revert)(\([a-z0-9-]+\))?!?: .+' <<<"$msg"; then
     exit 0
 fi
 

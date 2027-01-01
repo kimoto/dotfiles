@@ -102,7 +102,7 @@ status=$?
 # gitleaks exits 1 for its own errors too (a mise shim refusing an untrusted
 # config, say), and other codes for a bad flag or a kill.
 # Still refuse — nothing was scanned — but say what happened.
-if ! printf '%s\n' "$report" | grep -q '^RuleID:'; then
+if ! grep -q '^RuleID:' <<<"$report"; then
   {
     echo "gitleaks could not scan this commit:"
     printf '%s\n' "$report" | head -n 5
