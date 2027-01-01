@@ -125,7 +125,7 @@ jobs:
             *)
               # The action failed. Only an unticked box makes that a wait;
               # anything else is a broken check and fails loudly.
-              if ! gh api "repos/$REPO/pulls/$PR" --jq .body | grep -Eq '^[[:space:]]*[-*] \[ \]'; then
+              if ! grep -Eq '^[[:space:]]*[-*] \[ \]' < <(gh api "repos/$REPO/pulls/$PR" --jq .body); then
                 echo "::error::The checklist could not be read, and the PR body has no unticked box."
                 exit 1
               fi

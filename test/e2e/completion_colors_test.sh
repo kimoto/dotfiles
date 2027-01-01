@@ -64,7 +64,7 @@ trap cleanup EXIT
 wait_for_esc() {
   local pattern="$1" tries="${2:-150}" i=0
   while [ "$i" -lt "$tries" ]; do
-    if tmux -L "$SOCK" capture-pane -p -e 2>/dev/null | grep -qE "$pattern"; then
+    if grep -qE "$pattern" < <(tmux -L "$SOCK" capture-pane -p -e 2>/dev/null); then
       return 0
     fi
     i=$((i + 1))

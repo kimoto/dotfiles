@@ -15,7 +15,7 @@ if [ -L "$global" ]; then
   echo "[cloud-setup] MISS git identity: $global is a symlink; left alone" >&2
   exit 1
 fi
-if ! git config --global --get-all include.path 2>/dev/null | grep -qxF "$source"; then
+if ! grep -qxF "$source" < <(git config --global --get-all include.path 2>/dev/null); then
   git config --global --add include.path "$source" || true
 fi
 want=$(git config --file "$source" author.email)

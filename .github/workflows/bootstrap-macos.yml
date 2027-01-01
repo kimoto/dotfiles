@@ -204,7 +204,7 @@ jobs:
           if printf '%s\n' "$out" | grep -E 'command not found|not found:|No such file|parse error'; then
             exit 1
           fi
-          printf '%s\n' "$out" | grep -q ZSH_OK
+          grep -q ZSH_OK <<<"$out"
 
   # README's install steps on a Mac without Homebrew, all the way to platform.
   # The platform job above starts from the image's Homebrew, so the Homebrew

@@ -169,7 +169,7 @@ switcher_list() {
 pane_target() { tmux -L "$INNER" display-message -t "$1" -p '#S:#I.#P'; }
 top="$(switcher_list | head -n1)"
 [ "$top" = "$(pane_target "$left_pane")" ] || die "switcher should rank $left_pane first, got ${top:-empty}"
-if switcher_list | grep -qxF "$(pane_target "$cur_pane")"; then
+if grep -qxF "$(pane_target "$cur_pane")" < <(switcher_list); then
   die "switcher must not offer the current pane $cur_pane"
 fi
 # An agent pane waiting on the user outranks recency, wherever it is; a
@@ -182,7 +182,9 @@ ranked="$(switcher_list | head -n2 | tr '\n' ' ')"
 expected="$(pane_target "$waiting_pane") $(pane_target "$done_pane") "
 [ "$ranked" = "$expected" ] ||
   die "switcher should rank waiting then done agent panes first: want '$expected', got '$ranked'"
-TMUX="$INNER_PATH,0,0" "$DIR/../../config/tmux-agent-status/scripts/switcher.sh" "$cur_pane" | head -n1 | grep -q '⏳' ||
+first_row=$(TMUX="$INNER_PATH,0,0" "$DIR/../../config/tmux-agent-status/scripts/switcher.sh" "$cur_pane" |
+  head -n1 || true)
+grep -q '⏳' <<<"$first_row" ||
   die "the waiting agent pane should carry the ⏳ marker"
 tmux -L "$INNER" set-option -pu -t "$waiting_pane" @agent_state \; \
   set-option -pu -t "$done_pane" @agent_state

@@ -48,7 +48,7 @@ check() {
   fi
   local want
   for want in "$@"; do
-    printf '%s\n' "$out" | grep -q "$want" || die "$label: missing $want"
+    grep -q "$want" <<<"$out" || die "$label: missing $want"
   done
 }
 

@@ -115,7 +115,7 @@ cacheable() {
         *'"'* | *"'"* | *\\* | *$'\n'*) die "\"$item\" has a quote, backslash or line break; not cached" ;;
     esac
     [ "${#value}" -le 1000 ] && [ "${#item}" -le 200 ] || die "\"$item\" is too long to cache"
-    if printf '%s' "$item$value" | LC_ALL=C grep -q '[^ -~]'; then
+    if LC_ALL=C grep -q '[^ -~]' <<<"$item$value"; then
         die "\"$item\" has a character outside printable ASCII; not cached"
     fi
 }

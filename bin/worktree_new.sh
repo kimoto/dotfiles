@@ -34,7 +34,7 @@ fi
 
 # Same type set as check_commit_msg.sh: a branch and the commits on it are
 # describing one change, so they answer to one vocabulary.
-if ! echo "$branch" | grep -qE '^(feat|fix|chore|docs|refactor|ci|test|revert)/[a-z0-9][a-z0-9._-]*$'; then
+if ! grep -qE '^(feat|fix|chore|docs|refactor|ci|test|revert)/[a-z0-9][a-z0-9._-]*$' <<<"$branch"; then
     echo "x Not a valid branch name: $branch" >&2
     echo "  expected <type>/<short-desc>, e.g. feat/ghostty-opacity-toggle" >&2
     echo "  type: feat|fix|chore|docs|refactor|ci|test|revert" >&2

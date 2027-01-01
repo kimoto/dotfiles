@@ -78,7 +78,7 @@ t copy-mode
 t send-keys -X begin-selection
 t send-keys y
 i=0
-until t show-messages -t "$CLIENT" | grep -q 'message: .*prefix + Y '; do
+until grep -q 'message: .*prefix + Y ' < <(t show-messages -t "$CLIENT"); do
   i=$((i + 1)); [ "$i" -lt 50 ] || die "no tip after a copy by hand"; sleep 0.1
 done
 [[ "$(t show -sv @uses)" == *' tip-copy-output'* ]] || die "the shown tip was not counted"

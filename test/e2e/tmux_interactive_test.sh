@@ -153,7 +153,7 @@ wait_for_pane "$SOCK" '__E2E_LL_MARKER__'
 # The hook must list *silently*: a `command not found` here means chpwd ran but
 # could not resolve what it calls (e.g. an alias that the .zwc left unexpanded),
 # which no amount of rendered output would tell us apart from success.
-if tmux -L "$SOCK" capture-pane -p | grep -q 'command not found'; then
+if grep -q 'command not found' < <(tmux -L "$SOCK" capture-pane -p); then
   tmux -L "$SOCK" capture-pane -p >&2
   rm -rf "$ll_dir"
   die "chpwd could not resolve the command it lists with"

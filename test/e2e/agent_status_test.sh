@@ -78,9 +78,9 @@ case "$(opt window-status-format)" in
   *) die "bell: window_bell_flag no longer outranks @agent_color in window-status-format" ;;
 esac
 echo "== bell keeps priority over the indicator =="
-tmux -L "$SOCK" show-hooks -gw | grep -q 'window-layout-changed.*@agent_color' \
+grep -q 'window-layout-changed.*@agent_color' < <(tmux -L "$SOCK" show-hooks -gw) \
   || die "hooks: window-layout-changed does not recompute @agent_color"
-tmux -L "$SOCK" show-hooks -g | grep -q 'window-linked.*@agent_color' \
+grep -q 'window-linked.*@agent_color' < <(tmux -L "$SOCK" show-hooks -g) \
   || die "hooks: window-linked does not recompute @agent_color"
 echo "== layout/linked resync hooks are registered =="
 
@@ -88,13 +88,13 @@ echo "== layout/linked resync hooks are registered =="
 ind waiting "$PANE1"
 [ "$(pane_state "$PANE1")" = "waiting" ] \
   || die "waiting: @agent_state expected 'waiting', got '$(pane_state "$PANE1")'"
-pane_border "$PANE1" | grep -qF "$RED" || die "waiting: pane-border-style not overridden to $RED"
+grep -qF "$RED" < <(pane_border "$PANE1") || die "waiting: pane-border-style not overridden to $RED"
 [ "$(win_color "$PANE1")" = "$RED" ] || die "waiting: window color expected $RED, got '$(win_color "$PANE1")'"
-expand_at "$PANE1" "$(opt window-status-format)" | grep -qF "$RED" \
+grep -qF "$RED" < <(expand_at "$PANE1" "$(opt window-status-format)") \
   || die "waiting: window-status-format did not render $RED"
-expand_at "$PANE1" "$(opt window-status-current-format)" | grep -qF "$RED" \
+grep -qF "$RED" < <(expand_at "$PANE1" "$(opt window-status-current-format)") \
   || die "waiting: window-status-current-format did not render $RED"
-expand_at "$PANE1" "$(opt window-status-current-format)" | grep -qF "✳" \
+grep -qF "✳" < <(expand_at "$PANE1" "$(opt window-status-current-format)") \
   || die "waiting: window-status-current-format did not render the ✳ marker"
 echo "== waiting colors the pane border and window entry red =="
 
@@ -102,7 +102,7 @@ echo "== waiting colors the pane border and window entry red =="
 ind 'done' "$PANE1"
 [ "$(win_color "$PANE1")" = "$YELLOW" ] \
   || die "done: window color expected $YELLOW, got '$(win_color "$PANE1")'"
-pane_border "$PANE1" | grep -qF "$YELLOW" || die "done: pane-border-style not overridden to $YELLOW"
+grep -qF "$YELLOW" < <(pane_border "$PANE1") || die "done: pane-border-style not overridden to $YELLOW"
 echo "== done colors it yellow =="
 
 # 3) two panes in one window: a waiting (red) pane outranks a done (yellow) one.
@@ -128,9 +128,9 @@ ind clear "$PANE2"
 ind clear "$PANE1"
 [ -z "$(pane_state "$PANE1")" ] || die "clear: @agent_state should be unset"
 [ -z "$(pane_border "$PANE1")" ] || die "clear: pane 1 border override should be gone"
-expand_at "$PANE1" "$(opt window-status-format)" | grep -qF "#586e75" \
+grep -qF "#586e75" < <(expand_at "$PANE1" "$(opt window-status-format)") \
   || die "clear: window-status-format did not fall back to the default fg"
-if expand_at "$PANE1" "$(opt window-status-current-format)" | grep -qF "✳"; then
+if grep -qF "✳" < <(expand_at "$PANE1" "$(opt window-status-current-format)"); then
   die "clear: the ✳ marker is still rendered"
 fi
 ind clear "$PANE1" || die "clear: repeated clear should stay exit 0"

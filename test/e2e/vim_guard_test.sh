@@ -67,14 +67,14 @@ tmux -L "$SOCK" new-session -d -x 120 -y 40 \
 screen=""
 for _ in $(seq 1 50); do
   screen="$(tmux -L "$SOCK" capture-pane -p 2>/dev/null || true)"
-  printf '%s\n' "$screen" | grep -qE '\[No Name\]|VIM - Vi IMproved' && break
+  grep -qE '\[No Name\]|VIM - Vi IMproved' <<<"$screen" && break
   sleep 0.1
 done
-if printf '%s\n' "$screen" | grep -qiE 'Press ENTER|Not an editor command|E[0-9]{2,}:|Unknown function'; then
+if grep -qiE 'Press ENTER|Not an editor command|E[0-9]{2,}:|Unknown function' <<<"$screen"; then
   echo "---- pane ----"; printf '%s\n' "$screen" >&2
   die "Vim showed an error / Press-ENTER prompt on startup"
 fi
-printf '%s\n' "$screen" | grep -qE '\[No Name\]|VIM - Vi IMproved' ||
+grep -qE '\[No Name\]|VIM - Vi IMproved' <<<"$screen" ||
   { echo "---- pane ----"; printf '%s\n' "$screen" >&2; die "Vim did not reach a normal startup screen"; }
 tmux -L "$SOCK" send-keys ':qa!' Enter
 echo "== real-terminal startup clean =="

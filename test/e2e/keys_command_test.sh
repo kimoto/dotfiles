@@ -128,7 +128,7 @@ tmux -L "$OUTER" send-keys C-t
 tmux -L "$OUTER" send-keys '?'
 wait_for_pane "$OUTER" 'keys>'
 wait_for_pane "$OUTER" '\[tmux '
-if tmux -L "$OUTER" capture-pane -p | grep -qE '\[Neovim'; then
+if grep -qE '\[Neovim' < <(tmux -L "$OUTER" capture-pane -p); then
   die "prefix + ? did not pre-filter to the tmux layer"
 fi
 tmux -L "$OUTER" send-keys 'hunk'

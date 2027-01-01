@@ -67,7 +67,7 @@ for repo in "${repos[@]}"; do
         --jq '.[] | select(.name == "routine" or (.name | startswith("routine:"))) | "\(.name)\t\(.color)"')
 
     for name in "${names[@]}"; do
-        if ! cut -f1 <<<"$existing" | grep -qxF "$name"; then
+        if ! grep -qxF "$name" < <(cut -f1 <<<"$existing"); then
             colour=$(colour_for "$name")
             echo "$repo: create $name $colour"
             run gh api -X POST "repos/$repo/labels" -f name="$name" -f color="$colour"

@@ -228,7 +228,7 @@ wait_screencapture() {
 
 open -a TextEdit "$TMP/$DOC"
 for _ in $(seq 1 50); do
-  osascript -e "tell application \"TextEdit\" to exists document \"$DOC\"" 2>/dev/null | grep -q true && break
+  grep -q true < <(osascript -e "tell application \"TextEdit\" to exists document \"$DOC\"" 2>/dev/null) && break
   sleep 0.1
 done
 # Large enough for the screen case to read back from a screenshot.
