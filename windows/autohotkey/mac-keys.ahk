@@ -54,10 +54,6 @@
 ;
 ; Left out on purpose, each because the mac key means something Windows has no
 ; equal of rather than because the chord is taken:
-;   ⌘+Q  quits the application; Alt+F4 closes a window. Same finger, different
-;        blast radius, and the wrong one is unrecoverable.
-;   ⌘+H  hides an application. Windows has no such state.
-;   ⌘+M  minimises -- Win+Down already does, and is not shadowed here.
 ;   ⌘+Tab is a held-modifier cycle with its own switcher UI. Send can produce
 ;        one hop, which feels like a broken Alt+Tab rather than a Command+Tab.
 ;   ⌘+L  would be the address bar, and is the one entry here that is not a
@@ -184,6 +180,14 @@ ToggleOrRun(winTitle, command) {
 #HotIf WinActive("ShareX - Image Editor ahk_exe ShareX.exe")
 #+c::Send("{Enter}")
 #HotIf
+
+; The app in front, including Windows Terminal. Windows has no way to quit or hide
+; a whole app, so ⌘+Q closes the front window, as its × does (an app with unsaved
+; work still asks), and ⌘+H minimizes all of the app's windows. ⌘+Q leaves games alone.
+; The $ forces the keyboard hook, as for the window controls below.
+$#q::AppKeys.Run("q")
+$#h::AppKeys.Run("h")
+$#m::AppKeys.Run("m")
 
 ; Rectangle-style window controls, including Windows Terminal. See KEYBINDINGS.md.
 ; Force the keyboard hook so Windows desktop/accessibility shortcuts do not win.
@@ -353,6 +357,8 @@ RectangleMonitor(hwnd) {
     }
     return MonitorGetPrimary()
 }
+
+#Include %A_LineFile%\..\app-keys.ahk
 
 ; The dark curtain at an end time, the Windows half of the Mac's Curtain Spoon.
 ; Here so it starts, restarts and follows a pull with these hotkeys.

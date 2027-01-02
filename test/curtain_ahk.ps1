@@ -1,7 +1,7 @@
-# Runs the Windows curtain under a real AutoHotkey v2: its rules against the
-# same cases as the Mac's (curtain_logic_test.ahk), and mac-keys.ahk with the
-# curtain included through /validate, so a syntax error fails here rather than
-# as a dialog at login. Installs AutoHotkey with Chocolatey where it is missing.
+# Runs the Windows scripts under a real AutoHotkey v2: the curtain's rules against
+# the same cases as the Mac's (curtain_logic_test.ahk), what the app keys may close
+# (app_keys_test.ahk), and mac-keys.ahk with both included through /validate, so
+# a syntax error fails here rather than as a dialog at login. Installs AutoHotkey with Chocolatey where it is missing.
 $ErrorActionPreference = 'Stop'
 $repo = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..')).ProviderPath
 
@@ -39,9 +39,11 @@ function Invoke-Ahk([string[]]$arguments) {
 }
 
 $failed = $false
-$test = Invoke-Ahk @('/ErrorStdOut', "`"$(Join-Path $repo 'test\curtain_logic_test.ahk')`"")
-Write-Output $test.Text
-if ($test.Code -ne 0) { $failed = $true; Write-Output "curtain_logic_test.ahk exited $($test.Code)" }
+foreach ($name in @('curtain_logic_test.ahk', 'app_keys_test.ahk')) {
+    $test = Invoke-Ahk @('/ErrorStdOut', "`"$(Join-Path $repo "test\$name")`"")
+    Write-Output $test.Text
+    if ($test.Code -ne 0) { $failed = $true; Write-Output "$name exited $($test.Code)" }
+}
 
 foreach ($script in @('windows\autohotkey\mac-keys.ahk', 'windows\autohotkey\curtain.ahk',
         'windows\autohotkey\launch-mac-keys.ahk')) {

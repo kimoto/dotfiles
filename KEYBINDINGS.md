@@ -139,6 +139,20 @@ Mac: Ghostty. Windows: Windows Terminal. Same keys on both.
 
 ---
 
+## Apps (Mac / Windows)
+
+Source:
+- Mac: built in
+- Windows: `windows/autohotkey/app-keys.ahk`
+
+| Key | Action |
+|-----|--------|
+| ⌘+Q | Quit app (Windows: close the front window; not in games or borderless full screen) |
+| ⌘+H | Hide app (Windows: minimize all of its windows) |
+| ⌘+M | Minimize |
+
+---
+
 ## macOS (Mac only)
 
 | Key | Action |
@@ -146,9 +160,6 @@ Mac: Ghostty. Windows: Windows Terminal. Same keys on both.
 | ⌘+Tab | Switch apps |
 | ⌘+` | Switch windows within app |
 | ⌘+Space | Spotlight |
-| ⌘+H | Hide app |
-| ⌘+M | Minimize |
-| ⌘+Q | Quit app |
 | ⌘+W | Close window |
 | ⌃+Left / Right | Switch spaces |
 | ⌃+Up | Mission Control |
