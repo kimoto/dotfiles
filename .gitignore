@@ -121,6 +121,7 @@ mysqlsh/*
 # local-only (machine-specific / editor state)
 .vim/.netrwhist
 .vim/undodir/
+.vim/undo/
 /.zshrc.local
 
 **/.claude/settings.local.json

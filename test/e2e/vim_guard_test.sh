@@ -30,8 +30,6 @@ cleanup() {
 }
 trap cleanup EXIT
 
-# Isolated HOME laid out as mkworld leaves it: ~/tmp for backups, ~/.vim/undo.
-mkdir -p "$HOME_DIR/.vim/undo" "$HOME_DIR/tmp"
 cp "$VIMRC" "$HOME_DIR/.vimrc"
 msgs="$HOME_DIR/messages.txt"
 
@@ -78,5 +76,35 @@ grep -qE '\[No Name\]|VIM - Vi IMproved' <<<"$screen" ||
   { echo "---- pane ----"; printf '%s\n' "$screen" >&2; die "Vim did not reach a normal startup screen"; }
 tmux -L "$SOCK" send-keys ':qa!' Enter
 echo "== real-terminal startup clean =="
+
+edit() {
+  HOME="$HOME_DIR" vim -Nu "$HOME_DIR/.vimrc" -i NONE -es "$@"
+}
+
+echo "== undo survives a restart in a fresh HOME =="
+echo before >"$HOME_DIR/note"
+edit -n "$HOME_DIR/note" -c 'call setline(1, "after")' -c 'noautocmd wq' || die "could not save note"
+grep -qx after "$HOME_DIR/note" || die "note was not changed"
+edit -n "$HOME_DIR/note" -c undo -c 'if getline(1) !=# "before" | cquit | endif' -c 'qa!' ||
+  die "undo did not restore the original text after reopening"
+[ -n "$(find "$HOME_DIR/.vim/undo" -type d -perm 0700)" ] || die "undo directory is not private"
+
+echo "== backups survive matching basenames =="
+mkdir "$HOME_DIR/tmp" "$HOME_DIR/a" "$HOME_DIR/b"
+echo first >"$HOME_DIR/a/same"
+echo second >"$HOME_DIR/b/same"
+# Vim skips backups under /tmp, where mktemp usually puts this fixture.
+edit "$HOME_DIR/a/same" "$HOME_DIR/b/same" -c 'set backupskip=' \
+  -c 'argdo call setline(1, "new") | noautocmd write' -c qa || die "could not write both files"
+grep -qx first "$HOME_DIR"/tmp/* || die "lost the first backup"
+grep -qx second "$HOME_DIR"/tmp/* || die "lost the second backup"
+
+echo "== filetype indent stays in its buffer =="
+touch "$HOME_DIR/x.rb" "$HOME_DIR/y.unknown" "$HOME_DIR/x.html"
+edit "$HOME_DIR/x.rb" "$HOME_DIR/y.unknown" "$HOME_DIR/x.html" \
+  -c 'if &tabstop != 2 | cquit | endif' -c next \
+  -c 'if &tabstop != 4 | cquit | endif' -c 'let sw = &g:shiftwidth' -c next \
+  -c 'if &shiftwidth != 4 || &g:shiftwidth != sw | cquit | endif' -c qa ||
+  die "filetype indentation changed the defaults for other buffers"
 
 echo "PASS"

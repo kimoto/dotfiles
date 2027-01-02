@@ -32,11 +32,12 @@ set tags=$HOME/tags,./tags,./TAGS,tags,TAGS
 
 " バックアップとスワップは ~/tmp に置き、編集中のディレクトリを汚さない
 set backup
-set backupdir=~/tmp
+set backupdir=~/tmp// " フルパスを使って同名ファイルのバックアップの上書きを防ぐ
 set directory=~/tmp
 
 " 閉じて開き直しても undo できる
 if has('persistent_undo')
+	silent! call mkdir(expand('~/.vim/undo'), 'p', 0700)
 	set undofile
 	set undodir=./.vimundo,~/.vim/undo
 endif
@@ -64,8 +65,8 @@ autocmd BufNewFile *.html 0r $HOME/.vim/template/html.txt
 autocmd BufNewFile *.js 0r $HOME/.vim/template/js.txt
 
 " ファイルタイプごとのインデント
-autocmd FileType ruby,text set expandtab tabstop=2 shiftwidth=2 softtabstop=2
-autocmd FileType html,javascript,perl set expandtab tabstop=4 shiftwidth=4 softtabstop=4
+autocmd FileType ruby,text setlocal expandtab tabstop=2 shiftwidth=2 softtabstop=2
+autocmd FileType html,javascript,perl setlocal expandtab tabstop=4 shiftwidth=4 softtabstop=4
 au BufRead,BufNewFile nginx.conf set ft=nginx
 au BufNewFile,BufRead *.psgi set filetype=perl
 

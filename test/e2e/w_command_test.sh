@@ -1,18 +1,10 @@
 #!/bin/bash
 # Interactive end-to-end test for the `w` worktree-jump command in .zshrc.
 #
-#   w() {
-#     local dir=$(git worktree list | fzf --preview '' --query="$*" | awk '{print $1}')
-#     test -z "$dir" || cd "$dir"
-#   }
-#
-# i.e. `git worktree list` -> fzf (with the `$*` argument prefilled as the
-# query) -> cd into the first field (the worktree path) of the selection. Three
-# things can only be proven by driving it for real, in a terminal:
+# Three things can only be proven by driving it for real, in a terminal:
 #   1. the worktree list is piped into fzf and the function argument pre-filters
 #      it (`--query`);
-#   2. selecting cd's into the chosen worktree's path (the `awk '{print $1}'`
-#      slice); and
+#   2. selecting cd's into the full worktree path, including spaces; and
 #   3. aborting (no match, or Esc) leaves $PWD put.
 #
 # Like test/e2e/g_command_test.sh this drives a real terminal via tmux send-keys +
@@ -33,7 +25,7 @@ need tmux
 need zsh
 need git
 command -v fzf >/dev/null 2>&1 || die "fzf not installed (w pipes git worktree list into fzf)"
-command -v awk >/dev/null 2>&1 || die "awk not installed (w slices out the worktree path)"
+need awk
 ZSH_BIN="$(command -v zsh)"
 REPO="$PWD"
 [ -f "$REPO/.zshrc" ] || die "no .zshrc in $REPO"
@@ -46,7 +38,7 @@ echo "== $(tmux -V), $("$ZSH_BIN" --version | head -1), $(fzf --version), $(git 
 # ---------------------------------------------------------------------------
 TMP="$(mktemp -d)"
 MAIN="$TMP/main"
-WT_ALPHA="$TMP/wt-wtalpha"
+WT_ALPHA="$MAIN wtalpha"  # Splitting at the space would silently cd to MAIN.
 WT_BETA="$TMP/wt-wtbeta"
 
 git -c init.defaultBranch=main init -q "$MAIN"
@@ -108,7 +100,7 @@ echo "== fzf opened, query filtered to wtalpha =="
 #    $PWD so the assertion is unambiguous about which worktree we landed in.
 tmux -L "$SOCK" send-keys Enter
 tmux -L "$SOCK" send-keys 'echo __W_CD__:$PWD' Enter
-wait_for_pane "$SOCK" "__W_CD__:$WT_ALPHA"
+wait_for_pane "$SOCK" "__W_CD__:$WT_ALPHA$"
 echo "== Enter cd'd into the selected worktree =="
 
 # 3) A no-match query aborts (FZF_DEFAULT_OPTS carries --exit-0) and must NOT

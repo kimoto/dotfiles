@@ -379,8 +379,18 @@ g() {
 
 # git worktree jump via fzf (in the style of g): cd into a chosen worktree.
 w() {
-  local dir=$(git worktree list | fzf --preview '' --query="$*" | awk '{print $1}')
-  test -z "$dir" || builtin cd "$dir"
+  local row
+  # Separate the path from the labels with a tab so spaces survive selection.
+  row=$(git worktree list --porcelain | awk '
+    /^worktree / { printf "%s\t", substr($0, 10) }
+    /^HEAD /     { printf "%.7s ", $2 }
+    /^branch /   { sub("^branch refs/heads/", ""); printf "[%s]", $0 }
+    /^detached$/ { printf "(detached HEAD)" }
+    /^bare$/     { printf "(bare)" }
+    /^(locked|prunable)/ { printf " %s", $1 }
+    /^$/         { print "" }
+  ' | fzf --preview '' --query="$*") || return 0
+  test -z "$row" || builtin cd "${row%%$'\t'*}"
 }
 
 # The counterpart to w: cut a *new* worktree for a branch and land in it, so a
