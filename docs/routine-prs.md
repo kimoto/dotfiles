@@ -71,13 +71,14 @@ once the owner has set the workload identity federation variables (`ANTHROPIC_FE
 workspace; no API key is stored). Each finding is `must-fix` or `nit`: while a must-fix finding stands,
 `claude-review-gate` is red and the merge waits even after the box is ticked. For two rounds, whoever opened the
 PR answers every finding, nits included: a push that fixes it, or a reply on its line saying why not. A round is one
-review's findings answered. After the second, answer no more by a push or a reply: what is left goes back to the owner,
-who decides. List it in the PR body right above the `Owner read the diff` box, under `Left after two review rounds:`,
-one plain sentence per finding saying what goes wrong, each linked, must-fix first, and leave the box unticked. Add what
-later pushes bring to the same list. If a must-fix is left, or a finding really breaks something, also add the label
-`needs-human` and leave the PR unmerged: the owner chooses whether to redo or close it. One exception: a wrong must-fix
-still holding the gate gets one reply saying why, before the label. A reply runs the review again
-with the earlier findings and their replies, and the reviewer drops a finding the reply settles.
+push that fixes findings, whoever makes it; a reply, or a push for another reason, is not one. Count them before fixing
+anything. After the second, answer no more by a push or a reply: what is left goes back to the owner, who decides. List
+it in the PR body right above the `Owner read the diff` box, under `Left after two review rounds:`, one plain sentence
+per finding saying what goes wrong, each linked, must-fix first, and leave the box unticked. Add what later pushes
+bring to the same list. If a must-fix is left, or a finding really breaks something, also add the label `needs-human`
+and leave the PR unmerged: the owner chooses whether to redo or close it. One exception: a wrong must-fix still holding
+the gate gets one reply saying why, before the label. A reply runs the review again with the earlier findings and their
+replies, and the reviewer drops a finding the reply settles.
 The gate passes on PRs without the box. Each
 run is one billed review: opening, each push, reopening, marking ready, a new base, the edit that adds the box, and
 each reply to a finding.
