@@ -151,8 +151,17 @@ theme_is() {
   local got; got="$(opt "$1")"
   [ "$got" = "$2" ] || die "$1 expected '$2', got '${got:-<unset>}'"
 }
-theme_is popup-style "bg=#073642,fg=#839496"
-theme_is popup-border-style "fg=#2aa198"
+if tmux_at_least 3 9; then
+  # The popup-* options are gone; agent_status_test.sh opens a popup and reads
+  # the colors off it.
+  for name in display-popup popup; do
+    grep -qF "$name=display-popup -s \"bg=#073642,fg=#839496\" -S \"fg=#2aa198\"" \
+      < <(tmux -L "$SOCK" show-options -sv command-alias) || die "$name carries no Solarized colors"
+  done
+else
+  theme_is popup-style "bg=#073642,fg=#839496"
+  theme_is popup-border-style "fg=#2aa198"
+fi
 theme_is copy-mode-match-style "bg=#b58900,fg=#002b36"
 theme_is copy-mode-current-match-style "bg=#cb4b16,fg=#002b36,bold"
 theme_is copy-mode-mark-style "bg=#d33682,fg=#002b36"

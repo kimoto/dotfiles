@@ -128,7 +128,7 @@ github.com/a/alpha2" ]
     "@2 %2 $ROOT/github.com/a/alpha/.claude/worktrees/x" >"$PANES"
   run "$WINDOW"
   [ "$status" -eq 0 ]
-  grep -qx 'select-pane -t %2 ; select-window -t @2' "$CALLS"
+  grep -qx 'display-popup -C ; select-pane -t %2 ; select-window -t @2' "$CALLS"
   ! grep -q new-window "$CALLS"
 }
 
@@ -138,7 +138,7 @@ github.com/a/alpha2" ]
     "@2 %4 $ROOT/github.com/a/alpha" >"$PANES"
   run "$WINDOW"
   [ "$status" -eq 0 ]
-  grep -qx 'select-pane -t %4 ; select-window -t @2' "$CALLS"
+  grep -qx 'display-popup -C ; select-pane -t %4 ; select-window -t @2' "$CALLS"
   ! grep -q 'select-pane -t %3' "$CALLS"
   ! grep -q new-window "$CALLS"
 }

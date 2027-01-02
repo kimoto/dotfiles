@@ -22,17 +22,22 @@ tmux set-hook -gw 'window-layout-changed[201]' "$resync" \; \
      set-hook -g 'window-linked[202]' "$resync"
 
 # Hide the trailing pane ID in fzf but use it for both the preview and the
-# jump. A popup has no TMUX_PANE of its own, so ask the server for the current pane.
+# jump. The binding notes the pane it was pressed in: from tmux 3.9 a popup is
+# itself a pane, and asking inside it would name the popup.
 key="$(tmux show-option -gqv @agent_status_switch_key)"
 # Only $DIR expands now; the rest runs in the popup's shell.
 # shellcheck disable=SC2016
 {
-  popup='"'"$DIR"'/scripts/switcher.sh" "$(tmux display-message -p "#{pane_id}")"'
+  popup='"'"$DIR"'/scripts/switcher.sh" "$(tmux show-option -gqv @agent_switch_from)"'
   popup="$popup"' | fzf --reverse --prompt="switch> " --with-nth=..-2'
   popup="$popup"' --preview "tmux capture-pane -ep -t {-1}" --preview-window "right,60%"'
   popup="$popup"' | if read -r sel && [ -n "$sel" ]; then'
-  popup="$popup"' tmux switch-client -t "${sel##* }" 2>/dev/null'
-  popup="$popup"' || tmux display-message "Selected pane no longer exists"; fi'
+  # The popup closes in the same command as the jump: a tmux 3.9 popup keeps
+  # the focus in its window while open, so a jump to a pane beside it is lost.
+  popup="$popup"' if tmux has-session -t "${sel##* }" 2>/dev/null;'
+  popup="$popup"' then tmux display-popup -C \; switch-client -t "${sel##* }";'
+  popup="$popup"' else tmux display-message "Selected pane no longer exists"; fi; fi'
 }
 tmux bind-key -N "Switch to any pane, waiting agent first, then most recent" \
-  "${key:-f}" display-popup -E -w 90% -h 70% "$popup"
+  "${key:-f}" set-option -gF @agent_switch_from "#{pane_id}" \\\; \
+  display-popup -E -w 90% -h 70% "$popup"

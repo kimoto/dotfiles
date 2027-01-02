@@ -10,13 +10,14 @@
 # current session; this list is what spans every session.
 #
 # The pane the switcher was opened from ($1) is left out, so the top entry is
-# always somewhere to go. Label: pane title, falling back to the pane's cwd
+# always somewhere to go; so is the switcher's own popup, which tmux 3.9 lists
+# as a pane. Label: pane title, falling back to the pane's cwd
 # while the title is still the default hostname (no program has set one).
 set -eu
 
 cur="${1:-}"
 
-tmux list-panes -a -f "#{!=:#{pane_id},$cur}" -F \
+tmux list-panes -a -f "#{&&:#{!=:#{pane_id},$cur},#{!=:#{pane_modal_flag},1}}" -F \
   "#{?#{==:#{@agent_state},waiting},2,#{?#{==:#{@agent_state},done},1,0}} #{?@mru,#{@mru},0} \
 #S:#I.#P  #{?#{==:#{@agent_state},waiting},⏳ ,#{?#{==:#{@agent_state},done},✳ ,}}#W  \
 #{?#{||:#{==:#{pane_title},#{host}},#{==:#{pane_title},#{host_short}}},#{b:pane_current_path},#{pane_title}} \
