@@ -670,7 +670,7 @@ jobs:
         # through a reviewed bump; Renovate proposes each release a week old.
         env:
           # renovate: datasource=github-releases depName=neovim/neovim
-          NVIM_VERSION: v0.12.6
+          NVIM_VERSION: v0.13.0
         run: |
           set -e
           curl -fsSL -o /tmp/nvim.tar.gz \

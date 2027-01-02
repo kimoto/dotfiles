@@ -3,13 +3,13 @@
 # monthly PR once the release is a week old; a repo that needs something newer
 # says so in its own mise.toml.
 [tools]
-bun = "1.4.5"
+bun = "1.5.0"
 go = "1.27.5"
 node = "26.15.1"
 # The repo's pipx: tools ask for this minor version, and mise resolves them
 # outside the repo, where only this file names a python.
 python = "3.15.3"
-rust = "1.100.1"
+rust = "1.101.0"
 
 [settings]
 idiomatic_version_file_enable_tools = ["node"]
