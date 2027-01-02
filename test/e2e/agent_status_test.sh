@@ -176,6 +176,32 @@ wait_for_pane "$OUTER" 'Selected pane no longer exists' 50
 [ "$(expand_at "$SESS" '#{pane_id}')" = "$PANE1" ] || die "switcher moved after the picked pane closed"
 echo "== a closed pane leaves the client in place with a message =="
 
+# 8b) The other pane of the same window. The list holds neither the pane the
+# switcher was opened from nor, on a tmux where a popup is a pane, the popup.
+cat >"$TMUX_TMPDIR/fzf" <<'EOF'
+#!/bin/sh
+cat >"$TMUX_TMPDIR/fzf-rows"
+tmux list-panes -a -f '#{pane_modal_flag}' -F '#{window-style}' >"$TMUX_TMPDIR/popup-style"
+grep " $(cat "$TMUX_TMPDIR/want")\$" "$TMUX_TMPDIR/fzf-rows"
+EOF
+beside="$(tmux -L "$SOCK" split-window -d -t "$PANE1" -P -F '#{pane_id}' 'echo SWITCHED; sleep 60')"
+echo "$beside" >"$TMUX_TMPDIR/want"
+tmux -L "$OUTER" send-keys C-t f
+i=0
+until [ "$(expand_at "$SESS" '#{pane_id}')" = "$beside" ]; do
+  i=$((i + 1)); [ "$i" -lt 50 ] || die "switcher: did not reach the other pane of the same window"
+  sleep 0.1
+done
+others="$(tmux -L "$SOCK" list-panes -a -F '#{pane_id}' | grep -vx "$PANE1" | sort)"
+listed="$(awk '{ print $NF }' "$TMUX_TMPDIR/fzf-rows" | sort)"
+[ "$listed" = "$others" ] || die "switcher: expected every pane but $PANE1, listed: $(echo "$listed" | tr '\n' ' ')"
+if [ "$(opt @tmux_3_9)" = 1 ]; then
+  [ "$(cat "$TMUX_TMPDIR/popup-style")" = "bg=#073642,fg=#839496" ] ||
+    die "the popup lost its Solarized colors: '$(cat "$TMUX_TMPDIR/popup-style")'"
+fi
+tmux -L "$SOCK" kill-pane -t "$beside"
+echo "== the switcher reaches a pane in the same window, and lists only the others =="
+
 # 9) Reloading .tmux.conf twice more (3 loads total) must not duplicate the
 #    agent-status resync hooks or clear hooks other plugins added, and a split
 #    must recolor the window as often as after the first load.
